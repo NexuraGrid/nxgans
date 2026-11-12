@@ -142,3 +142,62 @@ func TestLoadStateRejectsDuplicatePackage(t *testing.T) {
 		t.Fatal("expected duplicate package to be rejected")
 	}
 }
+
+func TestLoadStateDockerSections(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "stacks"), 0o700)
+	os.WriteFile(filepath.Join(dir, "stacks", "shop.yaml"), []byte("services:\n  web:\n    image: nginx\n"), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte(`
+compose:
+  - name: shop
+    file: stacks/shop.yaml
+    env: {POSTGRES_PASSWORD: s3cret}
+containers:
+  - name: web
+    image: nginx:1.27
+    restart: unless-stopped
+    ports: ["8080:80"]
+    volumes: ["/srv/html:/usr/share/nginx/html:ro"]
+    env: {APP_ENV: prod}
+    command: [nginx, -g, daemon off;]
+sudoers:
+  - name: x
+    user: juan
+    commands: [/bin/true]
+`), 0o600)
+
+	res, err := nxyaml.LoadState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 || res[0].ID() != "sudoers[x]" || res[1].ID() != "container[web]" || res[2].ID() != "compose[shop]" {
+		t.Fatalf("unexpected order: %v", res)
+	}
+	c := res[1].(modules.Container)
+	if c.Image != "nginx:1.27" || c.Env["APP_ENV"] != "prod" || len(c.Command) != 3 || c.Ports[0] != "8080:80" {
+		t.Fatalf("container not loaded: %+v", c)
+	}
+	s := res[2].(modules.ComposeStack)
+	if string(s.Compose) != "services:\n  web:\n    image: nginx\n" || s.Env["POSTGRES_PASSWORD"] != "s3cret" {
+		t.Fatalf("compose not loaded: %+v", s)
+	}
+}
+
+func TestLoadStateComposeFileMustExist(t *testing.T) {
+	_, err := nxyaml.LoadState(write(t, "compose:\n  - name: shop\n    file: nope.yaml\n"))
+	if err == nil {
+		t.Fatal("expected missing compose file error")
+	}
+}
+
+func TestLoadStateRejectsDuplicateContainerAndStack(t *testing.T) {
+	for _, body := range []string{
+		"containers:\n  - name: web\n    image: a\n  - name: web\n    image: b\n",
+		"compose:\n  - name: s\n    state: absent\n  - name: s\n    state: absent\n",
+	} {
+		if _, err := nxyaml.LoadState(write(t, body)); err == nil {
+			t.Fatalf("expected duplicate rejected:\n%s", body)
+		}
+	}
+}

@@ -1,0 +1,8 @@
+services:
+  web:
+    image: nginx:1.27
+    ports: ["127.0.0.1:8081:80"]
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}

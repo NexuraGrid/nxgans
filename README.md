@@ -3,7 +3,7 @@
 Declarative configuration management for servers, inspired by Ansible and written in Go.
 You describe the desired state in YAML; nxgans connects over SSH, shows what differs, and fixes only that.
 
-Current scope: system packages (apt), OS users, groups, file ownership/permissions, and sudo rules.
+Current scope: system packages (apt), OS users, groups, file ownership/permissions, sudo rules, Docker containers and Docker Compose stacks.
 
 ## Quick start
 
@@ -54,12 +54,41 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 | `files` | `path`, `owner`, `group`, `mode` | Manages existing files and directories only. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
+| `containers` | `name`, `state`, `image`, `restart`, `ports`, `volumes`, `env`, `command` | Like a declarative `docker run`. Recreated when any field changes, started when stopped. |
+| `compose` | `name`, `state`, `file`, `env` | Uploads `file` (relative to the state file) to `/opt/nxgans/compose/<name>/compose.yaml` and runs `docker compose up -d`. `env` becomes the `.env` used for `${VAR}` interpolation. Re-applied when the file or env changes; stopped services are started. `absent` runs `down` and removes the directory. |
+
 `state` is `present` (default) or `absent`. Two entries for the same package, user, group, file path or sudo rule are rejected.
 
 Sudo command arguments follow sudoers rules: a bare path (`/usr/bin/systemctl`) allows **any** arguments,
 and `*`, `?`, `[...]` are wildcards. Always list the exact arguments you want to allow.
 
-Resources run in this order: packages, groups to create, users, group memberships, files, sudo rules, groups to remove.
+### Docker
+
+```yaml
+containers:
+  - name: web
+    image: nginx:1.27
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:80"]          # [ip:]host:container[/proto]
+    volumes: ["/srv/web:/usr/share/nginx/html:ro", "web-cache:/var/cache/nginx"]
+    env: {APP_ENV: prod, DB_PASSWORD: change-me}
+compose:
+  - name: shop
+    file: stacks/shop/compose.yaml
+    env: {DB_HOST: db.internal}
+```
+
+- Env values never appear on a command line (where any user could read them with `ps`):
+  they are sent over stdin into `/etc/nxgans/containers/<name>.env` or the stack's `.env`, both mode `0600`.
+- Changes are detected with a hash of the desired spec (label `nxgans.spec` on containers, `.nxgans-spec` file for stacks),
+  so nxgans never reads secrets back from the server. Edits made by hand with `docker` are not detected unless the container is
+  recreated or stopped.
+- A moved image tag (`nginx:latest` updated upstream) is not pulled automatically. Pin versions.
+- Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied yet.
+- Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
+- Docker must already be installed (the `packages` section can do it, e.g. `docker.io`).
+
+Resources run in this order: packages, groups to create, users, group memberships, files, sudo rules, containers, compose stacks, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
 a change that `apply` will find already done (for example a membership added by `useradd -G`).
 

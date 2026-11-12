@@ -30,3 +30,17 @@ sudoers:
     nopasswd: true
     commands:
       - /usr/bin/systemctl restart nginx
+
+containers:
+  - name: web
+    image: nginx:1.27
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:80"]
+    env:
+      APP_ENV: prod
+
+compose:
+  - name: shop
+    file: stacks/shop/compose.yaml
+    env:
+      DB_PASSWORD: change-me # keep real secrets out of git (see ROADMAP)

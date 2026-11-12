@@ -5,12 +5,14 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 ## Done
 
 - **`package` module** (apt): install, remove and pin versions of system packages.
+- **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 
 ## Next
 
 - **`package` module for dnf/yum** (RHEL family).
 
-- **`docker` module**: manage containers/compose stacks without giving users the `docker` group.
+- **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
+  (relative files, build contexts), healthcheck-aware apply, detect manual `docker` edits.
 - **App config templates**: render `.env`, Apache vhosts and `.htaccess` from templates plus per-host variables, with secrets kept out of the repo.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
 - **File and directory creation** (`state: present` with content), and recursive permissions for directories.
