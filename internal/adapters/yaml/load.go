@@ -18,33 +18,36 @@ import (
 
 // Host is one inventory entry, with defaults already applied.
 type Host struct {
-	Name           string `yaml:"name"`
-	Address        string `yaml:"address"`
-	Port           int    `yaml:"port"`
-	User           string `yaml:"user"`
-	KeyFile        string `yaml:"key"`
-	KnownHostsFile string `yaml:"known_hosts"`
-	Become         bool   `yaml:"become"`
+	Name           string            `yaml:"name"`
+	Address        string            `yaml:"address"`
+	Port           int               `yaml:"port"`
+	User           string            `yaml:"user"`
+	KeyFile        string            `yaml:"key"`
+	KnownHostsFile string            `yaml:"known_hosts"`
+	Become         bool              `yaml:"become"`
+	Vars           map[string]string `yaml:"vars"`
 }
 
 type hostDefaults struct {
-	Port           int    `yaml:"port"`
-	User           string `yaml:"user"`
-	KeyFile        string `yaml:"key"`
-	KnownHostsFile string `yaml:"known_hosts"`
-	Become         *bool  `yaml:"become"`
+	Port           int               `yaml:"port"`
+	User           string            `yaml:"user"`
+	KeyFile        string            `yaml:"key"`
+	KnownHostsFile string            `yaml:"known_hosts"`
+	Become         *bool             `yaml:"become"`
+	Vars           map[string]string `yaml:"vars"`
 }
 
 type inventoryFile struct {
 	Defaults hostDefaults `yaml:"defaults"`
 	Hosts    []struct {
-		Name           string `yaml:"name"`
-		Address        string `yaml:"address"`
-		Port           int    `yaml:"port"`
-		User           string `yaml:"user"`
-		KeyFile        string `yaml:"key"`
-		KnownHostsFile string `yaml:"known_hosts"`
-		Become         *bool  `yaml:"become"`
+		Name           string            `yaml:"name"`
+		Address        string            `yaml:"address"`
+		Port           int               `yaml:"port"`
+		User           string            `yaml:"user"`
+		KeyFile        string            `yaml:"key"`
+		KnownHostsFile string            `yaml:"known_hosts"`
+		Become         *bool             `yaml:"become"`
+		Vars           map[string]string `yaml:"vars"`
 	} `yaml:"hosts"`
 }
 
@@ -63,6 +66,13 @@ func LoadInventory(path string) ([]Host, error) {
 		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22),
 			User: firstStr(h.User, d.User, "root"), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
 			KnownHostsFile: expand(firstStr(h.KnownHostsFile, d.KnownHostsFile, "~/.ssh/known_hosts"))}
+		out.Vars = map[string]string{}
+		for k, v := range d.Vars {
+			out.Vars[k] = v
+		}
+		for k, v := range h.Vars { // host vars override defaults
+			out.Vars[k] = v
+		}
 		switch {
 		case h.Become != nil:
 			out.Become = *h.Become
@@ -140,9 +150,9 @@ type stateFile struct {
 // users, group memberships, files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
-// Templates are rendered here with secrets, which may be nil when no
-// secrets file was given.
-func LoadState(path string, secrets ports.Secrets) ([]ports.Resource, error) {
+// Templates are rendered here for host, with secrets, which may be nil when
+// no secrets file was given.
+func LoadState(path string, secrets ports.Secrets, host templating.Host) ([]ports.Resource, error) {
 	var f stateFile
 	if err := decode(path, &f); err != nil {
 		return nil, err
@@ -159,7 +169,7 @@ func LoadState(path string, secrets ports.Secrets) ([]ports.Resource, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
 		}
-		content, err := templating.Render(context.Background(), tp.Src, src, tp.Vars, secrets)
+		content, err := templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}

@@ -161,3 +161,36 @@ func TestTemplateSecretWithoutSecretsFlagIsUsageError(t *testing.T) {
 		t.Fatalf("code=%d out=%s", code, out)
 	}
 }
+
+func hostVarsFiles(t *testing.T, web2Vars string) (inv, state string) {
+	dir := t.TempDir()
+	inv = filepath.Join(dir, "inventory.yaml")
+	state = filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n    vars: {server_name: a}\n  - name: web2\n    address: 10.0.0.6\n"+web2Vars), 0o600)
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte("{{ .Host.Vars.server_name }}"), 0o600)
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+	return inv, state
+}
+
+func TestTemplatesAreRenderedPerHost(t *testing.T) {
+	inv, state := hostVarsFiles(t, "    vars: {server_name: bbbb}\n")
+	fake := porttest.NewFake().
+		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
+		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "-v")
+
+	if code != 0 || !strings.Contains(out, "upload /etc/x (1 bytes") || !strings.Contains(out, "upload /etc/x (4 bytes") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestMissingHostVarFailsBeforeConnectingToAnyHost(t *testing.T) {
+	inv, state := hostVarsFiles(t, "")
+
+	code, out, dialed := run(t, porttest.NewFake(), "plan", "-i", inv, "-s", state)
+
+	if code != 2 || len(dialed) != 0 || !strings.Contains(out, "web2") || !strings.Contains(out, "server_name") {
+		t.Fatalf("code=%d dialed=%v out=%s", code, dialed, out)
+	}
+}

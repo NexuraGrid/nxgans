@@ -9,6 +9,7 @@ import (
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
+	"github.com/NexuraGrid/nxgans/internal/templating"
 )
 
 func write(t *testing.T, body string) string {
@@ -41,7 +42,7 @@ sudoers:
     nopasswd: true
     commands: [/usr/bin/systemctl restart nginx]
 `)
-	res, err := nxyaml.LoadState(p, nil)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ sudoers:
 
 func TestLoadStateRejectsUnknownFields(t *testing.T) {
 	p := write(t, "users:\n  - name: juan\n    gruops: [x]\n")
-	if _, err := nxyaml.LoadState(p, nil); err == nil {
+	if _, err := nxyaml.LoadState(p, nil, templating.Host{}); err == nil {
 		t.Fatal("expected typo to be rejected")
 	}
 }
@@ -110,7 +111,7 @@ func TestLoadStateRejectsDuplicateEntries(t *testing.T) {
 		"sudoers:\n  - name: x\n    user: a\n    commands: [/bin/a]\n  - name: x\n    user: b\n    commands: [/bin/b]\n",
 	}
 	for _, body := range cases {
-		if _, err := nxyaml.LoadState(write(t, body), nil); err == nil {
+		if _, err := nxyaml.LoadState(write(t, body), nil, templating.Host{}); err == nil {
 			t.Fatalf("expected duplicate to be rejected:\n%s", body)
 		}
 	}
@@ -127,7 +128,7 @@ packages:
   - name: curl
     version: 7.88.1-10
 `)
-	res, err := nxyaml.LoadState(p, nil)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ packages:
 }
 
 func TestLoadStateRejectsDuplicatePackage(t *testing.T) {
-	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n"), nil); err == nil {
+	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n"), nil, templating.Host{}); err == nil {
 		t.Fatal("expected duplicate package to be rejected")
 	}
 }
@@ -169,7 +170,7 @@ sudoers:
     commands: [/bin/true]
 `), 0o600)
 
-	res, err := nxyaml.LoadState(state, nil)
+	res, err := nxyaml.LoadState(state, nil, templating.Host{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ sudoers:
 }
 
 func TestLoadStateComposeFileMustExist(t *testing.T) {
-	_, err := nxyaml.LoadState(write(t, "compose:\n  - name: shop\n    file: nope.yaml\n"), nil)
+	_, err := nxyaml.LoadState(write(t, "compose:\n  - name: shop\n    file: nope.yaml\n"), nil, templating.Host{})
 	if err == nil {
 		t.Fatal("expected missing compose file error")
 	}
@@ -198,7 +199,7 @@ func TestLoadStateRejectsDuplicateContainerAndStack(t *testing.T) {
 		"containers:\n  - name: web\n    image: a\n  - name: web\n    image: b\n",
 		"compose:\n  - name: s\n    state: absent\n  - name: s\n    state: absent\n",
 	} {
-		if _, err := nxyaml.LoadState(write(t, body), nil); err == nil {
+		if _, err := nxyaml.LoadState(write(t, body), nil, templating.Host{}); err == nil {
 			t.Fatalf("expected duplicate rejected:\n%s", body)
 		}
 	}
@@ -235,7 +236,7 @@ files:
     owner: root
 `), 0o600)
 
-	res, err := nxyaml.LoadState(state, fakeSecrets{"db.password": "s3cret"})
+	res, err := nxyaml.LoadState(state, fakeSecrets{"db.password": "s3cret"}, templating.Host{})
 
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +255,7 @@ func TestLoadStateTemplateMissingSecretFails(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte(`{{ secret "db.password" }}`), 0o600)
 	state := filepath.Join(dir, "state.yaml")
 	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
-	if _, err := nxyaml.LoadState(state, fakeSecrets{}); err == nil {
+	if _, err := nxyaml.LoadState(state, fakeSecrets{}, templating.Host{}); err == nil {
 		t.Fatal("expected missing secret error")
 	}
 }
@@ -264,7 +265,41 @@ func TestLoadStateRejectsFileAndTemplateForSamePath(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte("x"), 0o600)
 	state := filepath.Join(dir, "state.yaml")
 	os.WriteFile(state, []byte("files:\n  - path: /etc/x\n    mode: \"0600\"\ntemplates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
-	if _, err := nxyaml.LoadState(state, nil); err == nil {
+	if _, err := nxyaml.LoadState(state, nil, templating.Host{}); err == nil {
 		t.Fatal("expected duplicate path rejected")
+	}
+}
+
+func TestLoadInventoryMergesDefaultAndHostVars(t *testing.T) {
+	p := write(t, `
+defaults:
+  vars: {env: prod, region: eu}
+hosts:
+  - name: web1
+    address: 10.0.0.5
+    vars: {region: us, server_name: web1.example.com}
+  - name: web2
+    address: 10.0.0.6
+`)
+	hosts, err := nxyaml.LoadInventory(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1, w2 := hosts[0].Vars, hosts[1].Vars
+	if w1["env"] != "prod" || w1["region"] != "us" || w1["server_name"] != "web1.example.com" || w2["region"] != "eu" || len(w2) != 2 {
+		t.Fatalf("web1=%v web2=%v", w1, w2)
+	}
+}
+
+func TestLoadStateRendersTemplatesForTheGivenHost(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "vhost.tmpl"), []byte("ServerName {{ .Host.Vars.server_name }}\n"), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: vhost.tmpl\n"), 0o600)
+
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "web1", Vars: map[string]string{"server_name": "web1.example.com"}})
+
+	if err != nil || string(res[0].(modules.Template).Content) != "ServerName web1.example.com\n" {
+		t.Fatalf("got %v err=%v", res, err)
 	}
 }

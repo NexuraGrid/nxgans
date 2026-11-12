@@ -37,10 +37,12 @@ defaults:                 # applied to every host unless overridden
   key: ~/.ssh/id_ed25519  # private key, unencrypted (default shown)
   known_hosts: ~/.ssh/known_hosts
   become: true            # run commands with "sudo -n" (needs NOPASSWD for the SSH user)
+  vars: {env: prod}       # template variables for every host
 hosts:
   - name: web1
     address: 10.0.0.5
     port: 22
+    vars: {server_name: web1.example.com}   # overrides defaults.vars
 ```
 
 Host keys are always verified against `known_hosts`. Add a new server first with
@@ -84,9 +86,13 @@ not `83`); keys must be strings, and the same key defined twice in one file is r
 users is refused. Secrets are read through a port (`ports.Secrets`), so other backends (Vault, encrypted files)
 can be added later without changing templates.
 
-Templates use Go [text/template](https://pkg.go.dev/text/template) syntax:
+Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
+as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address` and `.Host.Vars` (inventory `defaults.vars`
+merged with the host's `vars`). Templates are rendered for every selected host before connecting to any of them,
+so a variable missing on one host leaves all hosts untouched.
 
 ```
+ServerName {{ .Host.Vars.server_name }}
 APP_ENV={{ .Vars.env }}
 DB_PASSWORD={{ secret "db.password" }}
 {{- if eq .Vars.force_https "true" }}
