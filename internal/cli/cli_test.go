@@ -138,7 +138,7 @@ func TestSecretsFlagFeedsTemplatesAndCanRepeat(t *testing.T) {
 	os.WriteFile(prod, []byte("b: prod\n"), 0o600)
 	fake := porttest.NewFake().
 		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
-		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum -- '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
 
 	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", base, "--secrets", prod, "-v")
 

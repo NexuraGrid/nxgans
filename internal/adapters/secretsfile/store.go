@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -38,12 +39,24 @@ func Load(paths ...string) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("secrets file: %w", err)
 		}
-		var tree map[string]any
-		if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&tree); err != nil && !errors.Is(err, io.EOF) {
+		var doc yaml.Node
+		if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+			// yaml errors may quote file content; report only the position.
+			return nil, fmt.Errorf("secrets file %s: invalid YAML%s", p, yamlLine(err))
+		}
+		if len(doc.Content) == 0 {
+			continue // empty file
+		}
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("secrets file %s: top level must be a map of keys", p)
+		}
+		file := map[string]string{}
+		if err := flatten("", root, file); err != nil {
 			return nil, fmt.Errorf("secrets file %s: %w", p, err)
 		}
-		if err := flatten("", tree, s.values); err != nil {
-			return nil, fmt.Errorf("secrets file %s: %w", p, err)
+		for k, v := range file {
+			s.values[k] = v
 		}
 	}
 	return s, nil
@@ -57,24 +70,53 @@ func (s *Store) Secret(_ context.Context, key string) (string, error) {
 	return v, nil
 }
 
-func flatten(prefix string, tree map[string]any, out map[string]string) error {
-	for k, v := range tree {
-		key := k
-		if prefix != "" {
-			key = prefix + "." + k
+// flatten walks a mapping node and keeps every scalar exactly as written
+// (yaml would otherwise turn 0123 into 83 or 0x1F into 31).
+func flatten(prefix string, node *yaml.Node, out map[string]string) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		k, v := node.Content[i], node.Content[i+1]
+		if k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
+			return fmt.Errorf("line %d: keys must be strings", k.Line)
 		}
-		switch val := v.(type) {
-		case map[string]any:
-			if err := flatten(key, val, out); err != nil {
+		key := k.Value
+		if prefix != "" {
+			key = prefix + "." + k.Value
+		}
+		switch v.Kind {
+		case yaml.MappingNode:
+			if err := flatten(key, v, out); err != nil {
 				return err
 			}
-		case []any:
-			return fmt.Errorf("key %q: lists are not supported, use a string or nested keys", key)
-		case nil:
-			out[key] = ""
+			continue
+		case yaml.ScalarNode:
 		default:
-			out[key] = fmt.Sprint(val)
+			return fmt.Errorf("key %q (line %d): only strings and nested keys are supported", key, v.Line)
+		}
+		if _, dup := out[key]; dup {
+			return fmt.Errorf("key %q (line %d) is defined twice", key, k.Line)
+		}
+		if v.Tag == "!!null" {
+			out[key] = ""
+		} else {
+			out[key] = v.Value
 		}
 	}
 	return nil
+}
+
+// yamlLine extracts " (line N)" from a yaml error without its quoted content.
+func yamlLine(err error) string {
+	var te *yaml.TypeError
+	if errors.As(err, &te) {
+		return ""
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, "line "); i >= 0 {
+		j := i + 5
+		for j < len(msg) && msg[j] >= '0' && msg[j] <= '9' {
+			j++
+		}
+		return " (" + msg[i:j] + ")"
+	}
+	return ""
 }

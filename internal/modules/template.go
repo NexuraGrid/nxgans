@@ -47,14 +47,14 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		return nil, fmt.Errorf("%s: %w", t.ID(), stripID(err, f.ID()))
 	}
 	p := q(t.Path)
-	out, err := run(ctx, tr, "if [ -e "+p+" ]; then stat -c '%F' -- "+p+" && sha256sum -- "+p+"; else exit 3; fi", 3)
+	out, err := run(ctx, tr, "if [ -e "+p+" ]; then stat -c '%F' -- "+p+" && sha256sum < "+p+"; else exit 3; fi", 3)
 	if err != nil {
 		return nil, err
 	}
 	exists := out.ExitCode == 0
 	if exists {
 		lines := strings.SplitN(strings.TrimSpace(out.Stdout), "\n", 2)
-		if lines[0] != "regular file" {
+		if lines[0] != "regular file" && lines[0] != "regular empty file" {
 			return nil, fmt.Errorf("%s: refusing to overwrite a %s", t.ID(), lines[0])
 		}
 		current := ""
@@ -87,6 +87,10 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		ch.Commands = []string{"chown -h " + q(t.Owner) + " -- " + p}
 	case t.Group != "":
 		ch.Commands = []string{"chgrp -h " + q(t.Group) + " -- " + p}
+	}
+	if len(ch.Commands) > 0 && mode&0o7000 != 0 {
+		// chown clears setuid/setgid: set the mode again afterwards.
+		ch.Commands = append(ch.Commands, fmt.Sprintf("chmod %04o -- %s", mode, p))
 	}
 	return []domain.Change{ch}, nil
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
 )
 
-const inspectEnv = "if [ -e '/var/www/app/.env' ]; then stat -c '%F' -- '/var/www/app/.env' && sha256sum -- '/var/www/app/.env'; else exit 3; fi"
+const inspectEnv = "if [ -e '/var/www/app/.env' ]; then stat -c '%F' -- '/var/www/app/.env' && sha256sum < '/var/www/app/.env'; else exit 3; fi"
 
 var envTpl = modules.Template{Path: "/var/www/app/.env", Owner: "root", Group: "www-data", Mode: "0640", Content: []byte("DB_PASSWORD=s3cret\n"), Source: "app.env.tmpl"}
 
@@ -45,14 +45,14 @@ func TestTemplateMissingFileIsUploadedThenOwned(t *testing.T) {
 }
 
 func TestTemplateChangedContentIsReuploaded(t *testing.T) {
-	changes, _ := envTpl.Plan(context.Background(), tplHost(ports.Output{Stdout: "regular file\n" + sum([]byte("old")) + "  /var/www/app/.env\n"}))
+	changes, _ := envTpl.Plan(context.Background(), tplHost(ports.Output{Stdout: "regular file\n" + sum([]byte("old")) + "  -\n"}))
 	if len(changes) != 1 || len(changes[0].Uploads) != 1 || !strings.Contains(changes[0].Summary, "update") {
 		t.Fatalf("got %+v", changes)
 	}
 }
 
 func TestTemplateSameContentOnlyFixesPermissions(t *testing.T) {
-	fake := tplHost(ports.Output{Stdout: "regular file\n" + sum(envTpl.Content) + "  /var/www/app/.env\n"}).
+	fake := tplHost(ports.Output{Stdout: "regular file\n" + sum(envTpl.Content) + "  -\n"}).
 		On(statEnv, ports.Output{Stdout: "regular file:root:root:644\n"})
 
 	changes, err := envTpl.Plan(context.Background(), fake)
@@ -64,7 +64,7 @@ func TestTemplateSameContentOnlyFixesPermissions(t *testing.T) {
 }
 
 func TestTemplateInDesiredStateHasNoChanges(t *testing.T) {
-	fake := tplHost(ports.Output{Stdout: "regular file\n" + sum(envTpl.Content) + "  /var/www/app/.env\n"}).
+	fake := tplHost(ports.Output{Stdout: "regular file\n" + sum(envTpl.Content) + "  -\n"}).
 		On(statEnv, ports.Output{Stdout: "regular file:root:www-data:640\n"})
 	changes, err := envTpl.Plan(context.Background(), fake)
 	if err != nil || len(changes) != 0 {
@@ -88,5 +88,27 @@ func TestTemplateRefusesSymlinkAndUnsafeParents(t *testing.T) {
 	unsafe := porttest.NewFake().On(statParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\njuan:juan:755:/var/www/app\n"})
 	if _, err := envTpl.Plan(context.Background(), unsafe); err == nil || !strings.Contains(err.Error(), "writable by user juan") {
 		t.Fatalf("expected parent refusal, got %v", err)
+	}
+}
+
+const inspectEnvStdin = "if [ -e '/var/www/app/.env' ]; then stat -c '%F' -- '/var/www/app/.env' && sha256sum < '/var/www/app/.env'; else exit 3; fi"
+
+func TestTemplateOverwritesExistingEmptyFile(t *testing.T) {
+	fake := porttest.NewFake().On(statParents, ports.Output{Stdout: safeParents}).
+		On(inspectEnvStdin, ports.Output{Stdout: "regular empty file\n" + sum(nil) + "  -\n"})
+	changes, err := envTpl.Plan(context.Background(), fake)
+	if err != nil || len(changes) != 1 || len(changes[0].Uploads) != 1 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestTemplateReappliesModeAfterChownSoSetgidSurvives(t *testing.T) {
+	tpl := envTpl
+	tpl.Mode = "2750"
+	fake := porttest.NewFake().On(statParents, ports.Output{Stdout: safeParents}).On(inspectEnvStdin, ports.Output{ExitCode: 3})
+	changes, _ := tpl.Plan(context.Background(), fake)
+	want := []string{"chown -h 'root':'www-data' -- '/var/www/app/.env'", "chmod 2750 -- '/var/www/app/.env'"}
+	if !reflect.DeepEqual(commands(changes), want) {
+		t.Fatalf("got %v", commands(changes))
 	}
 }

@@ -78,7 +78,8 @@ db:
   password: "pa$word #1"
 ```
 
-Nested keys are joined with dots (`db.password`). Pass several files to layer them
+Nested keys are joined with dots (`db.password`). Values are kept exactly as written (`0123` stays `0123`,
+not `83`); keys must be strings, and the same key defined twice in one file is rejected. Pass several files to layer them
 (`--secrets base.secrets.yaml --secrets prod.secrets.yaml`): later files win. A secrets file readable by other
 users is refused. Secrets are read through a port (`ports.Secrets`), so other backends (Vault, encrypted files)
 can be added later without changing templates.
