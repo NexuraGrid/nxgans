@@ -67,7 +67,8 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(ctx, t, "docker container ls -a --filter "+q("name=^/"+c.Name+"$")+` --format '{{.Label "nxgans.spec"}}|{{.State}}'`)
+	// The name filter is a regular expression: escape dots so "a.b" cannot match "axb".
+	out, err := run(ctx, t, "docker container ls -a --filter "+q("name=^/"+regexp.QuoteMeta(c.Name)+"$")+` --format '{{.Label "nxgans.spec"}}|{{.State}}'`)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +85,8 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 		return nil, nil
 	case exists && hash == c.SpecHash() && status == "running":
 		return nil, nil
+	case exists && hash == c.SpecHash() && status == "paused":
+		return []domain.Change{{Resource: c.ID(), Summary: "unpause container", Commands: []string{"docker unpause -- " + q(c.Name)}}}, nil
 	case exists && hash == c.SpecHash():
 		return []domain.Change{{Resource: c.ID(), Summary: "start container (was " + status + ")", Commands: []string{"docker start -- " + q(c.Name)}}}, nil
 	}
@@ -124,6 +127,7 @@ func (c Container) runCommand() string {
 }
 
 // renderEnv returns env file content (KEY=value lines) with sorted keys.
+// docker run --env-file reads everything after the first '=' literally.
 func renderEnv(env map[string]string) []byte {
 	keys := make([]string, 0, len(env))
 	for k := range env {

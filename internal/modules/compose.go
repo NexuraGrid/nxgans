@@ -78,7 +78,7 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 	}
 	ch.Uploads = []domain.Upload{{Path: s.file("compose.yaml"), Content: s.Compose, Mode: 0o600}}
 	if len(s.Env) > 0 {
-		ch.Uploads = append(ch.Uploads, domain.Upload{Path: s.file(".env"), Content: renderEnv(s.Env), Mode: 0o600})
+		ch.Uploads = append(ch.Uploads, domain.Upload{Path: s.file(".env"), Content: renderComposeEnv(s.Env), Mode: 0o600})
 	} else {
 		ch.Commands = append(ch.Commands, "rm -f -- "+q(s.file(".env")))
 	}
@@ -121,5 +121,25 @@ func (s ComposeStack) validate() (string, error) {
 	if len(s.Compose) == 0 {
 		return "", fmt.Errorf("%s: compose file is empty or missing", s.ID())
 	}
-	return state, validEnv(s.ID(), s.Env)
+	if err := validEnv(s.ID(), s.Env); err != nil {
+		return "", err
+	}
+	for k, v := range s.Env {
+		if strings.HasSuffix(v, `\`) || strings.Contains(v, `\'`) {
+			return "", fmt.Errorf("%s: env variable %s cannot be written to a compose .env (it ends with \\ or contains \\')", s.ID(), k)
+		}
+	}
+	return state, nil
+}
+
+// renderComposeEnv writes single-quoted values. Compose's dotenv parser
+// otherwise expands $VAR, cuts at " #", strips quotes and trims spaces, which
+// would silently change generated passwords. Inside single quotes only \' is
+// special; values that end with \ or contain \' are rejected by validate.
+func renderComposeEnv(env map[string]string) []byte {
+	quoted := make(map[string]string, len(env))
+	for k, v := range env {
+		quoted[k] = "'" + strings.ReplaceAll(v, "'", `\'`) + "'"
+	}
+	return renderEnv(quoted)
 }

@@ -84,6 +84,10 @@ compose:
   so nxgans never reads secrets back from the server. Edits made by hand with `docker` are not detected unless the container is
   recreated or stopped.
 - A moved image tag (`nginx:latest` updated upstream) is not pulled automatically. Pin versions.
+- Stack `.env` values are written single-quoted, so `$`, ` #`, quotes and spaces reach compose unchanged.
+  Values ending with `\` or containing `\'` cannot be represented and are rejected.
+- `compose` with `state: absent` deletes `/opt/nxgans/compose/<name>/`, **including data in relative bind mounts**
+  (`./data:/var/lib/postgresql/data`). Use named volumes or absolute paths for data you want to keep.
 - Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied yet.
 - Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
 - Docker must already be installed (the `packages` section can do it, e.g. `docker.io`).

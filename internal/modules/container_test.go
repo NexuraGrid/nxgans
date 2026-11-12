@@ -141,3 +141,29 @@ func TestContainerRejectsInvalidSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerEnvFileStaysLiteralForDockerRun(t *testing.T) {
+	fake := porttest.NewFake().On(lsWeb, ports.Output{})
+	c := web
+	c.Env = map[string]string{"A": "pa$word #x"}
+	changes, _ := c.Plan(context.Background(), fake)
+	if string(changes[0].Uploads[0].Content) != "A=pa$word #x\n" {
+		t.Fatalf("docker run --env-file reads values literally, got %q", changes[0].Uploads[0].Content)
+	}
+}
+
+func TestContainerNameIsMatchedExactlyNotAsRegex(t *testing.T) {
+	cmd := "docker container ls -a --filter 'name=^/a\\.b$' --format '{{.Label \"nxgans.spec\"}}|{{.State}}'"
+	fake := porttest.NewFake().On(cmd, ports.Output{})
+	if _, err := (modules.Container{Name: "a.b", Image: "busybox:1.36"}).Plan(context.Background(), fake); err != nil {
+		t.Fatalf("expected escaped name filter: %v", err)
+	}
+}
+
+func TestContainerPausedIsUnpaused(t *testing.T) {
+	fake := porttest.NewFake().On(lsWeb, ports.Output{Stdout: web.SpecHash() + "|paused\n"})
+	changes, _ := web.Plan(context.Background(), fake)
+	if !reflect.DeepEqual(commands(changes), []string{"docker unpause -- 'web'"}) {
+		t.Fatalf("got %v", commands(changes))
+	}
+}

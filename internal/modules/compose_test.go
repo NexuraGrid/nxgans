@@ -40,7 +40,7 @@ func TestComposeMissingStackIsUploadedAndStarted(t *testing.T) {
 		t.Fatalf("got %v", c.Commands)
 	}
 	if len(c.Uploads) != 2 || c.Uploads[0].Path != "/opt/nxgans/compose/shop/compose.yaml" ||
-		c.Uploads[1].Path != "/opt/nxgans/compose/shop/.env" || string(c.Uploads[1].Content) != "POSTGRES_PASSWORD=s3cret\n" ||
+		c.Uploads[1].Path != "/opt/nxgans/compose/shop/.env" || string(c.Uploads[1].Content) != "POSTGRES_PASSWORD='s3cret'\n" ||
 		c.Uploads[1].Mode != 0o600 {
 		t.Fatalf("unexpected uploads: %+v", c.Uploads)
 	}
@@ -115,6 +115,30 @@ func TestComposeRejectsInvalidStack(t *testing.T) {
 	for _, s := range bad {
 		if _, err := s.Plan(context.Background(), porttest.NewFake()); err == nil {
 			t.Fatalf("expected validation error for %+v", s)
+		}
+	}
+}
+
+func TestComposeEnvIsSingleQuotedSoComposeKeepsItLiteral(t *testing.T) {
+	fake := porttest.NewFake().On(readShopSpec, ports.Output{ExitCode: 3})
+	s := shop
+	s.Env = map[string]string{"A": "pa$word #x", "B": "it's", "C": `back\slash`, "D": "  spaced  "}
+
+	changes, err := s.Plan(context.Background(), fake)
+
+	want := "A='pa$word #x'\nB='it\\'s'\nC='back\\slash'\nD='  spaced  '\n"
+	if err != nil || string(changes[0].Uploads[1].Content) != want {
+		t.Fatalf("got %q err=%v, want %q", changes[0].Uploads[1].Content, err, want)
+	}
+}
+
+func TestComposeRejectsEnvValuesComposeCannotRepresent(t *testing.T) {
+	for _, v := range []string{`ends\`, `a\'b`} {
+		s := shop
+		s.Env = map[string]string{"A": v}
+		_, err := s.Plan(context.Background(), porttest.NewFake())
+		if err == nil || !strings.Contains(err.Error(), "cannot be written to a compose .env") {
+			t.Fatalf("expected %q to be rejected as unrepresentable, got %v", v, err)
 		}
 	}
 }

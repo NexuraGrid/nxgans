@@ -13,6 +13,12 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
   (relative files, build contexts), healthcheck-aware apply, detect manual `docker` edits.
+  - One-shot compose services (migrations, init jobs) are reported as stopped on every plan; allow marking them.
+  - Containers in a `restarting` (crash) loop get a "start" change on every plan; report them as unhealthy instead.
+  - Warn before replacing a container with the declared name that nxgans did not create (no `nxgans.spec` label).
+  - Use a keyed hash (HMAC) for `nxgans.spec`: the label includes env values and a weak secret could be brute-forced
+    by anyone able to run `docker inspect`.
+  - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
 - **App config templates**: render `.env`, Apache vhosts and `.htaccess` from templates plus per-host variables, with secrets kept out of the repo.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
 - **File and directory creation** (`state: present` with content), and recursive permissions for directories.
