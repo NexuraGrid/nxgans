@@ -2,9 +2,14 @@
 
 Items deliberately left out of the first version (agentless MVP), roughly in suggested order.
 
+## Done
+
+- **`package` module** (apt): install, remove and pin versions of system packages.
+
 ## Next
 
-- **`package` module**: install/remove system packages (apt first), so "who can install" stays centralized.
+- **`package` module for dnf/yum** (RHEL family).
+
 - **`docker` module**: manage containers/compose stacks without giving users the `docker` group.
 - **App config templates**: render `.env`, Apache vhosts and `.htaccess` from templates plus per-host variables, with secrets kept out of the repo.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
