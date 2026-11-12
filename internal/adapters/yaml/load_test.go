@@ -113,3 +113,32 @@ func TestLoadStateRejectsDuplicateEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadStatePackagesRunFirst(t *testing.T) {
+	p := write(t, `
+users:
+  - name: juan
+packages:
+  - name: nginx
+  - name: telnet
+    state: absent
+  - name: curl
+    version: 7.88.1-10
+`)
+	res, err := nxyaml.LoadState(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 4 || res[0].ID() != "package[nginx]" || res[2].ID() != "package[curl]" || res[3].ID() != "user[juan]" {
+		t.Fatalf("unexpected order: %v", res)
+	}
+	if c := res[2].(modules.Package); c.Version != "7.88.1-10" {
+		t.Fatalf("version not loaded: %+v", c)
+	}
+}
+
+func TestLoadStateRejectsDuplicatePackage(t *testing.T) {
+	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n")); err == nil {
+		t.Fatal("expected duplicate package to be rejected")
+	}
+}

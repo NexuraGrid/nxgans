@@ -3,7 +3,7 @@
 Declarative configuration management for servers, inspired by Ansible and written in Go.
 You describe the desired state in YAML; nxgans connects over SSH, shows what differs, and fixes only that.
 
-Current scope: OS users, groups, file ownership/permissions, and sudo rules.
+Current scope: system packages (apt), OS users, groups, file ownership/permissions, and sudo rules.
 
 ## Quick start
 
@@ -48,17 +48,18 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 
 | Section | Fields | Notes |
 |---------|--------|-------|
+| `packages` | `name`, `state`, `version` | apt (Debian/Ubuntu). `version` pins an exact version. Package lists are refreshed only when an install fails. `absent` runs `apt-get remove` (config files are kept). |
 | `groups` | `name`, `state`, `members`, `not_members` | Users listed in neither set are left untouched. |
 | `users` | `name`, `state`, `shell`, `groups` | `groups` are added, never removed; use `not_members` on the group to remove. `absent` runs `userdel` and keeps the home directory. |
 | `files` | `path`, `owner`, `group`, `mode` | Manages existing files and directories only. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
-`state` is `present` (default) or `absent`. Two entries for the same user, group, file path or sudo rule are rejected.
+`state` is `present` (default) or `absent`. Two entries for the same package, user, group, file path or sudo rule are rejected.
 
 Sudo command arguments follow sudoers rules: a bare path (`/usr/bin/systemctl`) allows **any** arguments,
 and `*`, `?`, `[...]` are wildcards. Always list the exact arguments you want to allow.
 
-Resources run in this order: groups to create, users, group memberships, files, sudo rules, groups to remove.
+Resources run in this order: packages, groups to create, users, group memberships, files, sudo rules, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
 a change that `apply` will find already done (for example a membership added by `useradd -G`).
 

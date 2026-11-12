@@ -76,6 +76,11 @@ func LoadInventory(path string) ([]Host, error) {
 }
 
 type stateFile struct {
+	Packages []struct {
+		Name    string `yaml:"name"`
+		State   string `yaml:"state"`
+		Version string `yaml:"version"`
+	} `yaml:"packages"`
 	Groups []struct {
 		Name       string   `yaml:"name"`
 		State      string   `yaml:"state"`
@@ -105,7 +110,7 @@ type stateFile struct {
 }
 
 // LoadState reads the desired state and returns resources in a safe order:
-// groups to create, users, group memberships, files, sudo rules, and finally
+// packages (installing one may create users and groups), groups to create, users, group memberships, files, sudo rules, and finally
 // groups to remove (after users that may reference them were handled).
 func LoadState(path string) ([]ports.Resource, error) {
 	var f stateFile
@@ -115,7 +120,10 @@ func LoadState(path string) ([]ports.Resource, error) {
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var created, memberships, removed, users, files, sudoers []ports.Resource
+	var packages, created, memberships, removed, users, files, sudoers []ports.Resource
+	for _, p := range f.Packages {
+		packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+	}
 	for _, g := range f.Groups {
 		grp := modules.Group{Name: g.Name, State: g.State}
 		if g.State == modules.StateAbsent {
@@ -137,7 +145,7 @@ func LoadState(path string) ([]ports.Resource, error) {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{created, users, memberships, files, sudoers, removed} {
+	for _, part := range [][]ports.Resource{packages, created, users, memberships, files, sudoers, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -154,6 +162,11 @@ func checkDuplicates(path string, f stateFile) error {
 		}
 		seen[id] = true
 		return nil
+	}
+	for _, p := range f.Packages {
+		if err := check("package", p.Name); err != nil {
+			return err
+		}
 	}
 	for _, g := range f.Groups {
 		if err := check("group", g.Name); err != nil {

@@ -1,4 +1,9 @@
 # Desired state applied to every host in the inventory.
+packages:
+  - name: nginx
+  - name: telnet
+    state: absent
+
 groups:
   - name: developers
   - name: docker
