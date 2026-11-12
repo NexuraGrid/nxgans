@@ -17,7 +17,7 @@ Objective: next three ROADMAP items. Branches: `feat/dnf-packages`, `feat/host-v
 - [x] T1 (S1) dnf/yum support in package module — inline — commit "feat(modules): support dnf and yum"
 - [x] T2 (S2) per-host vars in inventory and templates — inline — commit "feat(templates): per-host variables"
 - [x] T3 (S3a, S3b, S4) age decryption in secrets loader + `--age-key` — inline — commit "feat(secrets): decrypt age-encrypted secrets files"
-- [ ] T4 (S3c) `nxgans secrets` subcommands + docs — inline
+- [x] T4 (S3c) `nxgans secrets` subcommands + docs — inline — commit "feat(cli): add nxgans secrets"
 
 Route evidence: sequential units, no parallel writers, no context backstop → inline.
 
@@ -28,3 +28,4 @@ Route evidence: sequential units, no parallel writers, no context backstop → i
 - L3: T2 evidence: RED observed (vet: Render/LoadState signatures, new tests); `go test -count=1 ./...` 8 pkgs ok; CLI test proves per-host rendering and that a missing host var exits 2 before dialing any host. E2E Debian: `.Host.Name/.Address/.Vars` (defaults + host) rendered, plan "no changes".
 - L4 (2026-11-11, user): "Ok vamos con age" → filippo.io/age v1.2.1. Branch feat/encrypted-secrets stacked on feat/host-vars.
 - L5: T3 evidence: RED observed (agecrypt build, secretsfile LoadWith undefined, 3 CLI key-resolution tests); `go test -count=1 ./...` 9 pkgs ok. Encrypted file detected by content; key read only when an encrypted file is given; plain+encrypted layering covered.
+- L6: T4 evidence: RED observed (5 tests); `go test -count=1 ./...` 9 pkgs ok. Also fixed pre-existing duplicated "Flags:" in `plan -h` (test added). E2E Debian: keygen at default path (0600) → encrypt (armored, no plaintext) → apply with plain base + encrypted prod via default key: DB_HOST from plain, DB_PASSWORD from encrypted → plan "no changes"; without key → clear error. `age.key` added to .gitignore.

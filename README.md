@@ -21,7 +21,8 @@ go build -o nxgans ./cmd/nxgans
 |------|---------|
 | `-i` | Inventory file (required) |
 | `-s` | Desired state file (required) |
-| `--secrets <file>` | Local secrets file (YAML, mode `0600`). Repeatable; later files override earlier ones |
+| `--secrets <file>` | Secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
+| `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
 | `--host <name>` | Run only against one inventory host |
 | `-v` | Print the shell commands of each change |
 
@@ -85,6 +86,24 @@ not `83`); keys must be strings, and the same key defined twice in one file is r
 (`--secrets base.secrets.yaml --secrets prod.secrets.yaml`): later files win. A secrets file readable by other
 users is refused. Secrets are read through a port (`ports.Secrets`), so other backends (Vault, encrypted files)
 can be added later without changing templates.
+
+#### Encrypted secrets (age)
+
+Encrypted files can be committed to git and are decrypted in memory only. They layer with plain files:
+
+```sh
+nxgans secrets keygen                      # creates ~/.config/nxgans/age.key (0600), prints your public key
+nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
+nxgans secrets decrypt prod.secrets.yaml.age   # print it, e.g. to check a value
+
+nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
+```
+
+- `.age-recipients` holds one public key (`age1...`) per line for everyone (and every CI) allowed to decrypt;
+  commit it. Private keys never go to git (`age.key` is ignored).
+- `encrypt` validates the file first, so a broken secrets file is never committed encrypted.
+- Files are compatible with the standard [`age`](https://age-encryption.org) CLI.
+- After adding or removing a person, re-run `encrypt` with the updated recipients.
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
 as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address` and `.Host.Vars` (inventory `defaults.vars`
@@ -158,7 +177,8 @@ internal/modules/       user, group, file, sudoers
 internal/adapters/ssh/  Transport over SSH
 internal/adapters/become/  runs commands through sudo
 internal/adapters/yaml/ inventory and state loading
-internal/adapters/secretsfile/ Secrets from local YAML files
+internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
+internal/adapters/agecrypt/    age encryption
 internal/templating/    template rendering (vars + secrets)
 internal/cli/           argument parsing and output
 ```

@@ -66,20 +66,8 @@ func LoadWith(opts Options, paths ...string) (*Store, error) {
 				return nil, fmt.Errorf("secrets file %s is accessible by other users (mode %04o); run: chmod 600 %s (or encrypt it with: nxgans secrets encrypt)", p, info.Mode().Perm(), p)
 			}
 		}
-		var doc yaml.Node
-		if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
-			// yaml errors may quote file content; report only the position.
-			return nil, fmt.Errorf("secrets file %s: invalid YAML%s", p, yamlLine(err))
-		}
-		if len(doc.Content) == 0 {
-			continue // empty file
-		}
-		root := doc.Content[0]
-		if root.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("secrets file %s: top level must be a map of keys", p)
-		}
-		file := map[string]string{}
-		if err := flatten("", root, file); err != nil {
+		file, err := parse(data)
+		if err != nil {
 			return nil, fmt.Errorf("secrets file %s: %w", p, err)
 		}
 		for k, v := range file {
@@ -87,6 +75,33 @@ func LoadWith(opts Options, paths ...string) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+// Validate checks that data is a valid plain secrets file.
+func Validate(data []byte) error {
+	_, err := parse(data)
+	return err
+}
+
+// parse reads a secrets document into flattened keys.
+func parse(data []byte) (map[string]string, error) {
+	var doc yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		// yaml errors may quote file content; report only the position.
+		return nil, fmt.Errorf("invalid YAML%s", yamlLine(err))
+	}
+	out := map[string]string{}
+	if len(doc.Content) == 0 {
+		return out, nil // empty file
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("top level must be a map of keys")
+	}
+	if err := flatten("", root, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func loadKey(opts Options, file string) ([]age.Identity, error) {

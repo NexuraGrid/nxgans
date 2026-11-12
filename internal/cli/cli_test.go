@@ -269,3 +269,10 @@ func TestEncryptedSecretsWithoutAnyKeyIsUsageError(t *testing.T) {
 		t.Fatalf("code=%d out=%s", code, out)
 	}
 }
+
+func TestHelpListsFlagsOnce(t *testing.T) {
+	_, out, _ := run(t, porttest.NewFake(), "plan", "-h")
+	if strings.Count(out, "Flags:") != 1 || !strings.Contains(out, "-age-key") || !strings.Contains(out, "secrets") {
+		t.Fatalf("out=%s", out)
+	}
+}

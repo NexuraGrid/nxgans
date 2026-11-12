@@ -8,6 +8,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
+- **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 
 ## Next
 
@@ -20,7 +21,8 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
   - Use a keyed hash (HMAC) for `nxgans.spec`: the label includes env values and a weak secret could be brute-forced
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
-- **More secrets backends** behind `ports.Secrets`: encrypted files in the repo (age/SOPS), Vault, Bitwarden.
+- **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
+- `nxgans secrets edit` (decrypt to a private temp file, open `$EDITOR`, re-encrypt) and `rekey` for recipient changes.
 - **Host groups** in the inventory (vars per group) and a TOML loader for secrets/state.
 - **Template diff in `plan -v`** for files marked as non-secret.
 - Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.

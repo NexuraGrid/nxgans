@@ -1,3 +1,4 @@
 /nxgans
 /dist/
 *.secrets.yaml
+age.key

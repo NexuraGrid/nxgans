@@ -30,16 +30,19 @@ const (
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name>] [-v]
+       nxgans secrets <keygen|encrypt|decrypt> ...
 
 Commands:
-  plan    show what would change on each host, without modifying anything
-  apply   apply the changes needed to reach the desired state
-
-Flags:
+  plan     show what would change on each host, without modifying anything
+  apply    apply the changes needed to reach the desired state
+  secrets  manage age-encrypted secrets files (run "nxgans secrets" for help)
 `
 
 // Run executes the CLI and returns the process exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dialer) int {
+	if len(args) > 0 && args[0] == "secrets" {
+		return runSecrets(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
