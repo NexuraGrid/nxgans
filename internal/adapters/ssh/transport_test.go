@@ -4,13 +4,18 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
-	"io"
+	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,8 +25,14 @@ import (
 	nxssh "github.com/NexuraGrid/nxgans/internal/adapters/ssh"
 )
 
-// fakeServer accepts one public key and answers "exec" requests: the command
-// "fail" exits 7 with stderr, anything else is echoed on stdout with exit 0.
+// received records the raw command strings the fake server got.
+var received struct {
+	sync.Mutex
+	cmds []string
+}
+
+// fakeServer accepts one public key and runs every "exec" request with the
+// local /bin/sh, like a real server whose login shell is sh.
 func fakeServer(t *testing.T, clientKey gossh.PublicKey) (addr string, hostKey gossh.PublicKey) {
 	t.Helper()
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
@@ -67,14 +78,19 @@ func serve(conn net.Conn, cfg *gossh.ServerConfig) {
 				}
 				req.Reply(true, nil)
 				cmd := string(req.Payload[4:])
+				received.Lock()
+				received.cmds = append(received.cmds, cmd)
+				received.Unlock()
+				c := exec.Command("/bin/sh", "-c", cmd)
+				c.Stdin, c.Stdout, c.Stderr = ch, ch, ch.Stderr()
 				status := uint32(0)
-				if cmd == "cat" {
-					io.Copy(ch, ch) // echo stdin until the client closes it
-				} else if cmd == "fail" {
-					ch.Stderr().Write([]byte("boom"))
-					status = 7
-				} else {
-					ch.Write([]byte(cmd))
+				if err := c.Run(); err != nil {
+					var ee *exec.ExitError
+					if errors.As(err, &ee) {
+						status = uint32(ee.ExitCode())
+					} else {
+						status = 255
+					}
 				}
 				b := make([]byte, 4)
 				binary.BigEndian.PutUint32(b, status)
@@ -114,12 +130,12 @@ func TestRunReturnsStdoutAndExitCode(t *testing.T) {
 	}
 	defer tr.Close()
 
-	ok, err := tr.Run(context.Background(), "hello")
-	if err != nil || ok.Stdout != "hello" || ok.ExitCode != 0 {
+	ok, err := tr.Run(context.Background(), "echo hello")
+	if err != nil || ok.Stdout != "hello\n" || ok.ExitCode != 0 {
 		t.Fatalf("got %+v err=%v", ok, err)
 	}
-	bad, err := tr.Run(context.Background(), "fail")
-	if err != nil || bad.ExitCode != 7 || bad.Stderr != "boom" {
+	bad, err := tr.Run(context.Background(), "echo boom >&2; exit 7")
+	if err != nil || bad.ExitCode != 7 || bad.Stderr != "boom\n" {
 		t.Fatalf("non-zero exit must be reported in Output, got %+v err=%v", bad, err)
 	}
 }
@@ -169,5 +185,32 @@ func TestRunInputSendsStdin(t *testing.T) {
 	out, err := tr.RunInput(context.Background(), "cat", []byte("secret"))
 	if err != nil || out.Stdout != "secret" {
 		t.Fatalf("got %+v err=%v", out, err)
+	}
+}
+
+var wrapped = regexp.MustCompile(`^sh -c 'eval "\$\(echo ([A-Za-z0-9+/=]+) \| base64 -d\)"'$`)
+
+func TestCommandsAreSentAsPortableShWrapper(t *testing.T) {
+	tr, err := nxssh.Dial(context.Background(), setup(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	cmd := `if [ -e / ]; then printf '%s' "it's ok"; fi`
+
+	out, err := tr.Run(context.Background(), cmd)
+
+	if err != nil || out.Stdout != "it's ok" {
+		t.Fatalf("got %+v err=%v", out, err)
+	}
+	received.Lock()
+	last := received.cmds[len(received.cmds)-1]
+	received.Unlock()
+	m := wrapped.FindStringSubmatch(last)
+	if m == nil {
+		t.Fatalf("command must be wrapped so any login shell (fish, csh) passes it untouched, got %q", last)
+	}
+	if decoded, _ := base64.StdEncoding.DecodeString(m[1]); string(decoded) != cmd || strings.ContainsAny(last, "\\;[") {
+		t.Fatalf("payload mismatch or shell syntax outside the wrapper: %q", last)
 	}
 }

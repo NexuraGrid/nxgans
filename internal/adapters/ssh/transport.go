@@ -4,6 +4,7 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -99,7 +100,7 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- sess.Run(cmd) }()
+	go func() { done <- sess.Run(portable(cmd)) }()
 
 	select {
 	case <-ctx.Done():
@@ -121,3 +122,12 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 }
 
 func (t *Transport) Close() error { return t.client.Close() }
+
+// portable wraps cmd so it runs under POSIX sh whatever the user's login
+// shell is (fish, csh, ...). SSH hands the command line to the login shell;
+// base64 has no characters any shell treats specially, so the login shell
+// passes the payload untouched and sh decodes and evaluates it. stdin is left
+// free for RunInput.
+func portable(cmd string) string {
+	return `sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(cmd)) + ` | base64 -d)"'`
+}
