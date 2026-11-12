@@ -3,7 +3,7 @@
 Declarative configuration management for servers, inspired by Ansible and written in Go.
 You describe the desired state in YAML; nxgans connects over SSH, shows what differs, and fixes only that.
 
-Current scope: system packages (apt), OS users, groups, file ownership/permissions, sudo rules, Docker containers and Docker Compose stacks.
+Current scope: system packages (apt), OS users, groups, file ownership/permissions, sudo rules, files rendered from templates with secrets, Docker containers and Docker Compose stacks.
 
 ## Quick start
 
@@ -12,12 +12,16 @@ go build -o nxgans ./cmd/nxgans
 
 ./nxgans plan  -i examples/inventory.yaml -s examples/state.yaml   # show changes, touch nothing
 ./nxgans apply -i examples/inventory.yaml -s examples/state.yaml   # apply them
+
+# with secrets (see "Secrets and templates")
+./nxgans apply -i examples/inventory.yaml -s examples/state.yaml --secrets prod.secrets.yaml
 ```
 
 | Flag | Meaning |
 |------|---------|
 | `-i` | Inventory file (required) |
 | `-s` | Desired state file (required) |
+| `--secrets <file>` | Local secrets file (YAML, mode `0600`). Repeatable; later files override earlier ones |
 | `--host <name>` | Run only against one inventory host |
 | `-v` | Print the shell commands of each change |
 
@@ -54,6 +58,7 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 | `files` | `path`, `owner`, `group`, `mode` | Manages existing files and directories only. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
+| `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`. A path can be managed by `files` or `templates`, not both. |
 | `containers` | `name`, `state`, `image`, `restart`, `ports`, `volumes`, `env`, `command` | Like a declarative `docker run`. Recreated when any field changes, started when stopped. |
 | `compose` | `name`, `state`, `file`, `env` | Uploads `file` (relative to the state file) to `/opt/nxgans/compose/<name>/compose.yaml` and runs `docker compose up -d`. `env` becomes the `.env` used for `${VAR}` interpolation. Re-applied when the file or env changes; stopped services are started. `absent` runs `down` and removes the directory. |
 
@@ -61,6 +66,35 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 
 Sudo command arguments follow sudoers rules: a bare path (`/usr/bin/systemctl`) allows **any** arguments,
 and `*`, `?`, `[...]` are wildcards. Always list the exact arguments you want to allow.
+
+### Secrets and templates
+
+Secrets live in local YAML files that never go to git (`*.secrets.yaml` is ignored):
+
+```yaml
+# prod.secrets.yaml  (chmod 600)
+db:
+  host: db.internal
+  password: "pa$word #1"
+```
+
+Nested keys are joined with dots (`db.password`). Pass several files to layer them
+(`--secrets base.secrets.yaml --secrets prod.secrets.yaml`): later files win. A secrets file readable by other
+users is refused. Secrets are read through a port (`ports.Secrets`), so other backends (Vault, encrypted files)
+can be added later without changing templates.
+
+Templates use Go [text/template](https://pkg.go.dev/text/template) syntax:
+
+```
+APP_ENV={{ .Vars.env }}
+DB_PASSWORD={{ secret "db.password" }}
+{{- if eq .Vars.force_https "true" }}
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+{{- end }}
+```
+
+A missing variable or secret fails the run. Rendered content is compared by SHA-256 and never printed.
+See [`examples/templates/`](examples/templates/).
 
 ### Docker
 
@@ -92,7 +126,7 @@ compose:
 - Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
 - Docker must already be installed (the `packages` section can do it, e.g. `docker.io`).
 
-Resources run in this order: packages, groups to create, users, group memberships, files, sudo rules, containers, compose stacks, groups to remove.
+Resources run in this order: packages, groups to create, users, group memberships, files, templates, sudo rules, containers, compose stacks, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
 a change that `apply` will find already done (for example a membership added by `useradd -G`).
 
@@ -117,6 +151,8 @@ internal/modules/       user, group, file, sudoers
 internal/adapters/ssh/  Transport over SSH
 internal/adapters/become/  runs commands through sudo
 internal/adapters/yaml/ inventory and state loading
+internal/adapters/secretsfile/ Secrets from local YAML files
+internal/templating/    template rendering (vars + secrets)
 internal/cli/           argument parsing and output
 ```
 

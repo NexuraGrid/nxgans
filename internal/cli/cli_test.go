@@ -124,3 +124,40 @@ func TestVerbosePrintsUploadsWithoutContent(t *testing.T) {
 		t.Fatalf("out=%s", out)
 	}
 }
+
+func TestSecretsFlagFeedsTemplatesAndCanRepeat(t *testing.T) {
+	dir := t.TempDir()
+	inv := filepath.Join(dir, "inventory.yaml")
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte(`{{ secret "a" }}-{{ secret "b" }}`), 0o600)
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+	base := filepath.Join(dir, "base.secrets.yaml")
+	prod := filepath.Join(dir, "prod.secrets.yaml")
+	os.WriteFile(base, []byte("a: 1\nb: base\n"), 0o600)
+	os.WriteFile(prod, []byte("b: prod\n"), 0o600)
+	fake := porttest.NewFake().
+		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
+		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum -- '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", base, "--secrets", prod, "-v")
+
+	if code != 0 || !strings.Contains(out, "upload /etc/x (6 bytes, mode 0600)") {
+		t.Fatalf("code=%d out=%s", code, out) // "1-prod" is 6 bytes
+	}
+}
+
+func TestTemplateSecretWithoutSecretsFlagIsUsageError(t *testing.T) {
+	dir := t.TempDir()
+	inv := filepath.Join(dir, "inventory.yaml")
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte(`{{ secret "a" }}`), 0o600)
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+
+	code, out, _ := run(t, porttest.NewFake(), "plan", "-i", inv, "-s", state)
+
+	if code != 2 || !strings.Contains(out, "--secrets") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}

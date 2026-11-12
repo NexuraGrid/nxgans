@@ -21,7 +21,7 @@ Objective: next ROADMAP items after the MVP. Branches: `feat/package-module`, th
 - [x] T3 (S2a) containers module — inline — commit "feat(modules): add docker containers and compose stacks"
 - [x] T4 (S2b) compose module — inline — same commit (shared loader/CLI wiring)
 - [x] T5 (S3a, S3c) secrets port + local YAML files adapter — inline — commit "feat(secrets)"
-- [ ] T6 (S3b) templates resource + CLI `--secrets` + docs — inline
+- [x] T6 (S3b) templates resource + CLI `--secrets` + docs — inline — commit "feat(templates)"
 
 Route evidence: sequential units, no parallel disjoint writers, no context backstop → inline.
 
@@ -36,3 +36,4 @@ Route evidence: sequential units, no parallel disjoint writers, no context backs
 - L7: Verifier (high risk, item 2): S2a PASS, S2c PASS, S2b FAIL — blocker: compose .env written unquoted, dotenv parser changed values (`pa$word`→`pa`, ` #` cut, quotes stripped, spaces trimmed). Fix: single-quoted values with `\'` escape; probed `docker compose config`: only `\'` is special inside single quotes, so values ending with `\` or containing `\'` are rejected. Also fixed A4 (regex-escaped name filter) and A3 partial (paused → unpause). A1 documented (absent deletes relative bind-mount data); A2/A3-restarting/A5/A6/A7 → ROADMAP.
 - L8: Verifier recheck: S2b FIXED (docker compose config + runtime `env` show literal values incl. `pa$word #x`, `${HOME}`, quotes, tabs, spaces). `go test -count=1 ./...` 6 pkgs ok. T5 (templates) still blocked on secrets-storage decision.
 - L9 (2026-11-11, user): "Va hacer archivo local ya que la idea es que sea asi, pero se tiene quedejar la puerto a poder utilizar otras formas pero por ahora 1 archivo local o varios archivos locales, otra cosa he escuchado que se pueden utilizar .yaml o .toml o estoas pero no se si es en la configuracion o que" → explained YAML/TOML are file formats; recommended YAML for everything, TOML possible later as another loader. Branch feat/templates stacked on feat/docker-modules.
+- L10: T6 evidence: RED observed (modules, templating, yaml, cli); `go test -count=1 ./...` 8 pkgs ok. E2E Debian sshd: 0644 secrets file refused; .env + .htaccess rendered (vars, layered secrets, `pa$word #prod` literal), root:www-data 640/644; plan again "no changes"; juan "Permission denied" reading .env; manual chmod 666 → only "mode 666 -> 0640"; rotated secret → content update, perms kept, then "no changes". `*.secrets.yaml` gitignored.

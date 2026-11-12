@@ -3,6 +3,7 @@ package yaml
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
+	"github.com/NexuraGrid/nxgans/internal/templating"
 )
 
 // Host is one inventory entry, with defaults already applied.
@@ -117,6 +119,14 @@ type stateFile struct {
 		Env     map[string]string `yaml:"env"`
 		Command []string          `yaml:"command"`
 	} `yaml:"containers"`
+	Templates []struct {
+		Path  string            `yaml:"path"`
+		Src   string            `yaml:"src"` // relative to the state file
+		Owner string            `yaml:"owner"`
+		Group string            `yaml:"group"`
+		Mode  string            `yaml:"mode"`
+		Vars  map[string]string `yaml:"vars"`
+	} `yaml:"templates"`
 	Compose []struct {
 		Name  string            `yaml:"name"`
 		State string            `yaml:"state"`
@@ -127,10 +137,12 @@ type stateFile struct {
 
 // LoadState reads the desired state and returns resources in a safe order:
 // packages (installing one may create users and groups), groups to create,
-// users, group memberships, files, sudo rules, containers, compose stacks, and
+// users, group memberships, files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
-// Compose file paths are relative to the state file.
-func LoadState(path string) ([]ports.Resource, error) {
+// Compose files and template sources are relative to the state file.
+// Templates are rendered here with secrets, which may be nil when no
+// secrets file was given.
+func LoadState(path string, secrets ports.Secrets) ([]ports.Resource, error) {
 	var f stateFile
 	if err := decode(path, &f); err != nil {
 		return nil, err
@@ -138,7 +150,21 @@ func LoadState(path string) ([]ports.Resource, error) {
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var packages, created, memberships, removed, users, files, sudoers, containers, stacks []ports.Resource
+	var packages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
+	for _, tp := range f.Templates {
+		if tp.Src == "" {
+			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
+		}
+		src, err := os.ReadFile(relativeTo(path, tp.Src))
+		if err != nil {
+			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
+		}
+		content, err := templating.Render(context.Background(), tp.Src, src, tp.Vars, secrets)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		templates = append(templates, modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src})
+	}
 	for _, p := range f.Packages {
 		packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
 	}
@@ -172,11 +198,7 @@ func LoadState(path string) ([]ports.Resource, error) {
 			if s.File == "" {
 				return nil, fmt.Errorf("%s: compose stack %q needs file", path, s.Name)
 			}
-			src := s.File
-			if !filepath.IsAbs(src) {
-				src = filepath.Join(filepath.Dir(path), src)
-			}
-			content, err := os.ReadFile(src)
+			content, err := os.ReadFile(relativeTo(path, s.File))
 			if err != nil {
 				return nil, fmt.Errorf("%s: compose stack %q: %w", path, s.Name, err)
 			}
@@ -185,7 +207,7 @@ func LoadState(path string) ([]ports.Resource, error) {
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, created, users, memberships, files, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -223,6 +245,11 @@ func checkDuplicates(path string, f stateFile) error {
 			return err
 		}
 	}
+	for _, tp := range f.Templates {
+		if err := check("file", tp.Path); err != nil { // a path is managed by one entry only
+			return err
+		}
+	}
 	for _, s := range f.Sudoers {
 		if err := check("sudoers", s.Name); err != nil {
 			return err
@@ -239,6 +266,14 @@ func checkDuplicates(path string, f stateFile) error {
 		}
 	}
 	return nil
+}
+
+// relativeTo resolves p against the directory of the file base.
+func relativeTo(base, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(filepath.Dir(base), p)
 }
 
 func decode(path string, v any) error {

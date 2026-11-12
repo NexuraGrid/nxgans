@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/engine"
@@ -25,7 +26,7 @@ const (
 // Dialer opens a transport to a host.
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--host <name>] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--host <name>] [-v]
 
 Commands:
   plan    show what would change on each host, without modifying anything
@@ -48,6 +49,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	statePath := fs.String("s", "", "desired state file (required)")
 	only := fs.String("host", "", "only run against this inventory host")
 	verbose := fs.Bool("v", false, "print the commands of each change")
+	var secretFiles stringList
+	fs.Var(&secretFiles, "secrets", "local secrets file (YAML, mode 0600); repeat to layer files, later ones win")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -62,7 +65,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
-	resources, err := nxyaml.LoadState(*statePath)
+	var secrets ports.Secrets
+	if len(secretFiles) > 0 {
+		store, err := secretsfile.Load(secretFiles...)
+		if err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return ExitUsage
+		}
+		secrets = store
+	}
+	resources, err := nxyaml.LoadState(*statePath, secrets)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
@@ -96,6 +108,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	}
 	return code
 }
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (s *stringList) String() string     { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func selectHosts(hosts []nxyaml.Host, only string) ([]nxyaml.Host, error) {
 	if only == "" {

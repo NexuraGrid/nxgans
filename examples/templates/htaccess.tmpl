@@ -1,0 +1,8 @@
+RewriteEngine On
+{{- if eq .Vars.force_https "true" }}
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+{{- end }}
+<Files ".env">
+  Require all denied
+</Files>
