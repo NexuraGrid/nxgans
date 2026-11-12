@@ -1,0 +1,25 @@
+# Tiny demo: a static page served by a busybox container on port 8099.
+# It only creates things named nxgans-demo*, so it never touches other apps.
+groups:
+  - name: nxgans-demo
+
+templates:
+  - path: /srv/nxgans-demo/www/index.html
+    src: templates/index.html.tmpl
+    owner: root
+    group: nxgans-demo
+    mode: "0644"
+    vars: {title: "Hello from nxgans"}
+  - path: /srv/nxgans-demo/app.env
+    src: templates/app.env.tmpl
+    owner: root
+    group: nxgans-demo
+    mode: "0640"
+
+containers:
+  - name: nxgans-demo-web
+    image: busybox:1.36
+    restart: unless-stopped
+    ports: ["127.0.0.1:8099:80"]
+    volumes: ["/srv/nxgans-demo/www:/www:ro"]
+    command: [httpd, -f, -p, "80", -h, /www]

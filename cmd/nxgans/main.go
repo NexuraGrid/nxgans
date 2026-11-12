@@ -26,7 +26,12 @@ func dialSSH(ctx context.Context, h nxyaml.Host) (ports.Transport, error) {
 		return nil, err
 	}
 	if h.Become {
-		return become.Sudo{Inner: t}, nil
+		s := become.Sudo{Inner: t, Password: h.BecomePassword}
+		if err := s.Verify(ctx); err != nil {
+			t.Close()
+			return nil, err
+		}
+		return s, nil
 	}
 	return t, nil
 }

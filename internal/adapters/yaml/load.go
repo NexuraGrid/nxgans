@@ -29,6 +29,8 @@ type Host struct {
 	Become         bool              `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
 	Groups         []string          `yaml:"groups"`
+	// BecomePassword is set at run time (--ask-become-pass); never read from files.
+	BecomePassword string `yaml:"-"`
 }
 
 type hostDefaults struct {
