@@ -120,6 +120,17 @@ func parentDirs(p string) []string {
 }
 
 func (f File) validate() error {
+	if err := f.validateFields(); err != nil {
+		return err
+	}
+	if f.Owner == "" && f.Group == "" && f.Mode == "" {
+		return fmt.Errorf("%s: nothing to manage (set owner, group or mode)", f.ID())
+	}
+	return nil
+}
+
+// validateFields checks the path and every field that is set.
+func (f File) validateFields() error {
 	if !path.IsAbs(f.Path) || strings.ContainsAny(f.Path, "\n\x00") {
 		return fmt.Errorf("%s: path must be absolute", f.ID())
 	}
@@ -140,9 +151,6 @@ func (f File) validate() error {
 	}
 	if f.Mode != "" && !octalMode.MatchString(f.Mode) {
 		return fmt.Errorf("%s: invalid mode %q (want octal like 0640)", f.ID(), f.Mode)
-	}
-	if f.Owner == "" && f.Group == "" && f.Mode == "" {
-		return fmt.Errorf("%s: nothing to manage (set owner, group or mode)", f.ID())
 	}
 	return nil
 }

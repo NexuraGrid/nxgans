@@ -1,12 +1,14 @@
 package yaml_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/modules"
+	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
 func write(t *testing.T, body string) string {
@@ -39,7 +41,7 @@ sudoers:
     nopasswd: true
     commands: [/usr/bin/systemctl restart nginx]
 `)
-	res, err := nxyaml.LoadState(p)
+	res, err := nxyaml.LoadState(p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ sudoers:
 
 func TestLoadStateRejectsUnknownFields(t *testing.T) {
 	p := write(t, "users:\n  - name: juan\n    gruops: [x]\n")
-	if _, err := nxyaml.LoadState(p); err == nil {
+	if _, err := nxyaml.LoadState(p, nil); err == nil {
 		t.Fatal("expected typo to be rejected")
 	}
 }
@@ -108,7 +110,7 @@ func TestLoadStateRejectsDuplicateEntries(t *testing.T) {
 		"sudoers:\n  - name: x\n    user: a\n    commands: [/bin/a]\n  - name: x\n    user: b\n    commands: [/bin/b]\n",
 	}
 	for _, body := range cases {
-		if _, err := nxyaml.LoadState(write(t, body)); err == nil {
+		if _, err := nxyaml.LoadState(write(t, body), nil); err == nil {
 			t.Fatalf("expected duplicate to be rejected:\n%s", body)
 		}
 	}
@@ -125,7 +127,7 @@ packages:
   - name: curl
     version: 7.88.1-10
 `)
-	res, err := nxyaml.LoadState(p)
+	res, err := nxyaml.LoadState(p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +140,7 @@ packages:
 }
 
 func TestLoadStateRejectsDuplicatePackage(t *testing.T) {
-	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n")); err == nil {
+	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n"), nil); err == nil {
 		t.Fatal("expected duplicate package to be rejected")
 	}
 }
@@ -167,7 +169,7 @@ sudoers:
     commands: [/bin/true]
 `), 0o600)
 
-	res, err := nxyaml.LoadState(state)
+	res, err := nxyaml.LoadState(state, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +187,7 @@ sudoers:
 }
 
 func TestLoadStateComposeFileMustExist(t *testing.T) {
-	_, err := nxyaml.LoadState(write(t, "compose:\n  - name: shop\n    file: nope.yaml\n"))
+	_, err := nxyaml.LoadState(write(t, "compose:\n  - name: shop\n    file: nope.yaml\n"), nil)
 	if err == nil {
 		t.Fatal("expected missing compose file error")
 	}
@@ -196,8 +198,73 @@ func TestLoadStateRejectsDuplicateContainerAndStack(t *testing.T) {
 		"containers:\n  - name: web\n    image: a\n  - name: web\n    image: b\n",
 		"compose:\n  - name: s\n    state: absent\n  - name: s\n    state: absent\n",
 	} {
-		if _, err := nxyaml.LoadState(write(t, body)); err == nil {
+		if _, err := nxyaml.LoadState(write(t, body), nil); err == nil {
 			t.Fatalf("expected duplicate rejected:\n%s", body)
 		}
+	}
+}
+
+type fakeSecrets map[string]string
+
+func (f fakeSecrets) Secret(_ context.Context, k string) (string, error) {
+	if v, ok := f[k]; ok {
+		return v, nil
+	}
+	return "", ports.ErrSecretNotFound
+}
+
+func TestLoadStateRendersTemplatesWithVarsAndSecrets(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "templates"), 0o700)
+	os.WriteFile(filepath.Join(dir, "templates", "app.env.tmpl"), []byte("APP_ENV={{ .Vars.env }}\nDB_PASSWORD={{ secret \"db.password\" }}\n"), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte(`
+sudoers:
+  - name: x
+    user: juan
+    commands: [/bin/true]
+templates:
+  - path: /var/www/app/.env
+    src: templates/app.env.tmpl
+    owner: root
+    group: www-data
+    mode: "0640"
+    vars: {env: prod}
+files:
+  - path: /var/www/app
+    owner: root
+`), 0o600)
+
+	res, err := nxyaml.LoadState(state, fakeSecrets{"db.password": "s3cret"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 || res[0].ID() != "file[/var/www/app]" || res[1].ID() != "template[/var/www/app/.env]" || res[2].ID() != "sudoers[x]" {
+		t.Fatalf("unexpected order: %v", res)
+	}
+	tpl := res[1].(modules.Template)
+	if string(tpl.Content) != "APP_ENV=prod\nDB_PASSWORD=s3cret\n" || tpl.Mode != "0640" || tpl.Source != "templates/app.env.tmpl" {
+		t.Fatalf("template not rendered: %+v", tpl)
+	}
+}
+
+func TestLoadStateTemplateMissingSecretFails(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte(`{{ secret "db.password" }}`), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+	if _, err := nxyaml.LoadState(state, fakeSecrets{}); err == nil {
+		t.Fatal("expected missing secret error")
+	}
+}
+
+func TestLoadStateRejectsFileAndTemplateForSamePath(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte("x"), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte("files:\n  - path: /etc/x\n    mode: \"0600\"\ntemplates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+	if _, err := nxyaml.LoadState(state, nil); err == nil {
+		t.Fatal("expected duplicate path rejected")
 	}
 }

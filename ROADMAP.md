@@ -6,6 +6,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 - **`package` module** (apt): install, remove and pin versions of system packages.
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
+- **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 
 ## Next
 
@@ -19,7 +20,11 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
   - Use a keyed hash (HMAC) for `nxgans.spec`: the label includes env values and a weak secret could be brute-forced
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
-- **App config templates**: render `.env`, Apache vhosts and `.htaccess` from templates plus per-host variables, with secrets kept out of the repo.
+- **More secrets backends** behind `ports.Secrets`: encrypted files in the repo (age/SOPS), Vault, Bitwarden.
+- **Per-host variables in templates** (`{{ .Host.Name }}`, inventory vars) and a TOML loader for secrets/state.
+- **Template diff in `plan -v`** for files marked as non-secret.
+- Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.
+- Secrets files: also require them to be owned by the current user (like ssh), and make `index .Vars "x"` fail on missing keys.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
 - **File and directory creation** (`state: present` with content), and recursive permissions for directories.
 

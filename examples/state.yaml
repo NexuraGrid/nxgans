@@ -18,11 +18,26 @@ users:
     groups: [developers]
 
 files:
-  # Normal users must not edit application secrets or Apache rules.
+  # Normal users must not be able to swap files inside the app directory.
+  - path: /var/www/app
+    owner: root
+    group: www-data
+    mode: "0755"
+
+templates:
+  # Rendered locally with vars and secrets (--secrets), uploaded over stdin.
   - path: /var/www/app/.env
+    src: templates/app.env.tmpl
     owner: root
     group: www-data
     mode: "0640"
+    vars: {env: prod}
+  - path: /var/www/app/.htaccess
+    src: templates/htaccess.tmpl
+    owner: root
+    group: www-data
+    mode: "0644"
+    vars: {force_https: "true"}
 
 sudoers:
   - name: juan-restart-nginx
@@ -43,4 +58,4 @@ compose:
   - name: shop
     file: stacks/shop/compose.yaml
     env:
-      DB_PASSWORD: change-me # keep real secrets out of git (see ROADMAP)
+      DB_PASSWORD: change-me # prefer a template with {{ secret "..." }} for real secrets
