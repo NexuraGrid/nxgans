@@ -4,13 +4,12 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Done
 
-- **`package` module** (apt): install, remove and pin versions of system packages.
+- **`package` module**: install, remove and pin versions of system packages with apt, dnf or yum (detected per host).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 
 ## Next
 
-- **`package` module for dnf/yum** (RHEL family).
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
   (relative files, build contexts), healthcheck-aware apply, detect manual `docker` edits.

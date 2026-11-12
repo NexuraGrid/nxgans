@@ -3,7 +3,7 @@
 Declarative configuration management for servers, inspired by Ansible and written in Go.
 You describe the desired state in YAML; nxgans connects over SSH, shows what differs, and fixes only that.
 
-Current scope: system packages (apt), OS users, groups, file ownership/permissions, sudo rules, files rendered from templates with secrets, Docker containers and Docker Compose stacks.
+Current scope: system packages (apt, dnf, yum), OS users, groups, file ownership/permissions, sudo rules, files rendered from templates with secrets, Docker containers and Docker Compose stacks.
 
 ## Quick start
 
@@ -52,7 +52,7 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 
 | Section | Fields | Notes |
 |---------|--------|-------|
-| `packages` | `name`, `state`, `version` | apt (Debian/Ubuntu). `version` pins an exact version. Package lists are refreshed only when an install fails. `absent` runs `apt-get remove` (config files are kept). |
+| `packages` | `name`, `state`, `version` | The package manager is detected per host: apt-get (Debian/Ubuntu), dnf or yum (RHEL family). `version` pins an exact version (`1.22.1-9` for apt; `1.20.1` or `1.20.1-14.el9` for rpm). apt lists are refreshed only when an install fails. `absent` removes the package (config files are kept with apt). |
 | `groups` | `name`, `state`, `members`, `not_members` | Users listed in neither set are left untouched. |
 | `users` | `name`, `state`, `shell`, `groups` | `groups` are added, never removed; use `not_members` on the group to remove. `absent` runs `userdel` and keeps the home directory. |
 | `files` | `path`, `owner`, `group`, `mode` | Manages existing files and directories only. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |

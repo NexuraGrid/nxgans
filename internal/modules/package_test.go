@@ -11,7 +11,21 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
 )
 
-const queryNginx = "dpkg-query -W -f='${Status}|${Version}' -- 'nginx'"
+const (
+	queryNginx = "dpkg-query -W -f='${Status}|${Version}' -- 'nginx'"
+	detectPM   = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; else exit 3; fi"
+	rpmNginx   = "rpm -q --qf '%{VERSION}-%{RELEASE}\\n' -- 'nginx'"
+)
+
+// aptHost returns a fake Debian host.
+func aptHost() *porttest.FakeTransport {
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "apt\n"})
+}
+
+// rpmHost returns a fake RHEL-family host using manager (dnf or yum).
+func rpmHost(manager string) *porttest.FakeTransport {
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: manager + "\n"})
+}
 
 func install(target string) string {
 	return "DEBIAN_FRONTEND=noninteractive apt-get install -y -q -- " + target +
@@ -19,7 +33,7 @@ func install(target string) string {
 }
 
 func TestPackageMissingIsInstalled(t *testing.T) {
-	fake := porttest.NewFake().On(queryNginx, ports.Output{ExitCode: 1, Stderr: "dpkg-query: no packages found matching nginx"})
+	fake := aptHost().On(queryNginx, ports.Output{ExitCode: 1, Stderr: "dpkg-query: no packages found matching nginx"})
 
 	changes, err := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
 
@@ -29,7 +43,7 @@ func TestPackageMissingIsInstalled(t *testing.T) {
 }
 
 func TestPackageRemovedButConfigLeftIsInstalled(t *testing.T) {
-	fake := porttest.NewFake().On(queryNginx, ports.Output{Stdout: "deinstall ok config-files|1.22.1-9"})
+	fake := aptHost().On(queryNginx, ports.Output{Stdout: "deinstall ok config-files|1.22.1-9"})
 	changes, _ := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
 	if len(changes) != 1 {
 		t.Fatalf("config-files state is not installed, got %v", commands(changes))
@@ -37,7 +51,7 @@ func TestPackageRemovedButConfigLeftIsInstalled(t *testing.T) {
 }
 
 func TestPackageInstalledHasNoChanges(t *testing.T) {
-	fake := porttest.NewFake().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
+	fake := aptHost().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
 	changes, err := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
 	if err != nil || len(changes) != 0 {
 		t.Fatalf("expected no changes, got %v err=%v", commands(changes), err)
@@ -45,7 +59,7 @@ func TestPackageInstalledHasNoChanges(t *testing.T) {
 }
 
 func TestPackageWrongVersionIsInstalledAtExactVersion(t *testing.T) {
-	fake := porttest.NewFake().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
+	fake := aptHost().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
 
 	changes, _ := modules.Package{Name: "nginx", Version: "1.22.1-10"}.Plan(context.Background(), fake)
 
@@ -55,7 +69,7 @@ func TestPackageWrongVersionIsInstalledAtExactVersion(t *testing.T) {
 }
 
 func TestPackageRightVersionHasNoChanges(t *testing.T) {
-	fake := porttest.NewFake().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
+	fake := aptHost().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
 	changes, _ := modules.Package{Name: "nginx", Version: "1.22.1-9"}.Plan(context.Background(), fake)
 	if len(changes) != 0 {
 		t.Fatalf("expected no changes, got %v", commands(changes))
@@ -63,8 +77,8 @@ func TestPackageRightVersionHasNoChanges(t *testing.T) {
 }
 
 func TestPackageAbsentIsRemovedOnlyWhenInstalled(t *testing.T) {
-	installed := porttest.NewFake().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
-	missing := porttest.NewFake().On(queryNginx, ports.Output{ExitCode: 1})
+	installed := aptHost().On(queryNginx, ports.Output{Stdout: "install ok installed|1.22.1-9"})
+	missing := aptHost().On(queryNginx, ports.Output{ExitCode: 1})
 	p := modules.Package{Name: "nginx", State: "absent"}
 
 	c1, _ := p.Plan(context.Background(), installed)
@@ -88,5 +102,64 @@ func TestPackageRejectsInvalidInput(t *testing.T) {
 		if _, err := p.Plan(context.Background(), porttest.NewFake()); err == nil {
 			t.Fatalf("expected validation error for %+v", p)
 		}
+	}
+}
+
+func TestPackageOnDnfHostIsInstalledWithDnf(t *testing.T) {
+	fake := rpmHost("dnf").On(rpmNginx, ports.Output{ExitCode: 1, Stdout: "package nginx is not installed\n"})
+
+	changes, err := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
+
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{"dnf install -y -q -- 'nginx'"}) {
+		t.Fatalf("got %v err=%v", commands(changes), err)
+	}
+}
+
+func TestPackageOnYumHostUsesYum(t *testing.T) {
+	fake := rpmHost("yum").On(rpmNginx, ports.Output{ExitCode: 1})
+	changes, _ := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
+	if !reflect.DeepEqual(commands(changes), []string{"yum install -y -q -- 'nginx'"}) {
+		t.Fatalf("got %v", commands(changes))
+	}
+}
+
+func TestPackageRpmInstalledHasNoChanges(t *testing.T) {
+	fake := rpmHost("dnf").On(rpmNginx, ports.Output{Stdout: "1.20.1-14.el9\n"})
+	for _, v := range []string{"", "1.20.1", "1.20.1-14.el9"} {
+		changes, err := modules.Package{Name: "nginx", Version: v}.Plan(context.Background(), fake)
+		if err != nil || len(changes) != 0 {
+			t.Fatalf("version %q: expected no changes, got %v err=%v", v, commands(changes), err)
+		}
+	}
+}
+
+func TestPackageRpmWrongVersionIsInstalledAtVersion(t *testing.T) {
+	fake := rpmHost("dnf").On(rpmNginx, ports.Output{Stdout: "1.20.1-14.el9\n"})
+	changes, _ := modules.Package{Name: "nginx", Version: "1.20.1-10.el9"}.Plan(context.Background(), fake)
+	if !reflect.DeepEqual(commands(changes), []string{"dnf install -y -q -- 'nginx-1.20.1-10.el9'"}) || !strings.Contains(changes[0].Summary, "1.20.1-14.el9 -> 1.20.1-10.el9") {
+		t.Fatalf("got %+v", changes)
+	}
+}
+
+func TestPackageRpmAbsentIsRemoved(t *testing.T) {
+	fake := rpmHost("dnf").On(rpmNginx, ports.Output{Stdout: "1.20.1-14.el9\n"})
+	changes, _ := modules.Package{Name: "nginx", State: "absent"}.Plan(context.Background(), fake)
+	if !reflect.DeepEqual(commands(changes), []string{"dnf remove -y -q -- 'nginx'"}) {
+		t.Fatalf("got %v", commands(changes))
+	}
+}
+
+func TestPackageRpmAllowsUppercaseNames(t *testing.T) {
+	fake := rpmHost("dnf").On("rpm -q --qf '%{VERSION}-%{RELEASE}\\n' -- 'NetworkManager'", ports.Output{Stdout: "1.46.0-1.el9\n"})
+	if _, err := (modules.Package{Name: "NetworkManager"}).Plan(context.Background(), fake); err != nil {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPackageUnknownPackageManagerFails(t *testing.T) {
+	fake := porttest.NewFake().On(detectPM, ports.Output{ExitCode: 3})
+	_, err := modules.Package{Name: "nginx"}.Plan(context.Background(), fake)
+	if err == nil || !strings.Contains(err.Error(), "apt-get, dnf or yum") {
+		t.Fatalf("got %v", err)
 	}
 }
