@@ -30,7 +30,7 @@ const (
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [-v]
-       nxgans secrets <keygen|encrypt|decrypt> ...
+       nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 
 Commands:
   plan     show what would change on each host, without modifying anything

@@ -272,7 +272,7 @@ func TestEncryptedSecretsWithoutAnyKeyIsUsageError(t *testing.T) {
 
 func TestHelpListsFlagsOnce(t *testing.T) {
 	_, out, _ := run(t, porttest.NewFake(), "plan", "-h")
-	if strings.Count(out, "Flags:") != 1 || !strings.Contains(out, "-age-key") || !strings.Contains(out, "secrets") {
+	if strings.Count(out, "Flags:") != 1 || !strings.Contains(out, "-age-key") || !strings.Contains(out, "-group") || !strings.Contains(out, "edit|rekey") {
 		t.Fatalf("out=%s", out)
 	}
 }
