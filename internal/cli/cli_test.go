@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/cli"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -192,5 +193,79 @@ func TestMissingHostVarFailsBeforeConnectingToAnyHost(t *testing.T) {
 
 	if code != 2 || len(dialed) != 0 || !strings.Contains(out, "web2") || !strings.Contains(out, "server_name") {
 		t.Fatalf("code=%d dialed=%v out=%s", code, dialed, out)
+	}
+}
+
+// encryptedSecretsSetup writes inventory, a template using secret "a", an
+// encrypted secrets file and returns the key path.
+func encryptedSecretsSetup(t *testing.T, keyPath string) (inv, state, enc string, fake *porttest.FakeTransport) {
+	dir := t.TempDir()
+	inv = filepath.Join(dir, "inventory.yaml")
+	state = filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte(`{{ secret "a" }}`), 0o600)
+	os.WriteFile(state, []byte("templates:\n  - path: /etc/x\n    src: t.tmpl\n"), 0o600)
+	os.MkdirAll(filepath.Dir(keyPath), 0o700)
+	recipient, err := agecrypt.WriteNewIdentity(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := agecrypt.Encrypt([]byte("a: from-encrypted\n"), []string{recipient})
+	enc = filepath.Join(dir, "prod.secrets.yaml.age")
+	os.WriteFile(enc, data, 0o644)
+	fake = porttest.NewFake().
+		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
+		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+	return inv, state, enc, fake
+}
+
+func TestEncryptedSecretsWithAgeKeyFlag(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "age.key")
+	inv, state, enc, fake := encryptedSecretsSetup(t, key)
+	t.Setenv("NXGANS_AGE_KEY_FILE", "")
+	t.Setenv("HOME", t.TempDir())
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", enc, "--age-key", key, "-v")
+
+	if code != 0 || !strings.Contains(out, "upload /etc/x (14 bytes") { // "from-encrypted"
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestEncryptedSecretsWithEnvKey(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "age.key")
+	inv, state, enc, fake := encryptedSecretsSetup(t, key)
+	t.Setenv("NXGANS_AGE_KEY_FILE", key)
+	t.Setenv("HOME", t.TempDir())
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", enc)
+
+	if code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestEncryptedSecretsWithDefaultKeyPath(t *testing.T) {
+	home := t.TempDir()
+	inv, state, enc, fake := encryptedSecretsSetup(t, filepath.Join(home, ".config", "nxgans", "age.key"))
+	t.Setenv("NXGANS_AGE_KEY_FILE", "")
+	t.Setenv("HOME", home)
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", enc)
+
+	if code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestEncryptedSecretsWithoutAnyKeyIsUsageError(t *testing.T) {
+	inv, state, enc, fake := encryptedSecretsSetup(t, filepath.Join(t.TempDir(), "age.key"))
+	t.Setenv("NXGANS_AGE_KEY_FILE", "")
+	t.Setenv("HOME", t.TempDir())
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", enc)
+
+	if code != 2 || !strings.Contains(out, "--age-key") {
+		t.Fatalf("code=%d out=%s", code, out)
 	}
 }

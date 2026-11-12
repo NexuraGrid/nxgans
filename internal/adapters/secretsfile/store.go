@@ -10,8 +10,10 @@ import (
 	"os"
 	"strings"
 
+	"filippo.io/age"
 	"gopkg.in/yaml.v3"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
@@ -22,22 +24,47 @@ type Store struct {
 
 var _ ports.Secrets = (*Store)(nil)
 
-// Load reads the files in order; a key in a later file overrides the same key
-// in an earlier one (e.g. base.secrets.yaml then prod.secrets.yaml). Files
-// readable by group or others are refused, like ssh does with private keys.
-func Load(paths ...string) (*Store, error) {
+// Options configures LoadWith.
+type Options struct {
+	// AgeKeyFile holds the private key used for age-encrypted files. It is
+	// only read when an encrypted file is given.
+	AgeKeyFile string
+}
+
+// Load reads plain files only; see LoadWith.
+func Load(paths ...string) (*Store, error) { return LoadWith(Options{}, paths...) }
+
+// LoadWith reads the files in order; a key in a later file overrides the same
+// key in an earlier one (e.g. base.secrets.yaml then prod.secrets.yaml).
+//
+// Age-encrypted files (detected by content, armored or binary) are decrypted
+// in memory and may be committed to git. Plain files readable by group or
+// others are refused, like ssh does with private keys.
+func LoadWith(opts Options, paths ...string) (*Store, error) {
 	s := &Store{values: map[string]string{}}
+	var ids []age.Identity
 	for _, p := range paths {
-		info, err := os.Stat(p)
-		if err != nil {
-			return nil, fmt.Errorf("secrets file: %w", err)
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return nil, fmt.Errorf("secrets file %s is accessible by other users (mode %04o); run: chmod 600 %s", p, info.Mode().Perm(), p)
-		}
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return nil, fmt.Errorf("secrets file: %w", err)
+		}
+		if agecrypt.IsEncrypted(data) {
+			if ids == nil {
+				if ids, err = loadKey(opts, p); err != nil {
+					return nil, err
+				}
+			}
+			if data, err = agecrypt.Decrypt(data, ids); err != nil {
+				return nil, fmt.Errorf("secrets file %s: cannot decrypt with the given age key: %w", p, err)
+			}
+		} else {
+			info, err := os.Stat(p)
+			if err != nil {
+				return nil, fmt.Errorf("secrets file: %w", err)
+			}
+			if info.Mode().Perm()&0o077 != 0 {
+				return nil, fmt.Errorf("secrets file %s is accessible by other users (mode %04o); run: chmod 600 %s (or encrypt it with: nxgans secrets encrypt)", p, info.Mode().Perm(), p)
+			}
 		}
 		var doc yaml.Node
 		if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -60,6 +87,13 @@ func Load(paths ...string) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+func loadKey(opts Options, file string) ([]age.Identity, error) {
+	if opts.AgeKeyFile == "" {
+		return nil, fmt.Errorf("secrets file %s is age-encrypted but no age key was given (use --age-key, NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)", file)
+	}
+	return agecrypt.LoadIdentities(opts.AgeKeyFile)
 }
 
 func (s *Store) Secret(_ context.Context, key string) (string, error) {

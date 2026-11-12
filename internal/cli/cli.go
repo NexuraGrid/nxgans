@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
@@ -27,7 +29,7 @@ const (
 // Dialer opens a transport to a host.
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--host <name>] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name>] [-v]
 
 Commands:
   plan    show what would change on each host, without modifying anything
@@ -51,7 +53,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	only := fs.String("host", "", "only run against this inventory host")
 	verbose := fs.Bool("v", false, "print the commands of each change")
 	var secretFiles stringList
-	fs.Var(&secretFiles, "secrets", "local secrets file (YAML, mode 0600); repeat to layer files, later ones win")
+	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
+	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -68,7 +71,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	}
 	var secrets ports.Secrets
 	if len(secretFiles) > 0 {
-		store, err := secretsfile.Load(secretFiles...)
+		store, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: resolveAgeKey(*ageKey)}, secretFiles...)
 		if err != nil {
 			fmt.Fprintln(stderr, "error:", err)
 			return ExitUsage
@@ -114,6 +117,31 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		}
 	}
 	return code
+}
+
+// resolveAgeKey picks the age key: the flag, then NXGANS_AGE_KEY_FILE, then
+// ~/.config/nxgans/age.key when it exists. Empty means no key.
+func resolveAgeKey(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if env := os.Getenv("NXGANS_AGE_KEY_FILE"); env != "" {
+		return env
+	}
+	if p := defaultAgeKey(); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func defaultAgeKey() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "nxgans", "age.key")
 }
 
 // stringList is a repeatable string flag.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
@@ -112,5 +113,61 @@ func TestMalformedFileDoesNotEchoValues(t *testing.T) {
 	_, err := secretsfile.Load(write(t, "s.yaml", "hunter2-very-secret\n", 0o600))
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func encryptedFile(t *testing.T, body string) (file, key string) {
+	t.Helper()
+	dir := t.TempDir()
+	key = filepath.Join(dir, "age.key")
+	recipient, err := agecrypt.WriteNewIdentity(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := agecrypt.Encrypt([]byte(body), []string{recipient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(dir, "prod.secrets.yaml.age")
+	os.WriteFile(file, enc, 0o644) // encrypted files are committed: no permission rule
+	return file, key
+}
+
+func TestEncryptedFileIsDecryptedAndLayeredWithPlainFiles(t *testing.T) {
+	enc, key := encryptedFile(t, "db:\n  password: \"0123 #enc\"\n")
+	plain := write(t, "local.secrets.yaml", "db:\n  password: local\n  user: app\n", 0o600)
+
+	s, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: key}, plain, enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, _ := s.Secret(context.Background(), "db.password")
+	user, _ := s.Secret(context.Background(), "db.user")
+	if pw != "0123 #enc" || user != "app" {
+		t.Fatalf("password=%q user=%q", pw, user)
+	}
+}
+
+func TestEncryptedFileWithoutKeyExplainsWhereToPutIt(t *testing.T) {
+	enc, _ := encryptedFile(t, "a: b\n")
+	_, err := secretsfile.LoadWith(secretsfile.Options{}, enc)
+	if err == nil || !strings.Contains(err.Error(), "--age-key") || !strings.Contains(err.Error(), "NXGANS_AGE_KEY_FILE") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEncryptedFileWithWrongKeyFails(t *testing.T) {
+	enc, _ := encryptedFile(t, "a: b\n")
+	_, otherKey := encryptedFile(t, "x: y\n")
+	_, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: otherKey}, enc)
+	if err == nil || !strings.Contains(err.Error(), "decrypt") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPlainFilesDoNotNeedAKey(t *testing.T) {
+	plain := write(t, "s.yaml", "a: b\n", 0o600)
+	if _, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: "/does/not/exist"}, plain); err != nil {
+		t.Fatalf("key must only be loaded for encrypted files: %v", err)
 	}
 }
