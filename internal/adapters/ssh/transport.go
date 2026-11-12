@@ -82,6 +82,10 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 }
 
 func (t *Transport) Run(ctx context.Context, cmd string) (ports.Output, error) {
+	return t.RunInput(ctx, cmd, nil)
+}
+
+func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
 	sess, err := t.client.NewSession()
 	if err != nil {
 		return ports.Output{}, fmt.Errorf("open session: %w", err)
@@ -90,6 +94,9 @@ func (t *Transport) Run(ctx context.Context, cmd string) (ports.Output, error) {
 
 	var stdout, stderr bytes.Buffer
 	sess.Stdout, sess.Stderr = &stdout, &stderr
+	if stdin != nil {
+		sess.Stdin = bytes.NewReader(stdin)
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(cmd) }()

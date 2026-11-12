@@ -109,3 +109,18 @@ func TestFailureMessageDoesNotRepeatResourceName(t *testing.T) {
 		t.Fatalf("resource name repeated: %s", out)
 	}
 }
+
+func TestVerbosePrintsUploadsWithoutContent(t *testing.T) {
+	dir := t.TempDir()
+	inv := filepath.Join(dir, "inventory.yaml")
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+	os.WriteFile(state, []byte("containers:\n  - name: web\n    image: nginx:1.27\n    env: {DB_PASSWORD: s3cret}\n"), 0o600)
+	fake := porttest.NewFake().On("docker container ls -a --filter 'name=^/web$' --format '{{.Label \"nxgans.spec\"}}|{{.State}}'", ports.Output{})
+
+	_, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "-v")
+
+	if !strings.Contains(out, "upload /etc/nxgans/containers/web.env (19 bytes, mode 0600)") || strings.Contains(out, "s3cret") {
+		t.Fatalf("out=%s", out)
+	}
+}

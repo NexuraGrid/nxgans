@@ -13,6 +13,7 @@ import (
 type FakeTransport struct {
 	Responses map[string]ports.Output
 	Ran       []string
+	Stdin     []string // stdin of each command in Ran ("" for Run)
 }
 
 // NewFake returns an empty FakeTransport.
@@ -26,8 +27,13 @@ func (f *FakeTransport) On(cmd string, out ports.Output) *FakeTransport {
 	return f
 }
 
-func (f *FakeTransport) Run(_ context.Context, cmd string) (ports.Output, error) {
+func (f *FakeTransport) Run(ctx context.Context, cmd string) (ports.Output, error) {
+	return f.RunInput(ctx, cmd, nil)
+}
+
+func (f *FakeTransport) RunInput(_ context.Context, cmd string, stdin []byte) (ports.Output, error) {
 	f.Ran = append(f.Ran, cmd)
+	f.Stdin = append(f.Stdin, string(stdin))
 	out, ok := f.Responses[cmd]
 	if !ok {
 		return ports.Output{}, fmt.Errorf("fake transport: unexpected command %q", cmd)

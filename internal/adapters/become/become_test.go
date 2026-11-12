@@ -19,3 +19,14 @@ func TestSudoWrapsAndQuotesCommand(t *testing.T) {
 		t.Fatalf("ran %v err=%v", fake.Ran, err)
 	}
 }
+
+func TestSudoPassesStdinThrough(t *testing.T) {
+	want := `sudo -n sh -c 'cat > '\''/x'\'''`
+	fake := porttest.NewFake().On(want, ports.Output{})
+
+	_, err := become.Sudo{Inner: fake}.RunInput(context.Background(), "cat > '/x'", []byte("data"))
+
+	if err != nil || len(fake.Stdin) != 1 || fake.Stdin[0] != "data" {
+		t.Fatalf("ran %v stdin %q err=%v", fake.Ran, fake.Stdin, err)
+	}
+}

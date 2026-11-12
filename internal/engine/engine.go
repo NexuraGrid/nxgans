@@ -4,6 +4,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -38,8 +39,31 @@ func Apply(ctx context.Context, host string, t ports.Transport, resources []port
 	return rep
 }
 
+// upload writes u atomically: a temporary file next to the target, created
+// with a restrictive umask, then renamed into place.
+func upload(ctx context.Context, t ports.Transport, u domain.Upload) error {
+	tmp := q(u.Path + ".nxgans-tmp")
+	cmd := fmt.Sprintf("umask 077 && mkdir -p -- %s && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
+		q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
+	out, err := t.RunInput(ctx, cmd, u.Content)
+	if err != nil {
+		return err
+	}
+	if out.ExitCode != 0 {
+		return fmt.Errorf("exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
+	}
+	return nil
+}
+
+func q(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 func applyChanges(ctx context.Context, t ports.Transport, changes []domain.Change) error {
 	for _, c := range changes {
+		for _, u := range c.Uploads {
+			if err := upload(ctx, t, u); err != nil {
+				return fmt.Errorf("%s: upload %s: %w", c.Summary, u.Path, err)
+			}
+		}
 		for _, cmd := range c.Commands {
 			out, err := t.Run(ctx, cmd)
 			if err != nil {

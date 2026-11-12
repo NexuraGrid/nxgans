@@ -1,0 +1,207 @@
+package modules
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+)
+
+const (
+	containerEnvDir = "/etc/nxgans/containers"
+	specLabel       = "nxgans.spec"
+)
+
+var (
+	containerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+	imageRef      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
+	portMapping   = regexp.MustCompile(`^((\d{1,3}\.){3}\d{1,3}:)?\d{1,5}(-\d{1,5})?:\d{1,5}(-\d{1,5})?(/(tcp|udp|sctp))?$`)
+	volumeName    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+	envKey        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	restartPolicy = regexp.MustCompile(`^(no|always|unless-stopped|on-failure(:\d{1,3})?)$`)
+)
+
+// Container manages one container, like a declarative "docker run".
+//
+// The desired spec is hashed into the nxgans.spec label: when the hash differs
+// the container is recreated, so nxgans never needs to read the current
+// environment (which may hold secrets) to detect changes. Env values are
+// written to a 0600 env file over stdin and passed with --env-file, so they
+// never appear on a command line.
+type Container struct {
+	Name    string
+	State   string
+	Image   string
+	Restart string
+	Ports   []string          // "[ip:]host:container[/proto]"
+	Volumes []string          // "/host/path:/container/path[:ro|rw]" or "volume:/path"
+	Env     map[string]string // container environment variables
+	Command []string          // optional command and arguments
+}
+
+func (c Container) ID() string { return "container[" + c.Name + "]" }
+
+func (c Container) envFile() string { return path.Join(containerEnvDir, c.Name+".env") }
+
+// SpecHash identifies the desired spec; any change to it recreates the container.
+func (c Container) SpecHash() string {
+	b, _ := json.Marshal(struct {
+		Image, Restart          string
+		Ports, Volumes, Command []string
+		Env                     map[string]string // json sorts map keys
+	}{c.Image, c.Restart, c.Ports, c.Volumes, c.Command, c.Env})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	state, err := c.validate()
+	if err != nil {
+		return nil, err
+	}
+	// The name filter is a regular expression: escape dots so "a.b" cannot match "axb".
+	out, err := run(ctx, t, "docker container ls -a --filter "+q("name=^/"+regexp.QuoteMeta(c.Name)+"$")+` --format '{{.Label "nxgans.spec"}}|{{.State}}'`)
+	if err != nil {
+		return nil, err
+	}
+	line := strings.TrimSpace(out.Stdout)
+	exists := line != ""
+	hash, status, _ := strings.Cut(line, "|")
+
+	rm := "docker rm -f -- " + q(c.Name)
+	rmEnv := "rm -f -- " + q(c.envFile())
+	switch {
+	case state == StateAbsent && exists:
+		return []domain.Change{{Resource: c.ID(), Summary: "remove container", Commands: []string{rm, rmEnv}}}, nil
+	case state == StateAbsent:
+		return nil, nil
+	case exists && hash == c.SpecHash() && status == "running":
+		return nil, nil
+	case exists && hash == c.SpecHash() && status == "paused":
+		return []domain.Change{{Resource: c.ID(), Summary: "unpause container", Commands: []string{"docker unpause -- " + q(c.Name)}}}, nil
+	case exists && hash == c.SpecHash():
+		return []domain.Change{{Resource: c.ID(), Summary: "start container (was " + status + ")", Commands: []string{"docker start -- " + q(c.Name)}}}, nil
+	}
+
+	ch := domain.Change{Resource: c.ID(), Summary: "create container " + c.Image}
+	if exists {
+		ch.Summary = "recreate container (spec changed) " + c.Image
+		ch.Commands = append(ch.Commands, rm)
+	}
+	if len(c.Env) > 0 {
+		ch.Uploads = []domain.Upload{{Path: c.envFile(), Content: renderEnv(c.Env), Mode: 0o600}}
+	} else {
+		ch.Commands = append(ch.Commands, rmEnv)
+	}
+	ch.Commands = append(ch.Commands, c.runCommand())
+	return []domain.Change{ch}, nil
+}
+
+func (c Container) runCommand() string {
+	cmd := "docker run -d --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
+	if c.Restart != "" {
+		cmd += " --restart " + q(c.Restart)
+	}
+	for _, p := range c.Ports {
+		cmd += " -p " + q(p)
+	}
+	for _, v := range c.Volumes {
+		cmd += " -v " + q(v)
+	}
+	if len(c.Env) > 0 {
+		cmd += " --env-file " + q(c.envFile())
+	}
+	cmd += " -- " + q(c.Image)
+	for _, a := range c.Command {
+		cmd += " " + q(a)
+	}
+	return cmd
+}
+
+// renderEnv returns env file content (KEY=value lines) with sorted keys.
+// docker run --env-file reads everything after the first '=' literally.
+func renderEnv(env map[string]string) []byte {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k + "=" + env[k] + "\n")
+	}
+	return []byte(b.String())
+}
+
+func validEnv(id string, env map[string]string) error {
+	for k, v := range env {
+		if !envKey.MatchString(k) {
+			return fmt.Errorf("%s: invalid env variable name %q", id, k)
+		}
+		if strings.ContainsAny(v, "\n\r\x00") {
+			return fmt.Errorf("%s: env variable %s must be a single line", id, k)
+		}
+	}
+	return nil
+}
+
+func (c Container) validate() (string, error) {
+	if !containerName.MatchString(c.Name) {
+		return "", fmt.Errorf("invalid container name %q", c.Name)
+	}
+	state, err := validState(c.State)
+	if err != nil || state == StateAbsent {
+		return state, err
+	}
+	if !imageRef.MatchString(c.Image) {
+		return "", fmt.Errorf("%s: invalid or missing image %q", c.ID(), c.Image)
+	}
+	if c.Restart != "" && !restartPolicy.MatchString(c.Restart) {
+		return "", fmt.Errorf("%s: invalid restart policy %q", c.ID(), c.Restart)
+	}
+	for _, p := range c.Ports {
+		if !portMapping.MatchString(p) {
+			return "", fmt.Errorf("%s: invalid port mapping %q (want [ip:]host:container[/proto])", c.ID(), p)
+		}
+	}
+	for _, v := range c.Volumes {
+		if err := validVolume(v); err != nil {
+			return "", fmt.Errorf("%s: %w", c.ID(), err)
+		}
+	}
+	if err := validEnv(c.ID(), c.Env); err != nil {
+		return "", err
+	}
+	for _, a := range c.Command {
+		if strings.ContainsRune(a, 0) {
+			return "", fmt.Errorf("%s: invalid command argument", c.ID())
+		}
+	}
+	return state, nil
+}
+
+func validVolume(v string) error {
+	parts := strings.Split(v, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return fmt.Errorf("invalid volume %q (want source:/path[:ro|rw])", v)
+	}
+	src, dst := parts[0], parts[1]
+	if !(path.IsAbs(src) && path.Clean(src) == src) && !volumeName.MatchString(src) {
+		return fmt.Errorf("invalid volume source %q (absolute path or volume name)", src)
+	}
+	if !path.IsAbs(dst) || path.Clean(dst) != dst {
+		return fmt.Errorf("invalid volume target %q (absolute path)", dst)
+	}
+	if len(parts) == 3 && parts[2] != "ro" && parts[2] != "rw" {
+		return fmt.Errorf("invalid volume mode %q (ro or rw)", parts[2])
+	}
+	return nil
+}

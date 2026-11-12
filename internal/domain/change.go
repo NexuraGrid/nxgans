@@ -7,7 +7,16 @@ package domain
 type Change struct {
 	Resource string   // e.g. "user[juan]"
 	Summary  string   // human readable description of the change
+	Uploads  []Upload // files written before Commands run
 	Commands []string // shell commands that apply the change, in order
+}
+
+// Upload is a file written on the host. Its content travels over stdin, never
+// on a command line, so secrets cannot be read from the process list.
+type Upload struct {
+	Path    string
+	Content []byte
+	Mode    uint32 // e.g. 0o600
 }
 
 // ResourceReport is the outcome of planning (and optionally applying) one resource.

@@ -17,5 +17,8 @@ type Output struct {
 // reserved for transport failures (connection lost, session refused, ...).
 type Transport interface {
 	Run(ctx context.Context, cmd string) (Output, error)
+	// RunInput runs cmd with stdin as its standard input. Use it for any
+	// content that must not appear on a command line (secrets, env files).
+	RunInput(ctx context.Context, cmd string, stdin []byte) (Output, error)
 	Close() error
 }
