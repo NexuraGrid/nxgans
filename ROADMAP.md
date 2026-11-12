@@ -7,6 +7,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **`package` module**: install, remove and pin versions of system packages with apt, dnf or yum (detected per host).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
+- **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
 
 ## Next
 
@@ -20,7 +21,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
 - **More secrets backends** behind `ports.Secrets`: encrypted files in the repo (age/SOPS), Vault, Bitwarden.
-- **Per-host variables in templates** (`{{ .Host.Name }}`, inventory vars) and a TOML loader for secrets/state.
+- **Host groups** in the inventory (vars per group) and a TOML loader for secrets/state.
 - **Template diff in `plan -v`** for files marked as non-secret.
 - Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.
 - Secrets files: also require them to be owned by the current user (like ssh), and make `index .Vars "x"` fail on missing keys.
