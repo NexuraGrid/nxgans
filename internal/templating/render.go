@@ -15,7 +15,8 @@ import (
 type Host struct {
 	Name    string
 	Address string
-	Vars    map[string]string // inventory vars (defaults merged with the host's own)
+	Vars    map[string]string // inventory vars (defaults, then groups, then the host's own)
+	Groups  []string          // inventory groups of the host
 }
 
 // Data is what a template sees: {{ .Vars.name }} (template vars) and
@@ -28,6 +29,7 @@ type Data struct {
 // Render executes src (Go text/template syntax). Available functions:
 //
 //	{{ secret "db.password" }}  value from the secrets store
+//	{{ has .Host.Groups "web" }}  whether a list contains a value
 //
 // A missing variable or secret fails the render instead of producing an
 // empty value.
@@ -38,6 +40,14 @@ func Render(ctx context.Context, name string, src []byte, vars map[string]string
 				return "", errors.New("template uses secrets but no secrets file was given (use --secrets)")
 			}
 			return secrets.Secret(ctx, key)
+		},
+		"has": func(list []string, v string) bool {
+			for _, x := range list {
+				if x == v {
+					return true
+				}
+			}
+			return false
 		},
 	}
 	tpl, err := template.New(name).Option("missingkey=error").Funcs(funcs).Parse(string(src))

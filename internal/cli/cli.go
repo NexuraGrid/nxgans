@@ -29,7 +29,7 @@ const (
 // Dialer opens a transport to a host.
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name>] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [-v]
        nxgans secrets <keygen|encrypt|decrypt> ...
 
 Commands:
@@ -54,6 +54,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	inv := fs.String("i", "", "inventory file (required)")
 	statePath := fs.String("s", "", "desired state file (required)")
 	only := fs.String("host", "", "only run against this inventory host")
+	group := fs.String("group", "", "only run against the hosts of this inventory group")
 	verbose := fs.Bool("v", false, "print the commands of each change")
 	var secretFiles stringList
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
@@ -86,7 +87,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
-	hosts, err = selectHosts(hosts, *only)
+	hosts, err = selectHosts(hosts, *only, *group)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
@@ -95,7 +96,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	// missing on one host leaves all hosts untouched.
 	states := make([][]ports.Resource, len(hosts))
 	for i, h := range hosts {
-		states[i], err = nxyaml.LoadState(*statePath, secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars})
+		states[i], err = nxyaml.LoadState(*statePath, secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups})
 		if err != nil {
 			fmt.Fprintf(stderr, "error: host %s: %v\n", h.Name, err)
 			return ExitUsage
@@ -158,7 +159,25 @@ type stringList []string
 func (s *stringList) String() string     { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
-func selectHosts(hosts []nxyaml.Host, only string) ([]nxyaml.Host, error) {
+func selectHosts(hosts []nxyaml.Host, only, group string) ([]nxyaml.Host, error) {
+	if only != "" && group != "" {
+		return nil, fmt.Errorf("--host and --group cannot be combined")
+	}
+	if group != "" {
+		var selected []nxyaml.Host
+		for _, h := range hosts {
+			for _, g := range h.Groups {
+				if g == group {
+					selected = append(selected, h)
+					break
+				}
+			}
+		}
+		if len(selected) == 0 {
+			return nil, fmt.Errorf("no host in group %q", group)
+		}
+		return selected, nil
+	}
 	if only == "" {
 		return hosts, nil
 	}

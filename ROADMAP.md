@@ -10,6 +10,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 - **`nxgans secrets edit` and `rekey`**: edit encrypted files in `$EDITOR` and re-encrypt them for the current recipients.
+- **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
 
 ## Next
 
@@ -25,7 +26,8 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
 - rpm packages: versions with an epoch (`1:2.3`), virtual/provides names (`vim` → `vim-enhanced`), and yum downgrades
   that exit 0 without downgrading.
-- **Host groups** in the inventory (vars per group) and a TOML loader for secrets/state.
+- A TOML loader for inventory, state and secrets.
+- Nested groups (groups of groups) and selecting several groups at once.
 - **Template diff in `plan -v`** for files marked as non-secret.
 - Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.
 - Secrets files: also require them to be owned by the current user (like ssh), and make `index .Vars "x"` fail on missing keys.
