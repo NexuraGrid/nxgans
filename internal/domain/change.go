@@ -1,0 +1,45 @@
+// Package domain holds the core concepts of nxgans: desired-state changes and
+// their results. It has no dependency on how hosts are reached.
+package domain
+
+// Change is a single difference between the desired and the actual state of
+// a resource, together with the commands that reconcile it.
+type Change struct {
+	Resource string   // e.g. "user[juan]"
+	Summary  string   // human readable description of the change
+	Commands []string // shell commands that apply the change, in order
+}
+
+// ResourceReport is the outcome of planning (and optionally applying) one resource.
+type ResourceReport struct {
+	Resource string
+	Changes  []Change
+	Applied  bool
+	Err      error
+}
+
+// HostReport aggregates every resource report for one host.
+type HostReport struct {
+	Host      string
+	Resources []ResourceReport
+}
+
+// Changed reports whether any resource on the host has pending or applied changes.
+func (h HostReport) Changed() bool {
+	for _, r := range h.Resources {
+		if len(r.Changes) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Failed reports whether any resource on the host failed.
+func (h HostReport) Failed() bool {
+	for _, r := range h.Resources {
+		if r.Err != nil {
+			return true
+		}
+	}
+	return false
+}
