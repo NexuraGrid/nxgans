@@ -1,0 +1,27 @@
+# Desired state applied to every host in the inventory.
+groups:
+  - name: developers
+  - name: docker
+    not_members: [juan] # docker group membership is equivalent to root
+
+users:
+  - name: juan
+    shell: /bin/bash
+    groups: [developers]
+  - name: ana
+    shell: /bin/bash
+    groups: [developers]
+
+files:
+  # Normal users must not edit application secrets or Apache rules.
+  - path: /var/www/app/.env
+    owner: root
+    group: www-data
+    mode: "0640"
+
+sudoers:
+  - name: juan-restart-nginx
+    user: juan
+    nopasswd: true
+    commands:
+      - /usr/bin/systemctl restart nginx

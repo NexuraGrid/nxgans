@@ -1,0 +1,144 @@
+// Package cli implements the nxgans command line: argument parsing, wiring of
+// adapters and report printing. Hosts are reached through the injected Dialer.
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/engine"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+)
+
+// Exit codes.
+const (
+	ExitOK     = 0
+	ExitFailed = 1
+	ExitUsage  = 2
+)
+
+// Dialer opens a transport to a host.
+type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
+
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--host <name>] [-v]
+
+Commands:
+  plan    show what would change on each host, without modifying anything
+  apply   apply the changes needed to reach the desired state
+
+Flags:
+`
+
+// Run executes the CLI and returns the process exit code.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dialer) int {
+	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
+		fmt.Fprint(stderr, usage)
+		return ExitUsage
+	}
+	cmd := args[0]
+	fs := flag.NewFlagSet("nxgans "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, usage, "\nFlags:\n"); fs.PrintDefaults() }
+	inv := fs.String("i", "", "inventory file (required)")
+	statePath := fs.String("s", "", "desired state file (required)")
+	only := fs.String("host", "", "only run against this inventory host")
+	verbose := fs.Bool("v", false, "print the commands of each change")
+	if err := fs.Parse(args[1:]); err != nil {
+		return ExitUsage
+	}
+	if *inv == "" || *statePath == "" {
+		fmt.Fprintln(stderr, "error: -i and -s are required")
+		fs.Usage()
+		return ExitUsage
+	}
+
+	hosts, err := nxyaml.LoadInventory(*inv)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
+	resources, err := nxyaml.LoadState(*statePath)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
+	hosts, err = selectHosts(hosts, *only)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
+
+	code := ExitOK
+	for _, h := range hosts {
+		fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address)
+		t, err := dial(ctx, h)
+		if err != nil {
+			fmt.Fprintf(stdout, "  ! connection failed: %v\n", err)
+			code = ExitFailed
+			continue
+		}
+		var rep domain.HostReport
+		if cmd == "apply" {
+			rep = engine.Apply(ctx, h.Name, t, resources)
+		} else {
+			rep = engine.Plan(ctx, h.Name, t, resources)
+		}
+		t.Close()
+		printReport(stdout, rep, cmd, *verbose)
+		if rep.Failed() {
+			code = ExitFailed
+		}
+	}
+	return code
+}
+
+func selectHosts(hosts []nxyaml.Host, only string) ([]nxyaml.Host, error) {
+	if only == "" {
+		return hosts, nil
+	}
+	for _, h := range hosts {
+		if h.Name == only {
+			return []nxyaml.Host{h}, nil
+		}
+	}
+	return nil, fmt.Errorf("host %q not found in inventory", only)
+}
+
+func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
+	n, failed := 0, 0
+	for _, r := range rep.Resources {
+		if r.Err != nil {
+			failed++
+			fmt.Fprintf(w, "  ! %s: %s\n", r.Resource, strings.TrimPrefix(r.Err.Error(), r.Resource+": "))
+		}
+		for _, c := range r.Changes {
+			if r.Err != nil && cmd == "apply" {
+				continue // already reported as failed
+			}
+			n++
+			fmt.Fprintf(w, "  ~ %s: %s\n", r.Resource, c.Summary)
+			if verbose {
+				for _, line := range c.Commands {
+					fmt.Fprintf(w, "      $ %s\n", line)
+				}
+			}
+		}
+	}
+	verb := "pending"
+	if cmd == "apply" {
+		verb = "applied"
+	}
+	switch {
+	case n == 0 && failed == 0:
+		fmt.Fprintf(w, "%s: no changes\n", rep.Host)
+	case failed > 0:
+		fmt.Fprintf(w, "%s: %d change(s) %s, %d resource(s) failed\n", rep.Host, n, verb, failed)
+	default:
+		fmt.Fprintf(w, "%s: %d change(s) %s\n", rep.Host, n, verb)
+	}
+}

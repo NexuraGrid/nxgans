@@ -1,0 +1,9 @@
+defaults:
+  user: admin
+  key: ~/.ssh/id_ed25519
+  known_hosts: ~/.ssh/known_hosts
+  become: true # run commands through "sudo -n"
+
+hosts:
+  - name: web1
+    address: 10.0.0.5

@@ -1,0 +1,219 @@
+// Package yaml loads the inventory and the desired state from YAML files.
+package yaml
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/NexuraGrid/nxgans/internal/modules"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+)
+
+// Host is one inventory entry, with defaults already applied.
+type Host struct {
+	Name           string `yaml:"name"`
+	Address        string `yaml:"address"`
+	Port           int    `yaml:"port"`
+	User           string `yaml:"user"`
+	KeyFile        string `yaml:"key"`
+	KnownHostsFile string `yaml:"known_hosts"`
+	Become         bool   `yaml:"become"`
+}
+
+type hostDefaults struct {
+	Port           int    `yaml:"port"`
+	User           string `yaml:"user"`
+	KeyFile        string `yaml:"key"`
+	KnownHostsFile string `yaml:"known_hosts"`
+	Become         *bool  `yaml:"become"`
+}
+
+type inventoryFile struct {
+	Defaults hostDefaults `yaml:"defaults"`
+	Hosts    []struct {
+		Name           string `yaml:"name"`
+		Address        string `yaml:"address"`
+		Port           int    `yaml:"port"`
+		User           string `yaml:"user"`
+		KeyFile        string `yaml:"key"`
+		KnownHostsFile string `yaml:"known_hosts"`
+		Become         *bool  `yaml:"become"`
+	} `yaml:"hosts"`
+}
+
+// LoadInventory reads the hosts file. Unknown fields are rejected.
+func LoadInventory(path string) ([]Host, error) {
+	var f inventoryFile
+	if err := decode(path, &f); err != nil {
+		return nil, err
+	}
+	d := f.Defaults
+	var hosts []Host
+	for i, h := range f.Hosts {
+		if h.Name == "" || h.Address == "" {
+			return nil, fmt.Errorf("%s: host #%d needs name and address", path, i+1)
+		}
+		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22),
+			User: firstStr(h.User, d.User, "root"), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
+			KnownHostsFile: expand(firstStr(h.KnownHostsFile, d.KnownHostsFile, "~/.ssh/known_hosts"))}
+		switch {
+		case h.Become != nil:
+			out.Become = *h.Become
+		case d.Become != nil:
+			out.Become = *d.Become
+		}
+		hosts = append(hosts, out)
+	}
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("%s: no hosts defined", path)
+	}
+	return hosts, nil
+}
+
+type stateFile struct {
+	Groups []struct {
+		Name       string   `yaml:"name"`
+		State      string   `yaml:"state"`
+		Members    []string `yaml:"members"`
+		NotMembers []string `yaml:"not_members"`
+	} `yaml:"groups"`
+	Users []struct {
+		Name   string   `yaml:"name"`
+		State  string   `yaml:"state"`
+		Shell  string   `yaml:"shell"`
+		Groups []string `yaml:"groups"`
+	} `yaml:"users"`
+	Files []struct {
+		Path  string `yaml:"path"`
+		Owner string `yaml:"owner"`
+		Group string `yaml:"group"`
+		Mode  string `yaml:"mode"`
+	} `yaml:"files"`
+	Sudoers []struct {
+		Name     string   `yaml:"name"`
+		State    string   `yaml:"state"`
+		User     string   `yaml:"user"`
+		Group    string   `yaml:"group"`
+		Commands []string `yaml:"commands"`
+		NoPasswd bool     `yaml:"nopasswd"`
+	} `yaml:"sudoers"`
+}
+
+// LoadState reads the desired state and returns resources in a safe order:
+// groups to create, users, group memberships, files, sudo rules, and finally
+// groups to remove (after users that may reference them were handled).
+func LoadState(path string) ([]ports.Resource, error) {
+	var f stateFile
+	if err := decode(path, &f); err != nil {
+		return nil, err
+	}
+	if err := checkDuplicates(path, f); err != nil {
+		return nil, err
+	}
+	var created, memberships, removed, users, files, sudoers []ports.Resource
+	for _, g := range f.Groups {
+		grp := modules.Group{Name: g.Name, State: g.State}
+		if g.State == modules.StateAbsent {
+			removed = append(removed, grp)
+			continue
+		}
+		created = append(created, grp)
+		if len(g.Members) > 0 || len(g.NotMembers) > 0 {
+			memberships = append(memberships, modules.GroupMembership{Group: g.Name, Members: g.Members, NotMembers: g.NotMembers})
+		}
+	}
+	for _, u := range f.Users {
+		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
+	}
+	for _, x := range f.Files {
+		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode})
+	}
+	for _, s := range f.Sudoers {
+		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
+	}
+	var all []ports.Resource
+	for _, part := range [][]ports.Resource{created, users, memberships, files, sudoers, removed} {
+		all = append(all, part...)
+	}
+	return all, nil
+}
+
+// checkDuplicates rejects two entries for the same resource: they would undo
+// each other on every apply.
+func checkDuplicates(path string, f stateFile) error {
+	seen := map[string]bool{}
+	check := func(kind, key string) error {
+		id := kind + "[" + key + "]"
+		if seen[id] {
+			return fmt.Errorf("%s: duplicate %s entry %q", path, kind, key)
+		}
+		seen[id] = true
+		return nil
+	}
+	for _, g := range f.Groups {
+		if err := check("group", g.Name); err != nil {
+			return err
+		}
+	}
+	for _, u := range f.Users {
+		if err := check("user", u.Name); err != nil {
+			return err
+		}
+	}
+	for _, x := range f.Files {
+		if err := check("file", x.Path); err != nil {
+			return err
+		}
+	}
+	for _, s := range f.Sudoers {
+		if err := check("sudoers", s.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decode(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func expand(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func first(vals ...int) int {
+	for _, v := range vals {
+		if v != 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstStr(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

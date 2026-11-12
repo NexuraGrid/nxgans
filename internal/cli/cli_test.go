@@ -1,0 +1,111 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/cli"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
+)
+
+const (
+	statEnv     = "stat -c '%F:%U:%G:%a' -- '/var/www/app/.env'"
+	statParents = "stat -c '%U:%G:%a:%n' -- '/' '/var' '/var/www' '/var/www/app'"
+	safeParents = "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\nroot:root:755:/var/www/app\n"
+)
+
+func files(t *testing.T) (inv, state string) {
+	dir := t.TempDir()
+	inv = filepath.Join(dir, "inventory.yaml")
+	state = filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n  - name: web2\n    address: 10.0.0.6\n"), 0o600)
+	os.WriteFile(state, []byte("files:\n  - path: /var/www/app/.env\n    owner: root\n    mode: \"0640\"\n"), 0o600)
+	return inv, state
+}
+
+func run(t *testing.T, fake *porttest.FakeTransport, args ...string) (int, string, []string) {
+	var out, errOut bytes.Buffer
+	var dialed []string
+	dial := func(_ context.Context, h nxyaml.Host) (ports.Transport, error) {
+		dialed = append(dialed, h.Name)
+		return fake, nil
+	}
+	code := cli.Run(context.Background(), args, &out, &errOut, dial)
+	return code, out.String() + errOut.String(), dialed
+}
+
+func TestPlanShowsChangesWithoutApplying(t *testing.T) {
+	inv, state := files(t)
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents})
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web1")
+
+	if code != 0 || !strings.Contains(out, "~ file[/var/www/app/.env]: owner juan -> root") || !strings.Contains(out, "2 change(s) pending") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+	if len(fake.Ran) != 2 {
+		t.Fatalf("plan must only inspect, ran %v", fake.Ran)
+	}
+}
+
+func TestApplyRunsChangesAndReportsThem(t *testing.T) {
+	inv, state := files(t)
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents}).
+		On("chown -h 'root' -- '/var/www/app/.env'", ports.Output{}).
+		On("chmod 0640 -- '/var/www/app/.env'", ports.Output{})
+
+	code, out, _ := run(t, fake, "apply", "-i", inv, "-s", state, "--host", "web1")
+
+	if code != 0 || !strings.Contains(out, "2 change(s) applied") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestHostFlagSelectsHostAndDefaultIsAll(t *testing.T) {
+	inv, state := files(t)
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:root:juan:640\n"}).On(statParents, ports.Output{Stdout: safeParents})
+
+	_, out1, one := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web2")
+	_, _, all := run(t, fake, "plan", "-i", inv, "-s", state)
+
+	if len(one) != 1 || one[0] != "web2" || len(all) != 2 || !strings.Contains(out1, "no changes") {
+		t.Fatalf("one=%v all=%v out=%s", one, all, out1)
+	}
+}
+
+func TestFailuresExitNonZero(t *testing.T) {
+	inv, state := files(t)
+	fake := porttest.NewFake() // stat is unexpected -> error
+
+	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web1")
+
+	if code != 1 || !strings.Contains(out, "! file[/var/www/app/.env]") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	inv, state := files(t)
+	for _, args := range [][]string{{}, {"destroy"}, {"plan"}, {"plan", "-i", inv, "-s", state, "--host", "nope"}} {
+		if code, _, _ := run(t, porttest.NewFake(), args...); code != 2 {
+			t.Fatalf("args %v: want exit 2, got %d", args, code)
+		}
+	}
+}
+
+func TestFailureMessageDoesNotRepeatResourceName(t *testing.T) {
+	inv, state := files(t)
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "symbolic link:root:root:777\n"})
+
+	_, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web1")
+
+	if strings.Count(out, "file[/var/www/app/.env]") != 1 {
+		t.Fatalf("resource name repeated: %s", out)
+	}
+}
