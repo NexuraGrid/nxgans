@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +19,12 @@ const secretsUsage = `Usage:
       validate a plain secrets file and encrypt it for the recipients
   nxgans secrets decrypt [--age-key <key file>] <file.age>
       print the decrypted file to stdout
+  nxgans secrets edit [--age-key <key file>] [-r <age1...> | -R <recipients file>]... <file.age>
+      decrypt into a private temp file, open $VISUAL/$EDITOR, validate and re-encrypt if changed
+  nxgans secrets rekey [--age-key <key file>] [-r <age1...> | -R <recipients file>]... <file.age>...
+      re-encrypt files for the current recipients (e.g. after adding or removing a person)
+
+  edit and rekey default to the .age-recipients file next to each file.
 `
 
 func runSecrets(args []string, stdout, stderr io.Writer) int {
@@ -34,6 +39,10 @@ func runSecrets(args []string, stdout, stderr io.Writer) int {
 		return secretsEncrypt(args[1:], stderr)
 	case "decrypt":
 		return secretsDecrypt(args[1:], stdout, stderr)
+	case "edit":
+		return secretsEdit(args[1:], stderr)
+	case "rekey":
+		return secretsRekey(args[1:], stderr)
 	}
 	fmt.Fprint(stderr, secretsUsage)
 	return ExitUsage
@@ -82,17 +91,12 @@ func secretsEncrypt(args []string, stderr io.Writer) int {
 		return ExitUsage
 	}
 	for _, f := range recipientFiles {
-		data, err := os.ReadFile(f)
+		list, err := readRecipientsFile(f)
 		if err != nil {
 			fmt.Fprintln(stderr, "error:", err)
 			return ExitFailed
 		}
-		for _, line := range bytes.Split(data, []byte("\n")) {
-			line = bytes.TrimSpace(line)
-			if len(line) > 0 && line[0] != '#' {
-				recipients = append(recipients, string(line))
-			}
-		}
+		recipients = append(recipients, list...)
 	}
 	plain, err := os.ReadFile(fs.Arg(0))
 	if err != nil {

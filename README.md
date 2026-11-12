@@ -95,6 +95,8 @@ Encrypted files can be committed to git and are decrypted in memory only. They l
 nxgans secrets keygen                      # creates ~/.config/nxgans/age.key (0600), prints your public key
 nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
 nxgans secrets decrypt prod.secrets.yaml.age   # print it, e.g. to check a value
+nxgans secrets edit prod.secrets.yaml.age      # edit in $EDITOR, re-encrypted on save
+nxgans secrets rekey *.age                     # after changing .age-recipients
 
 nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
 ```
@@ -103,7 +105,10 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
   commit it. Private keys never go to git (`age.key` is ignored).
 - `encrypt` validates the file first, so a broken secrets file is never committed encrypted.
 - Files are compatible with the standard [`age`](https://age-encryption.org) CLI.
-- After adding or removing a person, re-run `encrypt` with the updated recipients.
+- `edit` decrypts into a private temporary file (0600 in a 0700 directory) that is always deleted, validates
+  the result and only rewrites the file when it changed; invalid YAML leaves the encrypted file untouched.
+- After adding or removing a person in `.age-recipients`, run `rekey`. `edit` and `rekey` use the
+  `.age-recipients` file next to each encrypted file unless `-r`/`-R` is given.
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
 as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address` and `.Host.Vars` (inventory `defaults.vars`
