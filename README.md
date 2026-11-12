@@ -24,6 +24,7 @@ go build -o nxgans ./cmd/nxgans
 | `--secrets <file>` | Secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
 | `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
 | `--host <name>` | Run only against one inventory host |
+| `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
 | `-v` | Print the shell commands of each change |
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
@@ -39,12 +40,19 @@ defaults:                 # applied to every host unless overridden
   known_hosts: ~/.ssh/known_hosts
   become: true            # run commands with "sudo -n" (needs NOPASSWD for the SSH user)
   vars: {env: prod}       # template variables for every host
+groups:                   # optional; hosts can only use groups defined here
+  web:
+    vars: {force_https: "true"}
 hosts:
   - name: web1
     address: 10.0.0.5
     port: 22
-    vars: {server_name: web1.example.com}   # overrides defaults.vars
+    groups: [web]
+    vars: {server_name: web1.example.com}   # overrides group and default vars
 ```
+
+Variable precedence (later wins): `defaults.vars`, the vars of each group in the order the host lists them,
+the host's own `vars`.
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint).
@@ -105,14 +113,17 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
   commit it. Private keys never go to git (`age.key` is ignored).
 - `encrypt` validates the file first, so a broken secrets file is never committed encrypted.
 - Files are compatible with the standard [`age`](https://age-encryption.org) CLI.
-- `edit` decrypts into a private temporary file (0600 in a 0700 directory) that is always deleted, validates
-  the result and only rewrites the file when it changed; invalid YAML leaves the encrypted file untouched.
+- `edit` decrypts into a private temporary file (0600 in a 0700 directory) that is deleted when you close the
+  editor, on Ctrl-C, and when the session dies (SIGHUP/SIGTERM); only `kill -9` cannot be handled. It validates
+  the result and only rewrites the file when it changed; invalid or emptied content leaves the encrypted file
+  untouched. `$EDITOR` runs through `sh`, like git (`EDITOR="code --wait"` works).
+- `edit` and `rekey` warn when your own key is not among the recipients (you would lose access).
 - After adding or removing a person in `.age-recipients`, run `rekey`. `edit` and `rekey` use the
   `.age-recipients` file next to each encrypted file unless `-r`/`-R` is given.
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
-as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address` and `.Host.Vars` (inventory `defaults.vars`
-merged with the host's `vars`). Templates are rendered for every selected host before connecting to any of them,
+as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups` and `.Host.Vars`
+(defaults, group and host vars merged). `{{ if has .Host.Groups "web" }}...{{ end }}` tests group membership. Templates are rendered for every selected host before connecting to any of them,
 so a variable missing on one host leaves all hosts untouched.
 
 ```

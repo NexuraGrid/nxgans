@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
@@ -301,5 +302,70 @@ func TestLoadStateRendersTemplatesForTheGivenHost(t *testing.T) {
 
 	if err != nil || string(res[0].(modules.Template).Content) != "ServerName web1.example.com\n" {
 		t.Fatalf("got %v err=%v", res, err)
+	}
+}
+
+func TestLoadInventoryGroupVarsPrecedence(t *testing.T) {
+	p := write(t, `
+defaults:
+  vars: {env: prod, tier: default, region: eu}
+groups:
+  web:
+    vars: {tier: web, port: "80"}
+  us:
+    vars: {region: us, port: "8080"}
+  plain: {}
+hosts:
+  - name: web1
+    address: 10.0.0.5
+    groups: [web, us]
+    vars: {port: "9000"}
+  - name: web2
+    address: 10.0.0.6
+    groups: [us, web, plain]
+  - name: db1
+    address: 10.0.0.7
+`)
+	hosts, err := nxyaml.LoadInventory(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1, w2, db := hosts[0], hosts[1], hosts[2]
+	// defaults < groups in host order < host
+	if w1.Vars["tier"] != "web" || w1.Vars["region"] != "us" || w1.Vars["port"] != "9000" || w1.Vars["env"] != "prod" {
+		t.Fatalf("web1 vars %v", w1.Vars)
+	}
+	if w2.Vars["port"] != "80" || w2.Vars["region"] != "us" {
+		t.Fatalf("web2: later group wins, got %v", w2.Vars)
+	}
+	if db.Vars["tier"] != "default" || len(db.Groups) != 0 || len(w2.Groups) != 3 || w1.Groups[0] != "web" {
+		t.Fatalf("db=%v w1=%v w2=%v", db, w1.Groups, w2.Groups)
+	}
+}
+
+func TestLoadInventoryRejectsUndefinedOrInvalidGroups(t *testing.T) {
+	cases := map[string]string{
+		"undefined": "hosts:\n  - name: a\n    address: 1.1.1.1\n    groups: [wbe]\n",
+		"bad name":  "groups:\n  \"we b\": {}\nhosts:\n  - name: a\n    address: 1.1.1.1\n",
+		"repeated":  "groups:\n  web: {}\nhosts:\n  - name: a\n    address: 1.1.1.1\n    groups: [web, web]\n",
+	}
+	for name, body := range cases {
+		if _, err := nxyaml.LoadInventory(write(t, body)); err == nil {
+			t.Fatalf("%s: expected error", name)
+		}
+	}
+	_, err := nxyaml.LoadInventory(write(t, cases["undefined"]))
+	if !strings.Contains(err.Error(), `"wbe"`) || !strings.Contains(err.Error(), "groups:") {
+		t.Fatalf("error should name the group and where to define it: %v", err)
+	}
+}
+
+func TestLoadInventoryReportsFirstInvalidGroupDeterministically(t *testing.T) {
+	p := write(t, "groups:\n  \"z z\": {}\n  \"a a\": {}\n  \"m m\": {}\nhosts:\n  - name: a\n    address: 1.1.1.1\n")
+	for i := 0; i < 20; i++ {
+		_, err := nxyaml.LoadInventory(p)
+		if err == nil || !strings.Contains(err.Error(), `"a a"`) {
+			t.Fatalf("run %d: got %v", i, err)
+		}
 	}
 }

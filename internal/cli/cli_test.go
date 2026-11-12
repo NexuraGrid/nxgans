@@ -272,7 +272,7 @@ func TestEncryptedSecretsWithoutAnyKeyIsUsageError(t *testing.T) {
 
 func TestHelpListsFlagsOnce(t *testing.T) {
 	_, out, _ := run(t, porttest.NewFake(), "plan", "-h")
-	if strings.Count(out, "Flags:") != 1 || !strings.Contains(out, "-age-key") || !strings.Contains(out, "secrets") {
+	if strings.Count(out, "Flags:") != 1 || !strings.Contains(out, "-age-key") || !strings.Contains(out, "-group") || !strings.Contains(out, "edit|rekey") {
 		t.Fatalf("out=%s", out)
 	}
 }
@@ -290,5 +290,38 @@ func TestStateErrorsKeepBaselineFormatAndOrder(t *testing.T) {
 	_, out, _ = run(t, porttest.NewFake(), "plan", "-i", inv, "-s", "nope.yaml", "--host", "zzz")
 	if !strings.Contains(out, "nope.yaml") {
 		t.Fatalf("state file errors are reported before host selection: %s", out)
+	}
+}
+
+func groupsInventory(t *testing.T) (inv, state string) {
+	dir := t.TempDir()
+	inv = filepath.Join(dir, "inventory.yaml")
+	state = filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("groups:\n  web: {}\n  db: {}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n    groups: [web]\n  - name: web2\n    address: 10.0.0.6\n    groups: [web]\n  - name: db1\n    address: 10.0.0.7\n    groups: [db]\n"), 0o600)
+	os.WriteFile(state, []byte("users:\n  - name: juan\n"), 0o600)
+	return inv, state
+}
+
+func TestGroupFlagSelectsHostsOfTheGroup(t *testing.T) {
+	inv, state := groupsInventory(t)
+	fake := porttest.NewFake().On("getent passwd 'juan'", ports.Output{Stdout: "juan:x:1:1::/home/juan:/bin/bash\n"})
+
+	code, out, dialed := run(t, fake, "plan", "-i", inv, "-s", state, "--group", "web")
+
+	if code != 0 || len(dialed) != 2 || dialed[0] != "web1" || dialed[1] != "web2" {
+		t.Fatalf("code=%d dialed=%v out=%s", code, dialed, out)
+	}
+}
+
+func TestGroupFlagErrors(t *testing.T) {
+	inv, state := groupsInventory(t)
+	for name, args := range map[string][]string{
+		"unknown group": {"--group", "cache"},
+		"with --host":   {"--group", "web", "--host", "web1"},
+	} {
+		code, out, dialed := run(t, porttest.NewFake(), append([]string{"plan", "-i", inv, "-s", state}, args...)...)
+		if code != 2 || len(dialed) != 0 {
+			t.Fatalf("%s: code=%d dialed=%v out=%s", name, code, dialed, out)
+		}
 	}
 }

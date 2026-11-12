@@ -69,3 +69,12 @@ func TestRenderMissingHostVarFailsNamingIt(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestRenderHostGroups(t *testing.T) {
+	host := templating.Host{Name: "web1", Groups: []string{"web", "us"}}
+	src := `{{ range .Host.Groups }}{{ . }};{{ end }}{{ if has .Host.Groups "web" }}is-web{{ end }}`
+	out, err := templating.Render(context.Background(), "t", []byte(src), nil, host, nil)
+	if err != nil || string(out) != "web;us;is-web" {
+		t.Fatalf("got %q err=%v", out, err)
+	}
+}

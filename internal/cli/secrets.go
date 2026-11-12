@@ -24,7 +24,8 @@ const secretsUsage = `Usage:
   nxgans secrets rekey [--age-key <key file>] [-r <age1...> | -R <recipients file>]... <file.age>...
       re-encrypt files for the current recipients (e.g. after adding or removing a person)
 
-  edit and rekey default to the .age-recipients file next to each file.
+  edit and rekey default to the .age-recipients file next to each file. rekey stops at the
+  first file it cannot rekey; files before it are already rekeyed (each is reported).
 `
 
 func runSecrets(args []string, stdout, stderr io.Writer) int {

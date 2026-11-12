@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -26,6 +28,7 @@ type Host struct {
 	KnownHostsFile string            `yaml:"known_hosts"`
 	Become         bool              `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
+	Groups         []string          `yaml:"groups"`
 }
 
 type hostDefaults struct {
@@ -39,7 +42,10 @@ type hostDefaults struct {
 
 type inventoryFile struct {
 	Defaults hostDefaults `yaml:"defaults"`
-	Hosts    []struct {
+	Groups   map[string]struct {
+		Vars map[string]string `yaml:"vars"`
+	} `yaml:"groups"`
+	Hosts []struct {
 		Name           string            `yaml:"name"`
 		Address        string            `yaml:"address"`
 		Port           int               `yaml:"port"`
@@ -48,14 +54,29 @@ type inventoryFile struct {
 		KnownHostsFile string            `yaml:"known_hosts"`
 		Become         *bool             `yaml:"become"`
 		Vars           map[string]string `yaml:"vars"`
+		Groups         []string          `yaml:"groups"`
 	} `yaml:"hosts"`
 }
 
 // LoadInventory reads the hosts file. Unknown fields are rejected.
+//
+// Variables are merged with this precedence (later wins): defaults.vars, the
+// vars of each group in the order the host lists them, the host's own vars.
+// A host may only reference groups defined under the top-level groups key.
 func LoadInventory(path string) ([]Host, error) {
 	var f inventoryFile
 	if err := decode(path, &f); err != nil {
 		return nil, err
+	}
+	names := make([]string, 0, len(f.Groups))
+	for name := range f.Groups {
+		names = append(names, name)
+	}
+	sort.Strings(names) // report the same error on every run
+	for _, name := range names {
+		if !groupName.MatchString(name) {
+			return nil, fmt.Errorf("%s: invalid group name %q (letters, digits, _ and -)", path, name)
+		}
 	}
 	d := f.Defaults
 	var hosts []Host
@@ -70,9 +91,24 @@ func LoadInventory(path string) ([]Host, error) {
 		for k, v := range d.Vars {
 			out.Vars[k] = v
 		}
-		for k, v := range h.Vars { // host vars override defaults
+		seen := map[string]bool{}
+		for _, g := range h.Groups {
+			group, ok := f.Groups[g]
+			if !ok {
+				return nil, fmt.Errorf("%s: host %s: group %q is not defined (add it under groups:)", path, h.Name, g)
+			}
+			if seen[g] {
+				return nil, fmt.Errorf("%s: host %s: group %q is listed twice", path, h.Name, g)
+			}
+			seen[g] = true
+			for k, v := range group.Vars {
+				out.Vars[k] = v
+			}
+		}
+		for k, v := range h.Vars { // host vars override defaults and groups
 			out.Vars[k] = v
 		}
+		out.Groups = append([]string{}, h.Groups...)
 		switch {
 		case h.Become != nil:
 			out.Become = *h.Become
@@ -86,6 +122,8 @@ func LoadInventory(path string) ([]Host, error) {
 	}
 	return hosts, nil
 }
+
+var groupName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type stateFile struct {
 	Packages []struct {

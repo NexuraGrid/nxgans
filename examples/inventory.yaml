@@ -3,7 +3,17 @@ defaults:
   key: ~/.ssh/id_ed25519
   known_hosts: ~/.ssh/known_hosts
   become: true # run commands through "sudo -n"
+  vars: {env: prod}
+
+# Groups: select hosts with --group and share template variables.
+# Precedence (later wins): defaults.vars, group vars (in host order), host vars.
+groups:
+  web:
+    vars: {force_https: "true"}
+  eu: {}
 
 hosts:
   - name: web1
     address: 10.0.0.5
+    groups: [web, eu]
+    vars: {server_name: web1.example.com}
