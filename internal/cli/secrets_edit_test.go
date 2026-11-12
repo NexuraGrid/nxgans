@@ -19,6 +19,7 @@ func editorScript(t *testing.T, body string) (log string) {
 	os.WriteFile(script, []byte("#!/bin/sh\necho \"$1\" > "+log+"\nstat -c '%a' \"$1\" \"$(dirname \"$1\")\" >> "+log+"\n"+body+"\n"), 0o755)
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", script)
+	t.Setenv("TMPDIR", t.TempDir()) // a killed test run must not leave plaintext in /tmp
 	return log
 }
 

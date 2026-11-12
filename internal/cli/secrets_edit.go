@@ -244,8 +244,20 @@ func runEditor(path string, sigs <-chan os.Signal) error {
 	case sig := <-sigs:
 		_ = cmd.Process.Signal(sig)
 		<-done
-		return fmt.Errorf("interrupted by %v", sig)
+		return fmt.Errorf("interrupted (%s)", signalName(sig))
 	}
+}
+
+func signalName(sig os.Signal) string {
+	switch sig {
+	case syscall.SIGHUP:
+		return "SIGHUP: session closed"
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	case os.Interrupt:
+		return "SIGINT"
+	}
+	return sig.String()
 }
 
 // warnIfLockedOut warns when none of the user's own keys is a recipient:
