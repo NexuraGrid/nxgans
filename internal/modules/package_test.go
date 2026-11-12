@@ -163,3 +163,10 @@ func TestPackageUnknownPackageManagerFails(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPackageAptHostRejectsUppercaseName(t *testing.T) {
+	_, err := modules.Package{Name: "Nginx"}.Plan(context.Background(), aptHost())
+	if err == nil || !strings.Contains(err.Error(), "invalid Debian package name") {
+		t.Fatalf("got %v", err)
+	}
+}
