@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -67,7 +68,12 @@ func LoadInventory(path string) ([]Host, error) {
 	if err := decode(path, &f); err != nil {
 		return nil, err
 	}
+	names := make([]string, 0, len(f.Groups))
 	for name := range f.Groups {
+		names = append(names, name)
+	}
+	sort.Strings(names) // report the same error on every run
+	for _, name := range names {
 		if !groupName.MatchString(name) {
 			return nil, fmt.Errorf("%s: invalid group name %q (letters, digits, _ and -)", path, name)
 		}

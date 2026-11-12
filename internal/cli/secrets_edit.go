@@ -2,13 +2,16 @@ package cli
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"filippo.io/age"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
@@ -33,10 +36,16 @@ func secretsEdit(args []string, stderr io.Writer) int {
 	if code != ExitOK {
 		return code
 	}
-	plain, code := decryptFile(*keyFlag, file, stderr)
+	ids, plain, code := decryptFile(*keyFlag, file, stderr)
 	if code != ExitOK {
 		return code
 	}
+
+	// Remove the plaintext even if the session dies while the editor is open
+	// (a dropped SSH connection sends SIGHUP). Only SIGKILL cannot be handled.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
+	defer signal.Stop(sigs)
 
 	dir, err := os.MkdirTemp("", "nxgans-edit-*") // 0700
 	if err != nil {
@@ -53,7 +62,7 @@ func secretsEdit(args []string, stderr io.Writer) int {
 		return ExitFailed
 	}
 
-	if err := runEditor(tmp); err != nil {
+	if err := runEditor(tmp, sigs); err != nil {
 		fmt.Fprintf(stderr, "error: editor: %v; %s was not changed\n", err, file)
 		return ExitFailed
 	}
@@ -66,10 +75,15 @@ func secretsEdit(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "no changes; %s left as is\n", file)
 		return ExitOK
 	}
+	if len(bytes.TrimSpace(edited)) == 0 {
+		fmt.Fprintf(stderr, "error: edited file is empty; aborting, %s was not changed\n", file)
+		return ExitFailed
+	}
 	if err := secretsfile.Validate(edited); err != nil {
 		fmt.Fprintf(stderr, "error: edited content is invalid: %v; %s was not changed\n", err, file)
 		return ExitFailed
 	}
+	warnIfLockedOut(ids, recipients, file, stderr)
 	if code := encryptTo(file, edited, recipients, stderr); code != ExitOK {
 		return code
 	}
@@ -93,10 +107,11 @@ func secretsRekey(args []string, stderr io.Writer) int {
 		if code != ExitOK {
 			return code
 		}
-		plain, code := decryptFile(*keyFlag, file, stderr)
+		ids, plain, code := decryptFile(*keyFlag, file, stderr)
 		if code != ExitOK {
 			return code
 		}
+		warnIfLockedOut(ids, recipients, file, stderr)
 		if code := encryptTo(file, plain, recipients, stderr); code != ExitOK {
 			return code
 		}
@@ -143,32 +158,32 @@ func readRecipientsFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func decryptFile(keyFlag, file string, stderr io.Writer) ([]byte, int) {
+func decryptFile(keyFlag, file string, stderr io.Writer) ([]age.Identity, []byte, int) {
 	key := resolveAgeKey(keyFlag)
 	if key == "" {
 		fmt.Fprintln(stderr, "error: no age key (use --age-key, NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
-		return nil, ExitUsage
+		return nil, nil, ExitUsage
 	}
 	ids, err := agecrypt.LoadIdentities(key)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
-		return nil, ExitFailed
+		return nil, nil, ExitFailed
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
-		return nil, ExitFailed
+		return nil, nil, ExitFailed
 	}
 	if !agecrypt.IsEncrypted(data) {
 		fmt.Fprintf(stderr, "error: %s is not an age-encrypted file\n", file)
-		return nil, ExitFailed
+		return nil, nil, ExitFailed
 	}
 	plain, err := agecrypt.Decrypt(data, ids)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: cannot decrypt %s: %v\n", file, err)
-		return nil, ExitFailed
+		return nil, nil, ExitFailed
 	}
-	return plain, ExitOK
+	return ids, plain, ExitOK
 }
 
 // encryptTo encrypts plain for recipients and atomically replaces file.
@@ -204,21 +219,46 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// runEditor opens path with $VISUAL, then $EDITOR, then vi. The variable may
-// include arguments (e.g. "code --wait").
-func runEditor(path string) error {
+// runEditor opens path with $VISUAL, then $EDITOR, then vi. Like git, the
+// command runs through sh, so it may include arguments or quoted paths
+// ("code --wait", "'/my dir/editor'"). A signal on sigs stops the editor.
+func runEditor(path string, sigs <-chan os.Signal) error {
 	editor := os.Getenv("VISUAL")
 	if editor == "" {
 		editor = os.Getenv("EDITOR")
 	}
-	if editor == "" {
+	if strings.TrimSpace(editor) == "" {
 		editor = "vi"
 	}
-	parts := strings.Fields(editor)
-	if len(parts) == 0 {
-		return errors.New("empty editor command")
-	}
-	cmd := exec.Command(parts[0], append(parts[1:], path)...)
+	// exec replaces sh with the editor, so a forwarded signal reaches it.
+	cmd := exec.Command("sh", "-c", "exec "+editor+` "$@"`, "sh", path)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case sig := <-sigs:
+		_ = cmd.Process.Signal(sig)
+		<-done
+		return fmt.Errorf("interrupted by %v", sig)
+	}
+}
+
+// warnIfLockedOut warns when none of the user's own keys is a recipient:
+// after writing, the user could no longer decrypt the file.
+func warnIfLockedOut(ids []age.Identity, recipients []string, file string, stderr io.Writer) {
+	listed := map[string]bool{}
+	for _, r := range recipients {
+		listed[strings.TrimSpace(r)] = true
+	}
+	for _, id := range ids {
+		if x, ok := id.(*age.X25519Identity); ok && listed[x.Recipient().String()] {
+			return
+		}
+	}
+	fmt.Fprintf(stderr, "warning: your age key is not among the recipients of %s; you will not be able to decrypt it\n", file)
 }

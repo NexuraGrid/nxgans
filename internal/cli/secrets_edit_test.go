@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // editorScript installs a fake $EDITOR that records the temp file's path and
@@ -180,4 +182,81 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestSecretsEditRemovesPlaintextWhenTerminatedDuringEditor(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		_, key, enc := encryptedRepo(t, "db:\n  password: x\n")
+		before, _ := os.ReadFile(enc)
+		log := editorScript(t, "exec sleep 30") // a real editor is a single process that receives the signal
+
+		done := make(chan int, 1)
+		go func() { code, _, _ := runSecrets(t, "edit", "--age-key", key, enc); done <- code }()
+
+		var tmp string
+		deadline := time.Now().Add(5 * time.Second)
+		for tmp == "" && time.Now().Before(deadline) {
+			if data, _ := os.ReadFile(log); len(strings.Fields(string(data))) == 3 {
+				tmp = strings.Fields(string(data))[0]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if tmp == "" {
+			t.Fatal("editor did not start")
+		}
+		syscall.Kill(os.Getpid(), sig)
+
+		select {
+		case code := <-done:
+			if code != 1 {
+				t.Fatalf("%v: want exit 1, got %d", sig, code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%v: edit did not stop", sig)
+		}
+		if _, err := os.Stat(filepath.Dir(tmp)); !os.IsNotExist(err) {
+			t.Fatalf("%v: plaintext temp dir %s must be removed", sig, filepath.Dir(tmp))
+		}
+		if after, _ := os.ReadFile(enc); string(after) != string(before) {
+			t.Fatalf("%v: encrypted file must be untouched", sig)
+		}
+	}
+}
+
+func TestSecretsEditEmptiedFileAborts(t *testing.T) {
+	_, key, enc := encryptedRepo(t, "a: b\n")
+	before, _ := os.ReadFile(enc)
+	editorScript(t, `: > "$1"`)
+
+	code, _, errOut := runSecrets(t, "edit", "--age-key", key, enc)
+
+	after, _ := os.ReadFile(enc)
+	if code != 1 || string(before) != string(after) || !strings.Contains(errOut, "empty") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+}
+
+func TestSecretsEditEditorPathWithSpaces(t *testing.T) {
+	_, key, enc := encryptedRepo(t, "a: b\n")
+	dir := filepath.Join(t.TempDir(), "my editor")
+	os.MkdirAll(dir, 0o755)
+	script := filepath.Join(dir, "ed.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\nprintf 'a: c\\n' > \"$1\"\n"), 0o755)
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "'"+script+"'")
+
+	if code, _, errOut := runSecrets(t, "edit", "--age-key", key, enc); code != 0 || decrypt(t, key, enc) != "a: c\n" {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+}
+
+func TestSecretsRekeyWarnsWhenYourKeyLosesAccess(t *testing.T) {
+	dir, keyA, enc := encryptedRepo(t, "a: b\n")
+	_, rB, _ := runSecrets(t, "keygen", "-o", filepath.Join(dir, "b.key"))
+
+	code, _, errOut := runSecrets(t, "rekey", "--age-key", keyA, "-r", strings.TrimSpace(rB), enc)
+
+	if code != 0 || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "your age key") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
 }

@@ -359,3 +359,13 @@ func TestLoadInventoryRejectsUndefinedOrInvalidGroups(t *testing.T) {
 		t.Fatalf("error should name the group and where to define it: %v", err)
 	}
 }
+
+func TestLoadInventoryReportsFirstInvalidGroupDeterministically(t *testing.T) {
+	p := write(t, "groups:\n  \"z z\": {}\n  \"a a\": {}\n  \"m m\": {}\nhosts:\n  - name: a\n    address: 1.1.1.1\n")
+	for i := 0; i < 20; i++ {
+		_, err := nxyaml.LoadInventory(p)
+		if err == nil || !strings.Contains(err.Error(), `"a a"`) {
+			t.Fatalf("run %d: got %v", i, err)
+		}
+	}
+}

@@ -113,8 +113,11 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
   commit it. Private keys never go to git (`age.key` is ignored).
 - `encrypt` validates the file first, so a broken secrets file is never committed encrypted.
 - Files are compatible with the standard [`age`](https://age-encryption.org) CLI.
-- `edit` decrypts into a private temporary file (0600 in a 0700 directory) that is always deleted, validates
-  the result and only rewrites the file when it changed; invalid YAML leaves the encrypted file untouched.
+- `edit` decrypts into a private temporary file (0600 in a 0700 directory) that is deleted when you close the
+  editor, on Ctrl-C, and when the session dies (SIGHUP/SIGTERM); only `kill -9` cannot be handled. It validates
+  the result and only rewrites the file when it changed; invalid or emptied content leaves the encrypted file
+  untouched. `$EDITOR` runs through `sh`, like git (`EDITOR="code --wait"` works).
+- `edit` and `rekey` warn when your own key is not among the recipients (you would lose access).
 - After adding or removing a person in `.age-recipients`, run `rekey`. `edit` and `rekey` use the
   `.age-recipients` file next to each encrypted file unless `-r`/`-R` is given.
 
