@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/pem"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -67,7 +68,9 @@ func serve(conn net.Conn, cfg *gossh.ServerConfig) {
 				req.Reply(true, nil)
 				cmd := string(req.Payload[4:])
 				status := uint32(0)
-				if cmd == "fail" {
+				if cmd == "cat" {
+					io.Copy(ch, ch) // echo stdin until the client closes it
+				} else if cmd == "fail" {
 					ch.Stderr().Write([]byte("boom"))
 					status = 7
 				} else {
@@ -153,5 +156,18 @@ func TestDialTimesOutWhenServerNeverAnswersHandshake(t *testing.T) {
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("handshake not bounded by timeout: %v", time.Since(start))
+	}
+}
+
+func TestRunInputSendsStdin(t *testing.T) {
+	tr, err := nxssh.Dial(context.Background(), setup(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	out, err := tr.RunInput(context.Background(), "cat", []byte("secret"))
+	if err != nil || out.Stdout != "secret" {
+		t.Fatalf("got %+v err=%v", out, err)
 	}
 }

@@ -16,7 +16,15 @@ type Sudo struct {
 }
 
 func (s Sudo) Run(ctx context.Context, cmd string) (ports.Output, error) {
-	return s.Inner.Run(ctx, "sudo -n sh -c '"+strings.ReplaceAll(cmd, "'", `'\''`)+"'")
+	return s.Inner.Run(ctx, wrap(cmd))
+}
+
+func (s Sudo) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
+	return s.Inner.RunInput(ctx, wrap(cmd), stdin)
+}
+
+func wrap(cmd string) string {
+	return "sudo -n sh -c '" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"
 }
 
 func (s Sudo) Close() error { return s.Inner.Close() }

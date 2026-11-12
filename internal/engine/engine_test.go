@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -78,5 +79,28 @@ func TestPlanErrorIsReportedAndOtherResourcesContinue(t *testing.T) {
 
 	if len(rep.Resources) != 2 || rep.Resources[0].Err == nil || rep.Resources[1].Err != nil {
 		t.Fatalf("unexpected report: %+v", rep)
+	}
+}
+
+func TestApplyUploadsFilesOverStdinBeforeCommands(t *testing.T) {
+	up := "umask 077 && mkdir -p -- '/etc/nxgans' && cat > '/etc/nxgans/web.env.nxgans-tmp' && chmod 0600 -- '/etc/nxgans/web.env.nxgans-tmp' && mv -f -- '/etc/nxgans/web.env.nxgans-tmp' '/etc/nxgans/web.env'"
+	fake := porttest.NewFake().On(up, ports.Output{}).On("docker run", ports.Output{})
+	res := stubResource{id: "r", changes: []domain.Change{{
+		Uploads:  []domain.Upload{{Path: "/etc/nxgans/web.env", Content: []byte("SECRET=1\n"), Mode: 0o600}},
+		Commands: []string{"docker run"},
+	}}}
+
+	rep := engine.Apply(context.Background(), "web1", fake, []ports.Resource{res})
+
+	if rep.Failed() || len(fake.Ran) != 2 || fake.Ran[0] != up || fake.Ran[1] != "docker run" {
+		t.Fatalf("ran %v rep=%+v", fake.Ran, rep)
+	}
+	if fake.Stdin[0] != "SECRET=1\n" || fake.Stdin[1] != "" {
+		t.Fatalf("content must go over stdin only: %q", fake.Stdin)
+	}
+	for _, cmd := range fake.Ran {
+		if strings.Contains(cmd, "SECRET") {
+			t.Fatalf("secret leaked into command line: %s", cmd)
+		}
 	}
 }
