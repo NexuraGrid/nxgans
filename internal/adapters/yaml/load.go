@@ -153,6 +153,17 @@ type stateFile struct {
 // Templates are rendered here for host, with secrets, which may be nil when
 // no secrets file was given.
 func LoadState(path string, secrets ports.Secrets, host templating.Host) ([]ports.Resource, error) {
+	return loadState(path, secrets, host, true)
+}
+
+// CheckState validates everything in the state file that does not depend on
+// a host (syntax, duplicates, referenced files) without rendering templates.
+func CheckState(path string) error {
+	_, err := loadState(path, nil, templating.Host{}, false)
+	return err
+}
+
+func loadState(path string, secrets ports.Secrets, host templating.Host, render bool) ([]ports.Resource, error) {
 	var f stateFile
 	if err := decode(path, &f); err != nil {
 		return nil, err
@@ -169,9 +180,11 @@ func LoadState(path string, secrets ports.Secrets, host templating.Host) ([]port
 		if err != nil {
 			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
 		}
-		content, err := templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		var content []byte
+		if render {
+			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
 		}
 		templates = append(templates, modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src})
 	}

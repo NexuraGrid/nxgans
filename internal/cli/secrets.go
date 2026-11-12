@@ -77,6 +77,10 @@ func secretsEncrypt(args []string, stderr io.Writer) int {
 		fmt.Fprint(stderr, secretsUsage)
 		return ExitUsage
 	}
+	if sameFile(*out, fs.Arg(0)) {
+		fmt.Fprintln(stderr, "error: -o must differ from the input file")
+		return ExitUsage
+	}
 	for _, f := range recipientFiles {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -117,6 +121,17 @@ func secretsEncrypt(args []string, stderr io.Writer) int {
 	return ExitOK
 }
 
+func sameFile(a, b string) bool {
+	if x, err := filepath.Abs(a); err == nil {
+		if y, err := filepath.Abs(b); err == nil && x == y {
+			return true
+		}
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
 func secretsDecrypt(args []string, stdout, stderr io.Writer) int {
 	fs := newFlags("decrypt", stderr)
 	keyFlag := fs.String("age-key", "", "age private key (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
@@ -137,6 +152,11 @@ func secretsDecrypt(args []string, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(fs.Arg(0))
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
+		return ExitFailed
+	}
+	if !agecrypt.IsEncrypted(data) {
+		// age's own error would quote the first line, which may be a secret.
+		fmt.Fprintf(stderr, "error: %s is not an age-encrypted file\n", fs.Arg(0))
 		return ExitFailed
 	}
 	plain, err := agecrypt.Decrypt(data, ids)

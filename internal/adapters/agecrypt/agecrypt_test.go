@@ -91,3 +91,11 @@ func TestInvalidRecipientIsRejected(t *testing.T) {
 		t.Fatal("expected error with no recipients")
 	}
 }
+
+func TestArmoredFileWithBOMIsDetected(t *testing.T) {
+	_, recipient := keyFile(t, 0o600)
+	enc, _ := agecrypt.Encrypt([]byte("x"), []string{recipient})
+	if !agecrypt.IsEncrypted(append([]byte("\xEF\xBB\xBF"), enc...)) {
+		t.Fatal("BOM-prefixed armored file must be detected as encrypted")
+	}
+}

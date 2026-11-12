@@ -81,13 +81,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		}
 		secrets = store
 	}
+	// Host-independent problems are reported once, before host selection.
+	if err := nxyaml.CheckState(*statePath); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
 	hosts, err = selectHosts(hosts, *only)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
-	// Load (and render templates) for every host before connecting to any, so
-	// a missing variable on one host leaves all hosts untouched.
+	// Render templates for every host before connecting to any, so a variable
+	// missing on one host leaves all hosts untouched.
 	states := make([][]ports.Resource, len(hosts))
 	for i, h := range hosts {
 		states[i], err = nxyaml.LoadState(*statePath, secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars})

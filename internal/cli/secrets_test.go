@@ -116,3 +116,31 @@ func TestSecretsUsageErrors(t *testing.T) {
 	}
 	_ = porttest.NewFake
 }
+
+func TestSecretsDecryptPlainFileDoesNotEchoIt(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "k")
+	runSecrets(t, "keygen", "-o", key)
+	plain := filepath.Join(dir, "s.yaml")
+	os.WriteFile(plain, []byte("password: hunter2\n"), 0o600)
+
+	code, _, errOut := runSecrets(t, "decrypt", "--age-key", key, plain)
+
+	if code != 1 || strings.Contains(errOut, "hunter2") || !strings.Contains(errOut, "not an age-encrypted file") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+}
+
+func TestSecretsEncryptRefusesToOverwriteItsInput(t *testing.T) {
+	dir := t.TempDir()
+	_, r, _ := runSecrets(t, "keygen", "-o", filepath.Join(dir, "k"))
+	plain := filepath.Join(dir, "s.yaml")
+	os.WriteFile(plain, []byte("a: b\n"), 0o600)
+
+	code, _, _ := runSecrets(t, "encrypt", "-r", strings.TrimSpace(r), "-o", plain, plain)
+
+	data, _ := os.ReadFile(plain)
+	if code != 2 || string(data) != "a: b\n" {
+		t.Fatalf("code=%d content=%q", code, data)
+	}
+}

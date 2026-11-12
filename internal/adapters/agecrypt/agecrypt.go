@@ -20,10 +20,16 @@ const (
 	binaryHeader = "age-encryption.org/v1"
 )
 
+var utf8BOM = []byte("\xEF\xBB\xBF")
+
 // IsEncrypted reports whether data is an age file (armored or binary).
 func IsEncrypted(data []byte) bool {
-	trimmed := bytes.TrimLeft(data, " \t\r\n")
-	return bytes.HasPrefix(trimmed, []byte(armorHeader)) || bytes.HasPrefix(data, []byte(binaryHeader))
+	return bytes.HasPrefix(armorPrefix(data), []byte(armorHeader)) || bytes.HasPrefix(data, []byte(binaryHeader))
+}
+
+// armorPrefix drops a UTF-8 BOM and leading whitespace that editors may add.
+func armorPrefix(data []byte) []byte {
+	return bytes.TrimLeft(bytes.TrimPrefix(data, utf8BOM), " \t\r\n")
 }
 
 // WriteNewIdentity creates a new private key file (mode 0600) and returns its
@@ -96,8 +102,8 @@ func Encrypt(plaintext []byte, recipients []string) ([]byte, error) {
 // Decrypt decrypts an armored or binary age file with any of ids.
 func Decrypt(ciphertext []byte, ids []age.Identity) ([]byte, error) {
 	var src io.Reader = bytes.NewReader(ciphertext)
-	if bytes.HasPrefix(bytes.TrimLeft(ciphertext, " \t\r\n"), []byte(armorHeader)) {
-		src = armor.NewReader(bytes.NewReader(bytes.TrimLeft(ciphertext, " \t\r\n")))
+	if trimmed := armorPrefix(ciphertext); bytes.HasPrefix(trimmed, []byte(armorHeader)) {
+		src = armor.NewReader(bytes.NewReader(trimmed))
 	}
 	r, err := age.Decrypt(src, ids...)
 	if err != nil {

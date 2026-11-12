@@ -22,6 +22,8 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
 - **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
+- rpm packages: versions with an epoch (`1:2.3`), virtual/provides names (`vim` → `vim-enhanced`), and yum downgrades
+  that exit 0 without downgrading.
 - `nxgans secrets edit` (decrypt to a private temp file, open `$EDITOR`, re-encrypt) and `rekey` for recipient changes.
 - **Host groups** in the inventory (vars per group) and a TOML loader for secrets/state.
 - **Template diff in `plan -v`** for files marked as non-secret.

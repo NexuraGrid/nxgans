@@ -276,3 +276,19 @@ func TestHelpListsFlagsOnce(t *testing.T) {
 		t.Fatalf("out=%s", out)
 	}
 }
+
+func TestStateErrorsKeepBaselineFormatAndOrder(t *testing.T) {
+	inv, _ := files(t)
+	bad := filepath.Join(t.TempDir(), "bad.yaml")
+	os.WriteFile(bad, []byte("bad: [\n"), 0o600)
+
+	_, out, _ := run(t, porttest.NewFake(), "plan", "-i", inv, "-s", bad)
+	if !strings.HasPrefix(out, "error: "+bad+": yaml:") {
+		t.Fatalf("host-independent state errors must not be prefixed with a host: %s", out)
+	}
+
+	_, out, _ = run(t, porttest.NewFake(), "plan", "-i", inv, "-s", "nope.yaml", "--host", "zzz")
+	if !strings.Contains(out, "nope.yaml") {
+		t.Fatalf("state file errors are reported before host selection: %s", out)
+	}
+}
