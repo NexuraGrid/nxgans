@@ -11,8 +11,16 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 - **`nxgans secrets edit` and `rekey`**: edit encrypted files in `$EDITOR` and re-encrypt them for the current recipients.
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
+- **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
+- **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
+- **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
+
+- **SSH `ProxyCommand` / jump hosts** (Cloudflare Access, bastions) so no manual tunnel is needed.
+- **`pacman` support** (Arch, CachyOS) in `packages`.
+- **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
+- **Password SSH login** as a fallback when key login is not set up.
 
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory

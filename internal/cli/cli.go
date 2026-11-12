@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/term"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
@@ -29,7 +32,7 @@ const (
 // Dialer opens a transport to a host.
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-become-pass] [-v]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 
 Commands:
@@ -55,6 +58,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	statePath := fs.String("s", "", "desired state file (required)")
 	only := fs.String("host", "", "only run against this inventory host")
 	group := fs.String("group", "", "only run against the hosts of this inventory group")
+	askBecomePass := fs.Bool("ask-become-pass", false, "prompt once for the sudo password used by hosts with become (or set NXGANS_BECOME_PASS)")
 	verbose := fs.Bool("v", false, "print the commands of each change")
 	var secretFiles stringList
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
@@ -92,6 +96,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
+	if code := setBecomePassword(hosts, *askBecomePass, stderr); code != ExitOK {
+		return code
+	}
 	// Render templates for every host before connecting to any, so a variable
 	// missing on one host leaves all hosts untouched.
 	states := make([][]ports.Resource, len(hosts))
@@ -126,6 +133,51 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		}
 	}
 	return code
+}
+
+// promptPassword reads a password without echo; replaced in tests.
+var promptPassword = func(prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
+	defer fmt.Fprintln(os.Stderr)
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		return string(b), err
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// setBecomePassword gives hosts with become the sudo password from
+// NXGANS_BECOME_PASS or, with --ask-become-pass, from a single prompt.
+func setBecomePassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
+	needs := false
+	for _, h := range hosts {
+		needs = needs || h.Become
+	}
+	if !needs {
+		return ExitOK
+	}
+	password := os.Getenv("NXGANS_BECOME_PASS")
+	if password == "" && ask {
+		var err error
+		if password, err = promptPassword("BECOME password (sudo): "); err != nil {
+			fmt.Fprintln(stderr, "error: reading password:", err)
+			return ExitUsage
+		}
+		if password == "" {
+			fmt.Fprintln(stderr, "error: empty sudo password")
+			return ExitUsage
+		}
+	}
+	for i := range hosts {
+		if hosts[i].Become {
+			hosts[i].BecomePassword = password
+		}
+	}
+	return ExitOK
 }
 
 // resolveAgeKey picks the age key: the flag, then NXGANS_AGE_KEY_FILE, then

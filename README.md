@@ -24,6 +24,7 @@ go build -o nxgans ./cmd/nxgans
 | `--secrets <file>` | Secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
 | `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
 | `--host <name>` | Run only against one inventory host |
+| `--ask-become-pass` | Prompt once for the sudo password of hosts with `become: true` (or set `NXGANS_BECOME_PASS`). Checked once per host before anything runs |
 | `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
 | `-v` | Print the shell commands of each change |
 
@@ -53,6 +54,12 @@ hosts:
 
 Variable precedence (later wins): `defaults.vars`, the vars of each group in the order the host lists them,
 the host's own `vars`.
+
+Commands are sent to the host as a base64 payload run by POSIX `sh`, so any login shell works (bash, zsh, fish).
+With `become: true`, nxgans uses `sudo -n`; when sudo asks for a password, run with `--ask-become-pass`.
+The password is read by the remote shell from stdin and never appears on a command line or in uploaded files.
+
+To try nxgans on a real server step by step, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint).

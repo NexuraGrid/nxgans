@@ -13,7 +13,7 @@ Objective: make nxgans work on the user's server (fish login shell, sudo with pa
 ## Tasks
 
 - [x] T1 (S1) SSH transport runs commands via `sh -c` with base64 payload — inline — commit "fix(ssh): run commands through sh"
-- [ ] T2 (S2) become password: prompt, env, safe sudo wrapper — inline
+- [x] T2 (S2) become password: prompt, env, safe sudo wrapper — inline — commit "feat(become): sudo with password"
 
 Route evidence: sequential units, no parallel writers, no context backstop → inline.
 
@@ -21,3 +21,5 @@ Route evidence: sequential units, no parallel writers, no context backstop → i
 
 - L1 (2026-11-11, user): "Vamos con la opcion 1: ..." (S2). Server facts (read-only inspection of `sshhouse`): CachyOS, login shell /bin/fish, sudo requires a password, pacman, ~20 production containers; demo must not touch them.
 - L2: T1 evidence: fake SSH server now executes commands with /bin/sh (stronger than echo); RED: wrapper test failed with the raw command; GREEN 9 pkgs ok. Fish verification pending in E2E.
+- L3: T2 evidence: behavioral tests with a fake sudo script + local sh transport (password never in uploaded content or argv, NOPASSWD no leak, wrong/no password → ErrAuth, exit codes pass through); RED observed; 9 pkgs ok. E2E Debian container with fish login shell + sudo password: no password → clear error; wrong → "password rejected"; right → plan/apply/plan "no changes"; password not found on disk. Added Verify (one sudo attempt per host) because pam_faillock locks after ~3 failures. x/term v0.48.0 added (accidental downgrade of x/crypto/x/term during `go get` was reverted).
+- L4 (2026-11-11, user): "Ok sube todo por favor ya a github y dejame un archivo de como se hace donde me enseñes como puedo ponerlo a pruba con mi servidor y como configuro las cosas e spara seguir despues me tengo que ir pero ya mismo ayudame por favor y guardando todo en engram" → docs/try-on-your-server.md + examples/demo-server/. Not covered by an independent verifier (user asked to deliver now): pending.

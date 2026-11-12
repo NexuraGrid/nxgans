@@ -1,0 +1,20 @@
+# Inventory for trying nxgans on your own server through a local tunnel.
+# Open the tunnel first (see docs/try-on-your-server.md):
+#   cloudflared access tcp --hostname sshhouse.nexuragrid.com --url 127.0.0.1:2222
+defaults:
+  user: inre
+  key: ~/.ssh/id_ed25519
+  known_hosts: ~/.ssh/known_hosts
+  become: true          # needs --ask-become-pass because sudo asks for a password
+  vars: {env: demo}
+
+groups:
+  home:
+    vars: {location: home-lab}
+
+hosts:
+  - name: sshhouse
+    address: 127.0.0.1
+    port: 2222
+    groups: [home]
+    vars: {owner_name: Mauricio}

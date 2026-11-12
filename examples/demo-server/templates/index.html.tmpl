@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>{{ .Vars.title }}</title></head>
+  <body>
+    <h1>{{ .Vars.title }}</h1>
+    <ul>
+      <li>Host: {{ .Host.Name }}</li>
+      <li>Environment: {{ .Host.Vars.env }}</li>
+      <li>Location (group var): {{ .Host.Vars.location }}</li>
+      <li>Owner (host var): {{ .Host.Vars.owner_name }}</li>
+      <li>In group "home": {{ if has .Host.Groups "home" }}yes{{ else }}no{{ end }}</li>
+    </ul>
+  </body>
+</html>
