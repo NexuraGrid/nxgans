@@ -132,6 +132,8 @@ type stateFile struct {
 		Name    string `yaml:"name"`
 		State   string `yaml:"state"`
 		Version string `yaml:"version"`
+		Manager string `yaml:"manager"` // "" or "system" (detected per host), or "flatpak"
+		Remote  string `yaml:"remote"`  // flatpak only
 	} `yaml:"packages"`
 	Groups []struct {
 		Name       string   `yaml:"name"`
@@ -186,7 +188,8 @@ type stateFile struct {
 }
 
 // LoadState reads the desired state and returns resources in a safe order:
-// packages (installing one may create users and groups), groups to create,
+// packages (installing one may create users and groups), flatpak apps (flatpak
+// itself may be one of those packages), groups to create,
 // users, group memberships, files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
@@ -211,7 +214,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var packages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -229,7 +232,21 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		templates = append(templates, modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src})
 	}
 	for _, p := range f.Packages {
-		packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+		switch p.Manager {
+		case "", "system":
+			if p.Remote != "" {
+				return nil, fmt.Errorf("%s: package %q: remote is only valid with manager: flatpak", path, p.Name)
+			}
+			packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+		case "flatpak":
+			if p.Version != "" {
+				return nil, fmt.Errorf("%s: package %q: version is not supported with manager: flatpak", path, p.Name)
+			}
+			// Flatpaks go right after system packages, which may install flatpak itself.
+			flatpaks = append(flatpaks, modules.Flatpak{Name: p.Name, State: p.State, Remote: p.Remote})
+		default:
+			return nil, fmt.Errorf("%s: package %q: unknown manager %q (want system or flatpak)", path, p.Name, p.Manager)
+		}
 	}
 	for _, g := range f.Groups {
 		grp := modules.Group{Name: g.Name, State: g.State}
@@ -270,7 +287,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -289,7 +306,11 @@ func checkDuplicates(path string, f stateFile) error {
 		return nil
 	}
 	for _, p := range f.Packages {
-		if err := check("package", p.Name); err != nil {
+		kind := "package"
+		if p.Manager == "flatpak" {
+			kind = "flatpak"
+		}
+		if err := check(kind, p.Name); err != nil {
 			return err
 		}
 	}

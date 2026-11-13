@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,6 +139,56 @@ packages:
 	}
 	if c := res[2].(modules.Package); c.Version != "7.88.1-10" {
 		t.Fatalf("version not loaded: %+v", c)
+	}
+}
+
+func TestLoadStateFlatpaksRunRightAfterSystemPackages(t *testing.T) {
+	p := write(t, `
+users:
+  - name: juan
+packages:
+  - name: org.mozilla.firefox
+    manager: flatpak
+  - name: flatpak
+  - name: com.example.App
+    manager: flatpak
+    remote: mycorp
+    state: absent
+`)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, r := range res {
+		ids = append(ids, r.ID())
+	}
+	want := []string{"package[flatpak]", "flatpak[org.mozilla.firefox]", "flatpak[com.example.App]", "user[juan]"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("order %v, want %v", ids, want)
+	}
+	if f := res[2].(modules.Flatpak); f.Remote != "mycorp" || f.State != "absent" {
+		t.Fatalf("fields not loaded: %+v", f)
+	}
+}
+
+func TestLoadStateRejectsBadPackageManagerFields(t *testing.T) {
+	for _, body := range []string{
+		"packages:\n  - name: nginx\n    manager: snap\n",
+		"packages:\n  - name: nginx\n    remote: flathub\n",
+		"packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n    version: \"1.0\"\n",
+		"packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n  - name: org.mozilla.firefox\n    manager: flatpak\n",
+	} {
+		if _, err := nxyaml.LoadState(write(t, body), nil, templating.Host{}); err == nil {
+			t.Errorf("expected an error for:\n%s", body)
+		}
+	}
+}
+
+func TestLoadStateSystemManagerIsTheDefault(t *testing.T) {
+	res, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n    manager: system\n"), nil, templating.Host{})
+	if err != nil || len(res) != 1 || res[0].ID() != "package[nginx]" {
+		t.Fatalf("got %v err=%v", res, err)
 	}
 }
 

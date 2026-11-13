@@ -16,7 +16,7 @@ Objective: close the four "Next" items found on the first real setup. Branch: `f
 
 - [x] T1 (S1) pacman in `packages` — inline — commit "feat(modules): support pacman in package module"
 - [x] T2a (S2) zypper and apk auto-detected in `packages` — inline — commit "feat(modules): support zypper and apk in package module"
-- [ ] T2b (S2) Flatpak packages (explicit) — inline
+- [x] T2b (S2) Flatpak packages (explicit) — inline — commit "feat(modules): add flatpak apps to packages"
 - [ ] T2c (S2) AppImage downloads with mandatory sha256 — inline
 - [ ] T2d (S2) ROADMAP: Windows hosts / winget — inline
 - [ ] T3 (S3) SSH ProxyCommand / jump hosts — inline, high risk (security: SSH transport) → independent verifier
@@ -31,3 +31,4 @@ Route evidence: sequential units, no parallel writers, no context backstop → i
 - L2: T1 evidence: 6 RED tests (install, installed, absent remove, absent noop, version refused, uppercase refused) failed on the old detect script; GREEN after implementation; `go vet ./...` and `go test ./...` ok. No `-y` on install to avoid Arch partial upgrades (documented). Not yet tried on the real CachyOS server.
 - L3 (2026-11-13, user): chose "Linux primero (Recommended)" for S2.
 - L4: T2a evidence: 8 RED tests failed, GREEN after implementation. E2E with the exact generated commands in containers: opensuse/leap:15.6 (detect zypper, install 0, rpm query, remove 0, missing 104), alpine:3.20 (detect apk, info -e 1 then 0, add/del 0), archlinux (after -Sy: install, --needed again 0, remove 0). An Arch host with an empty sync db fails with "target not found" (documented: keep hosts updated with pacman -Syu).
+- L5: T2b evidence: modules.Flatpak (7 RED tests: install, installed, add missing flathub, other remote missing fails, no flatpak on host plans install, absent cases, invalid input) + 3 loader tests (order after packages, bad manager/remote/version/duplicate, manager: system default); all RED then GREEN; go test ./... ok. CLI probed in fedora:41: `--` accepted, info exit 1 when not installed, remote-add --if-not-exists idempotent, install of unknown app "Nothing matches". A full app install was not run (runtimes are hundreds of MB).
