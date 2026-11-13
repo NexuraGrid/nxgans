@@ -178,6 +178,7 @@ type stateFile struct {
 		Owner string `yaml:"owner"`
 		Group string `yaml:"group"`
 		Mode  string `yaml:"mode"`
+		State string `yaml:"state"`
 	} `yaml:"files"`
 	Sudoers []struct {
 		Name     string   `yaml:"name"`
@@ -293,7 +294,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
 	}
 	for _, x := range f.Files {
-		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode})
+		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})
 	}
 	for _, s := range f.Sudoers {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})

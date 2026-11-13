@@ -50,14 +50,10 @@ ssh sshhouse true                                   # accept the fingerprint onc
 ssh-keygen -lF sshhouse.nexuragrid.com              # the entry nxgans will use
 ```
 
-### 1.4 Create the demo directory (once)
+### 1.4 The demo directory
 
-nxgans does not create directories yet (ROADMAP), so create the parent once. It must be owned by root
-(nxgans refuses to write under directories other users can modify):
-
-```sh
-ssh -t sshhouse sudo mkdir -p /srv/nxgans-demo/www
-```
+Nothing to do: `state.yaml` has a `files` entry with `state: directory`, so nxgans creates
+`/srv/nxgans-demo/www` (owned by root) before writing the page into it.
 
 ## 2. Secrets: keep them encrypted in the repo
 
@@ -137,6 +133,5 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 
 | Limit | Workaround |
 |---|---|
-| No directory creation | `sudo mkdir -p` once (step 1.4) |
 | Login with SSH key only | `ssh-copy-id` (step 1.1) |
 | `ssh-copy-id` or `sudo` cannot ask for a password from an agent or a non-interactive shell | run them in a normal terminal |

@@ -14,12 +14,12 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
 - **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
+- **Directory creation** in `files` (`state: directory`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
-- **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
 - **Password SSH login** as a fallback when key login is not set up.
 
 
@@ -40,7 +40,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.
 - Secrets files: also require them to be owned by the current user (like ssh), and make `index .Vars "x"` fail on missing keys.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
-- **File and directory creation** (`state: present` with content), and recursive permissions for directories.
+- **File creation** (`state: present` with content), and recursive permissions for directories.
 
 ## Later
 

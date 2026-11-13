@@ -439,16 +439,23 @@ containers:
 |---------|------------|
 | `packages` | install or remove packages (apt, dnf, yum only) |
 | `groups`, `users` | OS groups, users and memberships |
-| `files` | owner and permissions of existing files |
+| `files` | owner and permissions of existing files; with `state: directory`, creates the directory |
 | `templates` | files built from a template with variables and secrets |
 | `sudoers` | sudo rules |
 | `containers`, `compose` | Docker containers and Compose stacks |
 
 Every field is described in the [README](../README.md#desired-state). Run `plan` after each addition.
 
-> nxgans does not create directories yet. Create the parent once, owned by root:
-> `ssh -t myserver sudo mkdir -p /srv/app`
-> (`-t` gives sudo a terminal so it can ask for your password.)
+> Need a directory first? Add it to `files` with `state: directory`, before the templates that write
+> into it:
+>
+> ```yaml
+> files:
+>   - path: /srv/app
+>     state: directory
+>     owner: root
+>     mode: "0755"
+> ```
 
 ### Templates
 

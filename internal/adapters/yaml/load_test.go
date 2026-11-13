@@ -493,3 +493,13 @@ func TestLoadInventoryRejectsProxyCommandWithJump(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestLoadStateFilesDirectoryState(t *testing.T) {
+	res, err := nxyaml.LoadState(write(t, "files:\n  - path: /srv/app\n    state: directory\n    mode: \"0755\"\n"), nil, templating.Host{})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("got %v err=%v", res, err)
+	}
+	if f := res[0].(modules.File); f.State != "directory" || f.Mode != "0755" {
+		t.Fatalf("fields not loaded: %+v", f)
+	}
+}

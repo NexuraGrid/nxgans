@@ -14,6 +14,7 @@ Objective: close the four "Next" items found on the first real setup. Branch: `f
   - S3c (assumption): host keys are always verified against `address`, also through a proxy or a bastion; both settings on one host is an error; a host route replaces the default one; `none` disables the default.
   - S3d (assumption, needed for S3 in practice): host key algorithms are chosen from the key types in known_hosts (former ROADMAP item), so a single trusted key type connects.
 - S4: "Creación de directorios en files (state: directory, con owner y mode), para no tener que hacer mkdir a mano."
+  - S4a (assumption): missing parents are created like `mkdir -p`; existing parents get the same root-owned check as files; a path that exists and is not a directory is an error; entries without state behave exactly as before.
 - S5: "Login SSH con contraseña para cuando todavía no está configurada la llave."
 
 ## Tasks
@@ -24,7 +25,7 @@ Objective: close the four "Next" items found on the first real setup. Branch: `f
 - [x] T2c (S2) AppImage downloads with mandatory sha256 — inline — commit "feat(modules): add appimages with mandatory sha256"
 - [x] T2d (S2) ROADMAP: Windows hosts / winget — inline — same commit as T2c
 - [x] T3 (S3) SSH ProxyCommand / jump hosts — inline, high risk (security: SSH transport) → independent verifier — commit "feat(ssh): connect through proxy_command or a jump host"
-- [ ] T4 (S4) `files` state: directory — inline
+- [x] T4 (S4) `files` state: directory — inline — commit "feat(modules): create directories with files state: directory"
 - [ ] T5 (S5) SSH password login — inline, high risk (credentials) → independent verifier
 
 Route evidence: sequential units, no parallel writers, no context backstop → inline.
@@ -38,3 +39,4 @@ Route evidence: sequential units, no parallel writers, no context backstop → i
 - L5: T2b evidence: modules.Flatpak (7 RED tests: install, installed, add missing flathub, other remote missing fails, no flatpak on host plans install, absent cases, invalid input) + 3 loader tests (order after packages, bad manager/remote/version/duplicate, manager: system default); all RED then GREEN; go test ./... ok. CLI probed in fedora:41: `--` accepted, info exit 1 when not installed, remote-add --if-not-exists idempotent, install of unknown app "Nothing matches". A full app install was not run (runtimes are hundreds of MB).
 - L6: T2c evidence: 8 module RED tests (build failed), GREEN; loader tests RED proven by stashing load.go. E2E with the exact generated commands: debian:12 (curl) and alpine:3.20 (busybox wget): wrong hash exit 1 and nothing left in /opt/appimages; right hash installs mode 755 and query reports hash+755; wrong hash over an installed file keeps the old file. E2E found busybox wget has no --https-only: removed (url is validated https://, sha256 guards integrity). Risk: item 2 (downloads and installs an executable as root; sha256 + root-owned dir are the guards) → included in the end-of-feature independent verifier.
 - L7: T3 evidence: 8 transport RED tests (build failed) + 2 inventory RED tests, GREEN; `go test -race` ok on ssh adapter. E2E with the built binary against a real OpenSSH (debian:12 container): plan direct / proxy_command (bash /dev/tcp) / jump (bastion = same sshd) all reach the host; apply via jump then plan via proxy "no changes"; empty known_hosts rejects all three ("key is unknown"); no leftover proxy processes. E2E showed "key mismatch" with a single trusted ed25519 key on all three routes (pre-existing, also direct) → S3d added with RED test (ecdsa+ed25519 server, ed25519 trusted) and GREEN; E2E rerun with only ed25519 trusted connects on all routes. Docs: README, setup-guide 2.5/3/6/real problem 2/troubleshooting/checklist, try-on guide 1.2/1.3, demo inventory uses proxy_command.
+- L8: T4 evidence: 8 module RED tests (build failed) + 1 loader RED (proven by stashing load.go), GREEN; go test ./... ok. E2E against real OpenSSH (debian:12): apply creates /srv/nxg (root 755), /srv/nxg/app (root 755), /srv/nxg/app/data (juan:juan 750); second plan "no changes"; parent owned by juan refused; existing regular file refused "exists and is not a directory". Demo state now creates /srv/nxgans-demo/www, manual mkdir step removed from the guides.
