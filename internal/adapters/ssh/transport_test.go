@@ -460,3 +460,32 @@ func TestDialUsesTheHostKeyTypeInKnownHosts(t *testing.T) {
 	}
 	tr.Close()
 }
+
+func TestDialProxyCommandRefusesShellCharactersInTokens(t *testing.T) {
+	cfg := setup(t, true)
+	marker := filepath.Join(t.TempDir(), "pwned")
+	cfg.ProxyCommand = "echo %h >/dev/null"
+	cfg.Address = "example.com;touch " + marker
+	_, err := nxssh.Dial(context.Background(), cfg)
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("a shell command in the address was executed")
+	}
+	if err == nil || !strings.Contains(err.Error(), "unsafe characters") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDialProxyCommandFailureKillsItsChildren(t *testing.T) {
+	cfg := setup(t, true)
+	marker := filepath.Join(t.TempDir(), "still-running")
+	// The subshell is a child of sh and survives when only sh is killed.
+	cfg.ProxyCommand = "(sleep 1; touch '" + marker + "'); true"
+	cfg.Timeout = 200 * time.Millisecond
+	if _, err := nxssh.Dial(context.Background(), cfg); err == nil {
+		t.Fatal("expected a timeout")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a child of the proxy command kept running after Dial failed")
+	}
+}

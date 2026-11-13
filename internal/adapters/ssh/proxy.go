@@ -14,8 +14,18 @@ import (
 	"time"
 )
 
+// tokenValue is what %h and %r may expand to. The command runs with sh -c, so
+// shell characters in an address or user would run as commands (like
+// OpenSSH since 9.6, CVE-2023-51385, they are refused).
+var tokenValue = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:@\[\]-]*$`)
+
 // expandProxyCommand replaces the OpenSSH tokens %h, %p, %r and %%.
 func expandProxyCommand(cmd, host string, port int, user string) (string, error) {
+	for token, v := range map[string]string{"%h": host, "%r": user} {
+		if strings.Contains(cmd, token) && !tokenValue.MatchString(v) {
+			return "", fmt.Errorf("proxy_command: refusing to expand %s to %q: unsafe characters for a shell command", token, v)
+		}
+	}
 	var b strings.Builder
 	for i := 0; i < len(cmd); i++ {
 		if cmd[i] != '%' {
@@ -68,6 +78,7 @@ func startProxy(cmd, addr string) (*proxyConn, error) {
 	stderr := &capBuffer{max: 4096}
 	c.Stdin, c.Stdout, c.Stderr = inR, outW, stderr
 	c.WaitDelay = time.Second // do not hang on children that keep stderr open
+	ownProcessGroup(c)        // so Close also stops the command's children
 	err = c.Start()
 	inR.Close()
 	outW.Close()
@@ -87,7 +98,7 @@ func (p *proxyConn) Close() error {
 	p.once.Do(func() {
 		p.w.Close()
 		p.r.Close()
-		_ = p.cmd.Process.Kill()
+		killProcessGroup(p.cmd)
 		_ = p.cmd.Wait()
 	})
 	return nil

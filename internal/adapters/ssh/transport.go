@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -73,6 +74,10 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	}
 	addr := net.JoinHostPort(cfg.Address, strconv.Itoa(port))
 	auth := []ssh.AuthMethod{ssh.PublicKeys(signer)}
+	// Key types read from known_hosts cannot tell @cert-authority lines from
+	// host keys, and plain types would stop the server from sending its host
+	// certificate, so keep the library defaults when the file uses a CA.
+	hosts := hostCheck{verify: hostKeys, narrow: !hasCertAuthority(cfg.KnownHostsFile)}
 
 	switch {
 	case cfg.ProxyCommand != "":
@@ -84,7 +89,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("proxy_command: %w", err)
 		}
-		client, err := handshake(ctx, conn, addr, cfg.User, auth, hostKeys, timeout)
+		client, err := handshake(ctx, conn, addr, cfg.User, auth, hosts, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake %s via proxy_command: %w%s", addr, err, conn.stderrNote())
 		}
@@ -99,7 +104,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("dial jump host %s: %w", jumpAddr, err)
 		}
-		bastion, err := handshake(ctx, conn, jumpAddr, jumpUser, auth, hostKeys, timeout)
+		bastion, err := handshake(ctx, conn, jumpAddr, jumpUser, auth, hosts, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake with jump host %s: %w", jumpAddr, err)
 		}
@@ -110,7 +115,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 			bastion.Close()
 			return nil, fmt.Errorf("dial %s through jump host %s: %w", addr, jumpAddr, err)
 		}
-		client, err := handshake(ctx, tunnel, addr, cfg.User, auth, hostKeys, timeout)
+		client, err := handshake(ctx, tunnel, addr, cfg.User, auth, hosts, timeout)
 		if err != nil {
 			bastion.Close()
 			return nil, fmt.Errorf("ssh handshake %s through jump host %s: %w", addr, jumpAddr, err)
@@ -122,7 +127,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	client, err := handshake(ctx, conn, addr, cfg.User, auth, hostKeys, timeout)
+	client, err := handshake(ctx, conn, addr, cfg.User, auth, hosts, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
@@ -133,14 +138,14 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 // ClientConfig.Timeout does not bound NewClientConn, and SSH channels (jump
 // hosts) have no deadlines, so the handshake is bounded by closing conn when
 // the timeout expires or the context is cancelled. conn is closed on error.
-func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh.AuthMethod, hostKeys ssh.HostKeyCallback, timeout time.Duration) (*ssh.Client, error) {
+func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh.AuthMethod, hosts hostCheck, timeout time.Duration) (*ssh.Client, error) {
 	timer := time.AfterFunc(timeout, func() { conn.Close() })
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
 		User:              user,
 		Auth:              auth,
-		HostKeyCallback:   hostKeys,
-		HostKeyAlgorithms: knownAlgorithms(hostKeys, addr, conn.RemoteAddr()),
+		HostKeyCallback:   hosts.verify,
+		HostKeyAlgorithms: hosts.algorithms(addr, conn.RemoteAddr()),
 		Timeout:           timeout,
 	})
 	expired := !timer.Stop()
@@ -255,4 +260,35 @@ func knownAlgorithms(hostKeys ssh.HostKeyCallback, addr string, remote net.Addr)
 		add(k.Key.Type())
 	}
 	return algos
+}
+
+// hostCheck verifies host keys against known_hosts. When narrow is set, the
+// server is asked only for key types known_hosts has for the host.
+type hostCheck struct {
+	verify ssh.HostKeyCallback
+	narrow bool
+}
+
+func (h hostCheck) algorithms(addr string, remote net.Addr) []string {
+	if !h.narrow {
+		return nil
+	}
+	return knownAlgorithms(h.verify, addr, remote)
+}
+
+// hasCertAuthority reports whether the known_hosts file has an
+// @cert-authority line. Key types read from known_hosts cannot tell CA keys
+// from host keys, and narrowing to plain types would stop the server from
+// sending its host certificate, so such files keep the library defaults.
+func hasCertAuthority(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "@cert-authority") {
+			return true
+		}
+	}
+	return false
 }

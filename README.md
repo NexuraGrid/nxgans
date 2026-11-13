@@ -70,11 +70,14 @@ to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint). nxgans asks the server for a key type
-listed there, so one key type per host is enough.
+listed there, so one key type per host is enough (files with `@cert-authority` lines keep the default list, so
+host certificates keep working).
 
 `proxy_command` (in `defaults` or per host) runs locally with `sh`, like OpenSSH's `ProxyCommand`: `%h`, `%p`
 and `%r` become the address, port and user, `%%` is a `%`. `jump: [user@]host[:port]` goes through a bastion
-like `ssh -J`, with the same key and `known_hosts` (the bastion's key must be there too). A host's own
+like `ssh -J`, with the same key and `known_hosts` (the bastion's key must be there too). Like OpenSSH, an address or
+user with shell characters is refused when `%h` or `%r` would put it in the command, and the whole command
+(children included) is stopped when the connection ends. A host's own
 `proxy_command` or `jump` replaces the default one, and `none` turns the default off. Host keys are verified
 the same way through both, against `address`; behind a proxy, add the entry with a first `ssh <alias>`, since
 `ssh-keyscan` cannot reach it.
