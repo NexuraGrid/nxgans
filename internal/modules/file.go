@@ -36,7 +36,7 @@ func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 	if err := f.validate(); err != nil {
 		return nil, err
 	}
-	out, err := run(ctx, t, "stat -c '%F:%U:%G:%a' -- "+q(f.Path))
+	out, err := run(ctx, t, "stat -c '%f:%U:%G:%a' -- "+q(f.Path))
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot inspect file: %w", f.ID(), err)
 	}
@@ -44,7 +44,7 @@ func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 	if len(fields) != 4 {
 		return nil, fmt.Errorf("%s: unexpected stat output %q", f.ID(), out.Stdout)
 	}
-	kind, owner, group, mode := fields[0], fields[1], fields[2], fields[3]
+	kind, owner, group, mode := fileType(fields[0]), fields[1], fields[2], fields[3]
 	if kind == "symbolic link" {
 		return nil, fmt.Errorf("%s: refusing to manage a symbolic link", f.ID())
 	}
@@ -168,4 +168,23 @@ func sameMode(a, b string) bool {
 func normalizeMode(m string) string {
 	v, _ := strconv.ParseUint(m, 8, 32)
 	return fmt.Sprintf("%04o", v)
+}
+
+// fileType names the type encoded in a raw hex st_mode ("stat -c %f"). The
+// raw mode is used instead of "%F" because that text is translated by the
+// server locale ("fichero regular", "enlace simbólico", ...).
+func fileType(rawMode string) string {
+	m, err := strconv.ParseUint(rawMode, 16, 32)
+	if err != nil {
+		return "file of unknown type " + strconv.Quote(rawMode)
+	}
+	switch m & 0o170000 {
+	case 0o100000:
+		return "regular file"
+	case 0o040000:
+		return "directory"
+	case 0o120000:
+		return "symbolic link"
+	}
+	return "special file"
 }

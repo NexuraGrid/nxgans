@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	statEnv     = "stat -c '%F:%U:%G:%a' -- '/var/www/app/.env'"
+	statEnv     = "stat -c '%f:%U:%G:%a' -- '/var/www/app/.env'"
 	statParents = "stat -c '%U:%G:%a:%n' -- '/' '/var' '/var/www' '/var/www/app'"
 	safeParents = "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\nroot:root:755:/var/www/app\n"
 )
@@ -43,7 +43,7 @@ func run(t *testing.T, fake *porttest.FakeTransport, args ...string) (int, strin
 
 func TestPlanShowsChangesWithoutApplying(t *testing.T) {
 	inv, state := files(t)
-	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents})
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "81a4:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents})
 
 	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web1")
 
@@ -57,7 +57,7 @@ func TestPlanShowsChangesWithoutApplying(t *testing.T) {
 
 func TestApplyRunsChangesAndReportsThem(t *testing.T) {
 	inv, state := files(t)
-	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents}).
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "81a4:juan:juan:664\n"}).On(statParents, ports.Output{Stdout: safeParents}).
 		On("chown -h 'root' -- '/var/www/app/.env'", ports.Output{}).
 		On("chmod 0640 -- '/var/www/app/.env'", ports.Output{})
 
@@ -70,7 +70,7 @@ func TestApplyRunsChangesAndReportsThem(t *testing.T) {
 
 func TestHostFlagSelectsHostAndDefaultIsAll(t *testing.T) {
 	inv, state := files(t)
-	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "regular file:root:juan:640\n"}).On(statParents, ports.Output{Stdout: safeParents})
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "81a4:root:juan:640\n"}).On(statParents, ports.Output{Stdout: safeParents})
 
 	_, out1, one := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web2")
 	_, _, all := run(t, fake, "plan", "-i", inv, "-s", state)
@@ -102,7 +102,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestFailureMessageDoesNotRepeatResourceName(t *testing.T) {
 	inv, state := files(t)
-	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "symbolic link:root:root:777\n"})
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "a1ff:root:root:777\n"})
 
 	_, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--host", "web1")
 
@@ -139,7 +139,7 @@ func TestSecretsFlagFeedsTemplatesAndCanRepeat(t *testing.T) {
 	os.WriteFile(prod, []byte("b: prod\n"), 0o600)
 	fake := porttest.NewFake().
 		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
-		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+		On("if [ -e '/etc/x' ]; then stat -c '%f' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
 
 	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "--secrets", base, "--secrets", prod, "-v")
 
@@ -177,7 +177,7 @@ func TestTemplatesAreRenderedPerHost(t *testing.T) {
 	inv, state := hostVarsFiles(t, "    vars: {server_name: bbbb}\n")
 	fake := porttest.NewFake().
 		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
-		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+		On("if [ -e '/etc/x' ]; then stat -c '%f' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
 
 	code, out, _ := run(t, fake, "plan", "-i", inv, "-s", state, "-v")
 
@@ -215,7 +215,7 @@ func encryptedSecretsSetup(t *testing.T, keyPath string) (inv, state, enc string
 	os.WriteFile(enc, data, 0o644)
 	fake = porttest.NewFake().
 		On("stat -c '%U:%G:%a:%n' -- '/' '/etc'", ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\n"}).
-		On("if [ -e '/etc/x' ]; then stat -c '%F' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
+		On("if [ -e '/etc/x' ]; then stat -c '%f' -- '/etc/x' && sha256sum < '/etc/x'; else exit 3; fi", ports.Output{ExitCode: 3})
 	return inv, state, enc, fake
 }
 

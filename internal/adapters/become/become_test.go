@@ -153,3 +153,15 @@ func TestVerifyChecksTheCredentialsWithASingleSudoAttempt(t *testing.T) {
 		t.Fatalf("right password: %v", err)
 	}
 }
+
+func TestCommandsRunWithCLocale(t *testing.T) {
+	for name, s := range map[string]become.Sudo{
+		"nopasswd": {Inner: newLocal(t, "FAKE_SUDO_NOPASS=1", "LC_ALL=es_ES.UTF-8")},
+		"password": {Inner: newLocal(t, "FAKE_SUDO_PASS=pw", "LC_ALL=es_ES.UTF-8"), Password: "pw"},
+	} {
+		out, err := s.Run(context.Background(), `printf '%s' "$LC_ALL"`)
+		if err != nil || out.Stdout != "C" {
+			t.Fatalf("%s: localized output would break parsing, got %+v err=%v", name, out, err)
+		}
+	}
+}

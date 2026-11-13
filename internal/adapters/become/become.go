@@ -77,7 +77,7 @@ func (s Sudo) Verify(ctx context.Context) error {
 
 func (s Sudo) wrapNoPassword(cmd string) string {
 	return "sudo -n true 2>/dev/null || { echo '" + markerNoPass + "' >&2; exit 125; }; " +
-		"sudo -n sh -c " + quote(cmd)
+		"sudo -n sh -c " + quote(cLocale+cmd)
 }
 
 func (s Sudo) wrapPassword(cmd string) string {
@@ -87,8 +87,12 @@ func (s Sudo) wrapPassword(cmd string) string {
 	return "IFS= read -r nxgans_pw || exit 125; " +
 		"printf '%s\\n' \"$nxgans_pw\" | sudo -S -p '' -v 2>/dev/null || { unset nxgans_pw; echo '" + markerBadPw + "' >&2; exit 125; }; " +
 		"unset nxgans_pw; " +
-		"sudo -n sh -c " + quote(cmd)
+		"sudo -n sh -c " + quote(cLocale+cmd)
 }
+
+// cLocale is set again inside sudo because env_reset may drop or replace the
+// caller's LC_ALL, and modules parse command output that locales translate.
+const cLocale = "LC_ALL=C; export LC_ALL\n"
 
 func quote(cmd string) string {
 	return "'" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"

@@ -3,6 +3,9 @@
 A step-by-step guide to run the demo in [`examples/demo-server/`](../examples/demo-server/) against a real
 server (written for `sshhouse`: CachyOS, fish login shell, sudo with password, SSH behind a Cloudflare tunnel).
 
+`sshhouse` is the SSH alias of the server in `~/.ssh/config`. If your alias has another name
+(for example `nexuragrid`), use it in every `ssh` and `ssh-copy-id` command below.
+
 The demo only creates things named `nxgans-demo*`: a group, two files under `/srv/nxgans-demo/` and one
 container serving a page on `127.0.0.1:8099`. It never touches your other containers or users.
 
@@ -75,13 +78,13 @@ rm demo.secrets.yaml                                 # only the .age file stays
 Run these from `examples/demo-server/`, with the tunnel open:
 
 ```sh
-N=../../nxgans
-ARGS="-i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass"
-
-$N plan  $ARGS -v      # read it: group, 2 templates, 1 container
-$N apply $ARGS         # asks for your sudo password once
-$N plan  $ARGS         # must print: sshhouse: no changes
+../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass -v  # read it: group, 2 templates, 1 container
+../../nxgans apply -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass     # asks for your sudo password once
+../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass     # must print: sshhouse: no changes
 ```
+
+The arguments are written out in full on purpose: a variable like `$ARGS` is not split into words by zsh
+or fish, so nxgans would receive all of them as a single argument.
 
 Check the result on the server:
 
@@ -137,3 +140,4 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 | No pacman support in `packages` | install packages by hand for now |
 | No directory creation | `sudo mkdir -p` once (step 1.4) |
 | Login with SSH key only | `ssh-copy-id` (step 1.1) |
+| `ssh-copy-id` or `sudo` cannot ask for a password from an agent or a non-interactive shell | run them in a normal terminal |
