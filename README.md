@@ -59,7 +59,8 @@ Commands are sent to the host as a base64 payload run by POSIX `sh`, so any logi
 With `become: true`, nxgans uses `sudo -n`; when sudo asks for a password, run with `--ask-become-pass`.
 The password is read by the remote shell from stdin and never appears on a command line or in uploaded files.
 
-To try nxgans on a real server step by step, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
+To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);
+to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint).

@@ -127,7 +127,9 @@ func (t *Transport) Close() error { return t.client.Close() }
 // shell is (fish, csh, ...). SSH hands the command line to the login shell;
 // base64 has no characters any shell treats specially, so the login shell
 // passes the payload untouched and sh decodes and evaluates it. stdin is left
-// free for RunInput.
+// free for RunInput. LC_ALL=C keeps tool output in English whatever the
+// server language is, because modules parse it.
 func portable(cmd string) string {
-	return `sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(cmd)) + ` | base64 -d)"'`
+	payload := "LC_ALL=C; export LC_ALL\n" + cmd
+	return `sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(payload)) + ` | base64 -d)"'`
 }

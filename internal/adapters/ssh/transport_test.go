@@ -210,7 +210,21 @@ func TestCommandsAreSentAsPortableShWrapper(t *testing.T) {
 	if m == nil {
 		t.Fatalf("command must be wrapped so any login shell (fish, csh) passes it untouched, got %q", last)
 	}
-	if decoded, _ := base64.StdEncoding.DecodeString(m[1]); string(decoded) != cmd || strings.ContainsAny(last, "\\;[") {
+	if decoded, _ := base64.StdEncoding.DecodeString(m[1]); string(decoded) != "LC_ALL=C; export LC_ALL\n"+cmd || strings.ContainsAny(last, "\\;[") {
 		t.Fatalf("payload mismatch or shell syntax outside the wrapper: %q", last)
+	}
+}
+
+func TestCommandsRunWithCLocale(t *testing.T) {
+	tr, err := nxssh.Dial(context.Background(), setup(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	out, err := tr.Run(context.Background(), `printf '%s' "$LC_ALL"`)
+
+	if err != nil || out.Stdout != "C" {
+		t.Fatalf("remote output must not depend on the server language, got %+v err=%v", out, err)
 	}
 }

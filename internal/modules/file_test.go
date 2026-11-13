@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	statEnv     = "stat -c '%F:%U:%G:%a' -- '/var/www/app/.env'"
+	statEnv     = "stat -c '%f:%U:%G:%a' -- '/var/www/app/.env'"
 	statParents = "stat -c '%U:%G:%a:%n' -- '/' '/var' '/var/www' '/var/www/app'"
 	safeParents = "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\nroot:root:755:/var/www/app\n"
 )
@@ -24,7 +24,7 @@ func envHost(stat ports.Output) *porttest.FakeTransport {
 }
 
 func TestFileWithWrongOwnerAndModeIsFixed(t *testing.T) {
-	fake := envHost(ports.Output{Stdout: "regular file:juan:juan:664\n"})
+	fake := envHost(ports.Output{Stdout: "81a4:juan:juan:664\n"})
 	f := modules.File{Path: "/var/www/app/.env", Owner: "root", Group: "www-data", Mode: "0640"}
 
 	changes, err := f.Plan(context.Background(), fake)
@@ -36,7 +36,7 @@ func TestFileWithWrongOwnerAndModeIsFixed(t *testing.T) {
 }
 
 func TestFileInDesiredStateHasNoChanges(t *testing.T) {
-	fake := envHost(ports.Output{Stdout: "regular file:root:www-data:640\n"})
+	fake := envHost(ports.Output{Stdout: "81a4:root:www-data:640\n"})
 	f := modules.File{Path: "/var/www/app/.env", Owner: "root", Group: "www-data", Mode: "640"}
 	changes, err := f.Plan(context.Background(), fake)
 	if err != nil || len(changes) != 0 {
@@ -45,7 +45,7 @@ func TestFileInDesiredStateHasNoChanges(t *testing.T) {
 }
 
 func TestFileOnlyChangesGroupWhenOwnerIsUnset(t *testing.T) {
-	fake := envHost(ports.Output{Stdout: "regular file:juan:juan:640\n"})
+	fake := envHost(ports.Output{Stdout: "81a4:juan:juan:640\n"})
 	f := modules.File{Path: "/var/www/app/.env", Group: "www-data"}
 	changes, _ := f.Plan(context.Background(), fake)
 	if !reflect.DeepEqual(commands(changes), []string{"chgrp -h 'www-data' -- '/var/www/app/.env'"}) {
@@ -61,7 +61,7 @@ func TestFileMissingIsAnError(t *testing.T) {
 }
 
 func TestFileRefusesSymlink(t *testing.T) {
-	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "symbolic link:root:root:777\n"})
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "a1ff:root:root:777\n"})
 	if _, err := (modules.File{Path: "/var/www/app/.env", Mode: "0640"}).Plan(context.Background(), fake); err == nil {
 		t.Fatal("expected error for symlink")
 	}
@@ -83,7 +83,7 @@ func TestFileRefusesWhenAParentDirectoryIsWritableByAnotherUser(t *testing.T) {
 	}
 	for name, parents := range cases {
 		fake := porttest.NewFake().
-			On(statEnv, ports.Output{Stdout: "regular file:juan:juan:664\n"}).
+			On(statEnv, ports.Output{Stdout: "81a4:juan:juan:664\n"}).
 			On(statParents, ports.Output{Stdout: parents})
 		f := modules.File{Path: "/var/www/app/.env", Owner: "root", Mode: "0640"}
 		if _, err := f.Plan(context.Background(), fake); err == nil {
@@ -94,7 +94,7 @@ func TestFileRefusesWhenAParentDirectoryIsWritableByAnotherUser(t *testing.T) {
 
 func TestFileAllowsRootGroupWritableParent(t *testing.T) {
 	fake := porttest.NewFake().
-		On(statEnv, ports.Output{Stdout: "regular file:root:www-data:640\n"}).
+		On(statEnv, ports.Output{Stdout: "81a4:root:www-data:640\n"}).
 		On(statParents, ports.Output{Stdout: "root:root:775:/\nroot:root:755:/var\nroot:root:755:/var/www\nroot:root:755:/var/www/app\n"})
 	if _, err := (modules.File{Path: "/var/www/app/.env", Mode: "0640"}).Plan(context.Background(), fake); err != nil {
 		t.Fatalf("root group-writable parent is safe: %v", err)
