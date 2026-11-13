@@ -13,6 +13,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
+- **Password SSH login**: `--ask-ssh-pass` / `NXGANS_SSH_PASS`, a fallback offered after the key while it is not installed.
 - **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
 - **Directory creation** in `files` (`state: directory`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
@@ -20,7 +21,6 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 ## Next
 
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
-- **Password SSH login** as a fallback when key login is not set up.
 
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory

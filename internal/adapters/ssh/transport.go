@@ -26,7 +26,7 @@ type Config struct {
 	Address        string
 	Port           int
 	User           string
-	KeyFile        string        // private key (unencrypted) used for authentication
+	KeyFile        string        // private key (unencrypted) used for authentication; optional when Password is set
 	KnownHostsFile string        // host keys are always verified against this file
 	Timeout        time.Duration // dial timeout; defaults to 10s
 	// ProxyCommand, when set, is run locally with sh -c and its stdin/stdout
@@ -36,6 +36,10 @@ type Config struct {
 	// Jump, when set, is a bastion "[user@]host[:port]" (like ssh -J). It is
 	// reached with the same key and known_hosts file; its user defaults to User.
 	Jump string
+	// Password, when set, is offered after the key through "password" and
+	// "keyboard-interactive" auth, also to the jump host. It lets a host log
+	// in before its key is installed; it is never logged or written anywhere.
+	Password string
 }
 
 // Transport is an SSH connection to one host. Each Run opens a new session.
@@ -52,13 +56,9 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	if cfg.ProxyCommand != "" && cfg.Jump != "" {
 		return nil, errors.New("set either proxy_command or jump, not both")
 	}
-	key, err := os.ReadFile(cfg.KeyFile)
+	auth, err := authMethods(cfg.KeyFile, cfg.Password)
 	if err != nil {
-		return nil, fmt.Errorf("read ssh key: %w", err)
-	}
-	signer, err := ssh.ParsePrivateKey(key)
-	if err != nil {
-		return nil, fmt.Errorf("parse ssh key %s: %w", cfg.KeyFile, err)
+		return nil, err
 	}
 	hostKeys, err := knownhosts.New(cfg.KnownHostsFile)
 	if err != nil {
@@ -73,7 +73,6 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		port = 22
 	}
 	addr := net.JoinHostPort(cfg.Address, strconv.Itoa(port))
-	auth := []ssh.AuthMethod{ssh.PublicKeys(signer)}
 	// Key types read from known_hosts cannot tell @cert-authority lines from
 	// host keys, and plain types would stop the server from sending its host
 	// certificate, so keep the library defaults when the file uses a CA.
@@ -132,6 +131,44 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
 	return &Transport{client: client}, nil
+}
+
+// authMethods returns the key first, then the password (when set) through
+// "password" and "keyboard-interactive" auth; many servers only enable the
+// latter. Without a password the key is required and its errors are returned
+// as they always were; with one, an unreadable or unusable key is skipped.
+func authMethods(keyFile, password string) ([]ssh.AuthMethod, error) {
+	var auth []ssh.AuthMethod
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		err = fmt.Errorf("read ssh key: %w", err)
+	} else {
+		var signer ssh.Signer
+		if signer, err = ssh.ParsePrivateKey(key); err != nil {
+			err = fmt.Errorf("parse ssh key %s: %w", keyFile, err)
+		} else {
+			auth = append(auth, ssh.PublicKeys(signer))
+		}
+	}
+	if password == "" {
+		return auth, err
+	}
+	return append(auth, ssh.Password(password), ssh.KeyboardInteractive(answerWith(password))), nil
+}
+
+// answerWith answers every hidden keyboard-interactive prompt with the
+// password. Prompts that echo (not a secret, such as a user name) get an
+// empty answer so the password is never sent where it would be shown.
+func answerWith(password string) ssh.KeyboardInteractiveChallenge {
+	return func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		answers := make([]string, len(questions))
+		for i := range questions {
+			if i < len(echos) && !echos[i] {
+				answers[i] = password
+			}
+		}
+		return answers, nil
+	}
 }
 
 // handshake runs the SSH handshake on conn, verifying the host key of addr.

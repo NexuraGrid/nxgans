@@ -32,7 +32,7 @@ const (
 // Dialer opens a transport to a host.
 type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-become-pass] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 
 Commands:
@@ -58,6 +58,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	statePath := fs.String("s", "", "desired state file (required)")
 	only := fs.String("host", "", "only run against this inventory host")
 	group := fs.String("group", "", "only run against the hosts of this inventory group")
+	askSSHPass := fs.Bool("ask-ssh-pass", false, "prompt once for the SSH login password used for every host, for hosts without an installed key yet (or set NXGANS_SSH_PASS)")
 	askBecomePass := fs.Bool("ask-become-pass", false, "prompt once for the sudo password used by hosts with become (or set NXGANS_BECOME_PASS)")
 	verbose := fs.Bool("v", false, "print the commands of each change")
 	var secretFiles stringList
@@ -95,6 +96,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
+	}
+	if code := setSSHPassword(hosts, *askSSHPass, stderr); code != ExitOK {
+		return code
 	}
 	if code := setBecomePassword(hosts, *askBecomePass, stderr); code != ExitOK {
 		return code
@@ -148,6 +152,28 @@ var promptPassword = func(prompt string) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// setSSHPassword gives every host the SSH login password from
+// NXGANS_SSH_PASS or, with --ask-ssh-pass, from a single prompt. It is asked
+// before the sudo password. Without either, hosts log in with their key only.
+func setSSHPassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
+	password := os.Getenv("NXGANS_SSH_PASS")
+	if password == "" && ask {
+		var err error
+		if password, err = promptPassword("SSH password: "); err != nil {
+			fmt.Fprintln(stderr, "error: reading password:", err)
+			return ExitUsage
+		}
+		if password == "" {
+			fmt.Fprintln(stderr, "error: empty SSH password")
+			return ExitUsage
+		}
+	}
+	for i := range hosts {
+		hosts[i].SSHPassword = password
+	}
+	return ExitOK
 }
 
 // setBecomePassword gives hosts with become the sudo password from

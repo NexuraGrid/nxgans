@@ -24,6 +24,7 @@ go build -o nxgans ./cmd/nxgans
 | `--secrets <file>` | Secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
 | `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
 | `--host <name>` | Run only against one inventory host |
+| `--ask-ssh-pass` | Prompt once for an SSH login password used for every selected host (or set `NXGANS_SSH_PASS`). A fallback for servers without your key yet; the key is still tried first |
 | `--ask-become-pass` | Prompt once for the sudo password of hosts with `become: true` (or set `NXGANS_BECOME_PASS`). Checked once per host before anything runs |
 | `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
 | `-v` | Print the shell commands of each change |
@@ -67,6 +68,12 @@ The password is read by the remote shell from stdin and never appears on a comma
 
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);
 to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
+
+SSH login uses the inventory `key`. For a new server where the key is not installed yet, `--ask-ssh-pass` (or
+`NXGANS_SSH_PASS`) adds a password, offered after the key through `password` and `keyboard-interactive` auth, also
+to a `jump` host. When the key file is missing or unusable, only the password is used. Keys remain the preferred
+method: use the password to bootstrap (for example a state that installs your key), then drop it. The password
+never appears on a command line, in output or in files, and host keys are still verified.
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint). nxgans asks the server for a key type

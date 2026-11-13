@@ -135,6 +135,11 @@ It connects to the server, asks for the server password **this one time**, and a
 > AI agent to run it, it fails with `ssh_askpass: exec(...): No such file or directory`, because there is
 > nobody to type the password.
 
+> 💡 No way to run `ssh-copy-id`? nxgans can log in with the server password instead: add `--ask-ssh-pass`
+> to every `plan` and `apply` (or set `NXGANS_SSH_PASS`). It asks **once** at the start. The key is still tried
+> first, so this keeps working after you install it. Treat it as a bootstrap only: keys are safer, and with a
+> key nothing has to type or store a password.
+
 ### 2.4 Check it
 
 ```sh
@@ -147,7 +152,7 @@ this command simulates nxgans.
 | You see | Means |
 |---------|-------|
 | `ok` | ✅ the key works; go on |
-| `Permission denied (publickey,password)` | the key is not on the server; repeat 2.3 |
+| `Permission denied (publickey,password)` | the key is not on the server; repeat 2.3 (or use `--ask-ssh-pass` until it is) |
 
 ### 2.5 Does your server need a proxy? (Cloudflare or a bastion)
 
@@ -555,6 +560,7 @@ Step 3 is your proof: if the second `plan` says `no changes`, the server matches
 |------|---------|
 | `-i` / `-s` | inventory and state files (required) |
 | `--secrets <file>` | secrets file; repeat it to layer files, later ones win |
+| `--ask-ssh-pass` | ask once for the SSH login password (only while the key is not installed) |
 | `--ask-become-pass` | ask once for the sudo password |
 | `--host <name>` / `--group <name>` | run only on one host or one group |
 | `-v` | show the shell commands of each change |
@@ -635,7 +641,7 @@ it was solved.
 
 | You see | Cause | Fix |
 |---------|-------|-----|
-| `Permission denied (publickey,password)` | your key is not on the server | step 2.3 |
+| `Permission denied (publickey,password)` | your key is not on the server | step 2.3, or `--ask-ssh-pass` for now |
 | `ssh_askpass: exec(...): No such file or directory` | the command needed a password but had no terminal | run it yourself in a normal terminal |
 | `parse ssh key ...: passphrase protected` | the key has a passphrase | use a key without one (step 2.1) |
 | `load known_hosts ...` or host key error | server not trusted, or wrong address/port | step 3 with the inventory address and port |

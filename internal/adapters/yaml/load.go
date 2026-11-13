@@ -33,6 +33,8 @@ type Host struct {
 	Jump           string            `yaml:"jump"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
+	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
+	SSHPassword string `yaml:"-"`
 }
 
 type hostDefaults struct {

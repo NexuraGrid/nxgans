@@ -16,6 +16,9 @@ Objective: close the four "Next" items found on the first real setup. Branch: `f
 - S4: "Creación de directorios en files (state: directory, con owner y mode), para no tener que hacer mkdir a mano."
   - S4a (assumption): missing parents are created like `mkdir -p`; existing parents get the same root-owned check as files; a path that exists and is not a directory is an error; entries without state behave exactly as before.
 - S5: "Login SSH con contraseña para cuando todavía no está configurada la llave."
+  - S5a (assumption): `--ask-ssh-pass` prompts once ("SSH password: ", no echo) and `NXGANS_SSH_PASS` provides it non-interactively, mirroring `--ask-become-pass` / `NXGANS_BECOME_PASS`; the same password is used for every selected host.
+  - S5b (assumption): the key is still tried first when it can be read and parsed; the password is offered next through both `password` and `keyboard-interactive` auth (many servers only enable the latter). When the key file is missing or unusable and a password was given, login uses the password only. Without a password, behavior and error messages are exactly as before.
+  - S5c (assumption, safety): the password never appears on a command line, in output, or in files; host keys are still always verified; the jump host (if any) gets the same auth methods.
 
 ## Tasks
 
@@ -26,7 +29,7 @@ Objective: close the four "Next" items found on the first real setup. Branch: `f
 - [x] T2d (S2) ROADMAP: Windows hosts / winget — inline — same commit as T2c
 - [x] T3 (S3) SSH ProxyCommand / jump hosts — inline, high risk (security: SSH transport) → independent verifier — commit "feat(ssh): connect through proxy_command or a jump host"
 - [x] T4 (S4) `files` state: directory — inline — commit "feat(modules): create directories with files state: directory"
-- [ ] T5 (S5) SSH password login — inline, high risk (credentials) → independent verifier
+- [x] T5 (S5) SSH password login — delegated (writer trigger: context backstop), high risk (credentials) → independent verifier — commit "feat(ssh): log in with a password when no key is set up"
 
 Route evidence: sequential units, no parallel writers, no context backstop → inline.
 
@@ -47,3 +50,4 @@ Follow-ups (from native review advisories, not started):
 - L8: T4 evidence: 8 module RED tests (build failed) + 1 loader RED (proven by stashing load.go), GREEN; go test ./... ok. E2E against real OpenSSH (debian:12): apply creates /srv/nxg (root 755), /srv/nxg/app (root 755), /srv/nxg/app/data (juan:juan 750); second plan "no changes"; parent owned by juan refused; existing regular file refused "exists and is not a directory". Demo state now creates /srv/nxgans-demo/www, manual mkdir step removed from the guides.
 - L9: independent verifier (T1-T3 range): S1 PASS, S2 PASS, S3a-c PASS, S3d FAIL. Blocker B1: hosts trusted only via `@cert-authority` regressed (narrowed HostKeyAlgorithms drop *-cert-v01 algorithms; KeyError.Want does not mark CA keys); passes on main. Advisories taken: compound proxy_command children survived Close (now own process group, killed as a group); %h/%r not escaped (now refused with shell characters, like OpenSSH 9.6 / CVE-2023-51385). Advisories left: AppImage temp file after hangup (root 0600), AppImage owner not checked, proxy dial error takes timeout+1s. Correction: verifier regression test committed (transport_cert_test.go) + 2 tests for the advisories, all RED (injection test proved the address ran as a command) then GREEN; go test -race ./... ok; GOOS=windows vet ok.
 - L10: native review lineage review-8046e20898552b0e on main..ac98865, user chose "Revisar este cambio" (granted); lenses risk/resilience/reliability; approved and acknowledged (gentle-ai.review-acknowledged/v1). Advisories recorded as F1-F3. Reviewed boundary is now ac98865. T5 delegated to a bounded writer (writer trigger: long-session context backstop).
+- L11: T5 evidence (writer): RED build failure then 7 RED tests (password with missing key, keyboard-interactive, key preferred + password fallback, wrong password auth error, jump with password, CLI prompt once, env var), 2 previous-behavior tests green; GREEN 9 new tests; go vet, go test ./..., -race ssh, GOOS=windows vet ok. Parent spot check: go test -race ssh+cli ok; diff inside allowed surfaces. Parent E2E (debian:12 sshd, PasswordAuthentication only, no key file): NXGANS_SSH_PASS apply ok; wrong password fails in 3.5s "unable to authenticate"; no password keeps the old "read ssh key" error.

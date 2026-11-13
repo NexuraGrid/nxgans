@@ -133,5 +133,4 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 
 | Limit | Workaround |
 |---|---|
-| Login with SSH key only | `ssh-copy-id` (step 1.1) |
 | `ssh-copy-id` or `sudo` cannot ask for a password from an agent or a non-interactive shell | run them in a normal terminal |
