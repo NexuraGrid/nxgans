@@ -135,6 +135,12 @@ type stateFile struct {
 		Manager string `yaml:"manager"` // "" or "system" (detected per host), or "flatpak"
 		Remote  string `yaml:"remote"`  // flatpak only
 	} `yaml:"packages"`
+	AppImages []struct {
+		Name   string `yaml:"name"`
+		State  string `yaml:"state"`
+		URL    string `yaml:"url"`
+		SHA256 string `yaml:"sha256"`
+	} `yaml:"appimages"`
 	Groups []struct {
 		Name       string   `yaml:"name"`
 		State      string   `yaml:"state"`
@@ -189,7 +195,8 @@ type stateFile struct {
 
 // LoadState reads the desired state and returns resources in a safe order:
 // packages (installing one may create users and groups), flatpak apps (flatpak
-// itself may be one of those packages), groups to create,
+// itself may be one of those packages), AppImages (curl or wget may be one
+// too), groups to create,
 // users, group memberships, files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
@@ -214,7 +221,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var packages, flatpaks, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, appimages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -247,6 +254,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		default:
 			return nil, fmt.Errorf("%s: package %q: unknown manager %q (want system or flatpak)", path, p.Name, p.Manager)
 		}
+	}
+	for _, a := range f.AppImages {
+		appimages = append(appimages, modules.AppImage{Name: a.Name, State: a.State, URL: a.URL, SHA256: a.SHA256})
 	}
 	for _, g := range f.Groups {
 		grp := modules.Group{Name: g.Name, State: g.State}
@@ -287,7 +297,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, flatpaks, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -311,6 +321,11 @@ func checkDuplicates(path string, f stateFile) error {
 			kind = "flatpak"
 		}
 		if err := check(kind, p.Name); err != nil {
+			return err
+		}
+	}
+	for _, a := range f.AppImages {
+		if err := check("appimage", a.Name); err != nil {
 			return err
 		}
 	}

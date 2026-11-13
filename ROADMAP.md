@@ -4,7 +4,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Done
 
-- **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), and system-wide Flatpak apps (`manager: flatpak`).
+- **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), system-wide Flatpak apps (`manager: flatpak`), and AppImages checked by sha256 (`appimages`).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
@@ -17,6 +17,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Next
 
+- **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
 - **SSH `ProxyCommand` / jump hosts** (Cloudflare Access, bastions) so no manual tunnel is needed.
 - **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
 - **Password SSH login** as a fallback when key login is not set up.

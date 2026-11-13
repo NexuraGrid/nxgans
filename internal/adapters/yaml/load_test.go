@@ -192,6 +192,42 @@ func TestLoadStateSystemManagerIsTheDefault(t *testing.T) {
 	}
 }
 
+func TestLoadStateAppImagesRunAfterPackages(t *testing.T) {
+	p := write(t, `
+users:
+  - name: juan
+appimages:
+  - name: tool
+    url: https://example.com/tool.AppImage
+    sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - name: old
+    state: absent
+packages:
+  - name: curl
+`)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, r := range res {
+		ids = append(ids, r.ID())
+	}
+	want := []string{"package[curl]", "appimage[tool]", "appimage[old]", "user[juan]"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("order %v, want %v", ids, want)
+	}
+	if a := res[1].(modules.AppImage); a.URL != "https://example.com/tool.AppImage" || len(a.SHA256) != 64 {
+		t.Fatalf("fields not loaded: %+v", a)
+	}
+}
+
+func TestLoadStateRejectsDuplicateAppImage(t *testing.T) {
+	if _, err := nxyaml.LoadState(write(t, "appimages:\n  - name: tool\n    state: absent\n  - name: tool\n    state: absent\n"), nil, templating.Host{}); err == nil {
+		t.Fatal("expected duplicate appimage to be rejected")
+	}
+}
+
 func TestLoadStateRejectsDuplicatePackage(t *testing.T) {
 	if _, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n  - name: nginx\n    state: absent\n"), nil, templating.Host{}); err == nil {
 		t.Fatal("expected duplicate package to be rejected")
