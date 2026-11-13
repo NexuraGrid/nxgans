@@ -21,19 +21,23 @@ var (
 )
 
 const (
-	detectPackageManager = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; elif command -v pacman >/dev/null 2>&1; then echo pacman; else exit 3; fi"
+	detectPackageManager = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; elif command -v pacman >/dev/null 2>&1; then echo pacman; elif command -v zypper >/dev/null 2>&1; then echo zypper; elif command -v apk >/dev/null 2>&1; then echo apk; else exit 3; fi"
 	dpkgNotFound         = 1 // dpkg-query: unknown package
 	rpmNotInstalled      = 1 // rpm -q: package not installed
 	pacmanNotInstalled   = 1 // pacman -Q: package was not found
-	aptEnv               = "DEBIAN_FRONTEND=noninteractive "
+	apkNotInstalled      = 1 // apk info -e: package not installed
+	// zypper exits 102 (reboot needed) or 103 (restart zypper) after a
+	// successful install or removal; any other non-zero code is a failure.
+	zypperDone = ` || { rc=$?; [ "$rc" -eq 102 ] || [ "$rc" -eq 103 ] || exit "$rc"; }`
+	aptEnv     = "DEBIAN_FRONTEND=noninteractive "
 )
 
 // Package manages a system package. The package manager is detected on each
-// host: apt-get (Debian/Ubuntu), dnf, yum (RHEL family), or pacman (Arch
-// family). When Version is set that exact version is installed. For rpm,
-// Version may be "VERSION" or "VERSION-RELEASE" (e.g. 1.20.1 or
-// 1.20.1-14.el9). pacman only installs the repository version, so Version is
-// refused on pacman hosts.
+// host: apt-get (Debian/Ubuntu), dnf, yum (RHEL family), zypper (openSUSE),
+// pacman (Arch family), or apk (Alpine). When Version is set that exact
+// version is installed. For rpm (dnf, yum, zypper), Version may be "VERSION"
+// or "VERSION-RELEASE" (e.g. 1.20.1 or 1.20.1-14.el9). pacman and apk only
+// install the repository version, so Version is refused on those hosts.
 type Package struct {
 	Name    string
 	State   string
@@ -53,7 +57,7 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 	}
 	manager := strings.TrimSpace(out.Stdout)
 	if out.ExitCode == 3 {
-		return nil, fmt.Errorf("%s: no supported package manager found on host (need apt-get, dnf, yum or pacman)", p.ID())
+		return nil, fmt.Errorf("%s: no supported package manager found on host (need apt-get, dnf, yum, zypper, pacman or apk)", p.ID())
 	}
 
 	var installed bool
@@ -64,7 +68,7 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 			return nil, fmt.Errorf("invalid Debian package name %q (lowercase letters, digits, + . -)", p.Name)
 		}
 		installed, current, err = p.queryDpkg(ctx, t)
-	case "dnf", "yum":
+	case "dnf", "yum", "zypper":
 		installed, current, err = p.queryRpm(ctx, t)
 	case "pacman":
 		if !archName.MatchString(p.Name) {
@@ -74,6 +78,11 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 			return nil, fmt.Errorf("%s: pacman cannot pin a version (it only installs the repository version); remove version for this host", p.ID())
 		}
 		installed, current, err = p.queryPacman(ctx, t)
+	case "apk":
+		if p.Version != "" {
+			return nil, fmt.Errorf("%s: apk cannot pin a version (it only installs the repository version); remove version for this host", p.ID())
+		}
+		installed, err = p.queryApk(ctx, t)
 	default:
 		return nil, fmt.Errorf("%s: unexpected package manager %q", p.ID(), manager)
 	}
@@ -83,7 +92,7 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 
 	switch {
 	case state == StateAbsent && installed:
-		return []domain.Change{p.change("remove package "+current, p.removeCmd(manager))}, nil
+		return []domain.Change{p.change(strings.TrimSpace("remove package "+current), p.removeCmd(manager))}, nil
 	case state == StateAbsent:
 		return nil, nil
 	case !installed:
@@ -131,6 +140,14 @@ func (p Package) queryPacman(ctx context.Context, t ports.Transport) (bool, stri
 	return true, fields[1], nil
 }
 
+func (p Package) queryApk(ctx context.Context, t ports.Transport) (bool, error) {
+	out, err := run(ctx, t, "apk info -e -- "+q(p.Name), apkNotInstalled)
+	if err != nil {
+		return false, err
+	}
+	return out.ExitCode == 0, nil
+}
+
 // sameVersion compares the desired version with the installed one. For rpm a
 // version without release ("1.20.1") matches any release of it.
 func sameVersion(manager, want, current string) bool {
@@ -155,6 +172,16 @@ func (p Package) installCmd(manager string) string {
 		cmd := aptEnv + "apt-get install -y -q -- " + q(target)
 		return cmd + " || { apt-get update -q && " + cmd + "; }"
 	}
+	switch manager {
+	case "zypper":
+		if p.Version != "" {
+			// --oldpackage allows going down to the pinned version.
+			return "zypper --non-interactive install --oldpackage -- " + q(p.Name+"="+p.Version) + zypperDone
+		}
+		return "zypper --non-interactive install -- " + q(p.Name) + zypperDone
+	case "apk":
+		return "apk add --no-progress -- " + q(p.Name)
+	}
 	if manager == "pacman" {
 		// No -y: refreshing only the sync database and then installing is a
 		// partial upgrade, which Arch does not support.
@@ -168,8 +195,13 @@ func (p Package) installCmd(manager string) string {
 }
 
 func (p Package) removeCmd(manager string) string {
-	if manager == "pacman" {
+	switch manager {
+	case "pacman":
 		return "pacman -R --noconfirm -- " + q(p.Name)
+	case "zypper":
+		return "zypper --non-interactive remove -- " + q(p.Name) + zypperDone
+	case "apk":
+		return "apk del --no-progress -- " + q(p.Name)
 	}
 	if manager == "apt" {
 		return aptEnv + "apt-get remove -y -q -- " + q(p.Name)
