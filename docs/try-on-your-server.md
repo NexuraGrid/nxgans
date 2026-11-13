@@ -137,7 +137,6 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 | Limit | Workaround |
 |---|---|
 | No `ProxyCommand` support | local `cloudflared access tcp` tunnel (step 1.2) |
-| No pacman support in `packages` | install packages by hand for now |
 | No directory creation | `sudo mkdir -p` once (step 1.4) |
 | Login with SSH key only | `ssh-copy-id` (step 1.1) |
 | `ssh-copy-id` or `sudo` cannot ask for a password from an agent or a non-interactive shell | run them in a normal terminal |

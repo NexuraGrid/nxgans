@@ -1,0 +1,28 @@
+# nxgans roadmap 5: more package managers, ProxyCommand, directories, password login
+
+Objective: close the four "Next" items found on the first real setup. Branch: `feat/more-package-managers` (later units on their own branches from main). Delivery: ask-on-risk. Test runner: `go test ./...`.
+
+## Specs
+
+- S1: "Soporte de pacman (Arch, CachyOS) en packages. Es lo más urgente. Es el "real problem 4": el primer plan falló con no supported package manager found on host (need apt-get, dnf or yum)".
+  - S1a (assumption): pacman is detected automatically like apt/dnf/yum; install `pacman -S --noconfirm --needed`, remove `pacman -R --noconfirm`.
+  - S1b (assumption): pacman cannot install an arbitrary version from the repositories, so `version` on a pacman host is a clear error, not a silent different version.
+- S2: "ojo tenemos que poder manejar pacman, apt, DNF / YUM, Flatpak , AppImage, winget y esas cosas listo la idea es estar preparado apra cualquier caso". Scope of Flatpak, AppImage and winget pending a user decision (winget needs Windows hosts; nxgans runs every command through `sh`).
+- S3: "ProxyCommand / jump hosts por SSH (Cloudflare Access, bastiones). Es el "real problem 2": ssh myserver conecta pero nxgans no, porque ignora el ProxyCommand cloudflared .... Ahora hay que abrir un túnel a mano a 127.0.0.1:2222."
+- S4: "Creación de directorios en files (state: directory, con owner y mode), para no tener que hacer mkdir a mano."
+- S5: "Login SSH con contraseña para cuando todavía no está configurada la llave."
+
+## Tasks
+
+- [x] T1 (S1) pacman in `packages` — inline — commit "feat(modules): support pacman in package module"
+- [ ] T2 (S2) other managers — pending decision
+- [ ] T3 (S3) SSH ProxyCommand / jump hosts — inline, high risk (security: SSH transport) → independent verifier
+- [ ] T4 (S4) `files` state: directory — inline
+- [ ] T5 (S5) SSH password login — inline, high risk (credentials) → independent verifier
+
+Route evidence: sequential units, no parallel writers, no context backstop → inline.
+
+## Log
+
+- L1 (2026-11-13, user): "Ok hagamoslo en ese orden esas 4 cosas : [the four Next items] , ojo tenemos que poder manejar pacman, apt, DNF / YUM, Flatpak , AppImage, winget y esas cosas listo la idea es estar preparado apra cualquier caso, ya sabes comensemos por el punto 1 hasta el 4 por favor"
+- L2: T1 evidence: 6 RED tests (install, installed, absent remove, absent noop, version refused, uppercase refused) failed on the old detect script; GREEN after implementation; `go vet ./...` and `go test ./...` ok. No `-y` on install to avoid Arch partial upgrades (documented). Not yet tried on the real CachyOS server.

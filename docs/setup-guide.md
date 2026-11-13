@@ -399,7 +399,7 @@ BECOME password (sudo):
 | `== myserver (...)` after the password | ✅ steps 2 to 6 work: tunnel, key, fingerprint and sudo |
 | `no changes` | ✅ `curl` was already installed |
 | a line saying it will install `curl` | ✅ it works; `curl` is just missing |
-| `no supported package manager found on host (need apt-get, dnf or yum)` | the connection works; your distribution is not supported by `packages` (see [real problem 4](#4-the-first-plan-no-supported-package-manager)) |
+| `no supported package manager found on host (need apt-get, dnf, yum or pacman)` | the connection works; your distribution is not supported by `packages` (see [real problem 4](#4-the-first-plan-no-supported-package-manager)) |
 | any other error | look it up in [troubleshooting](#troubleshooting) |
 
 ### 7.2 Describe the rest
@@ -598,9 +598,10 @@ it was solved.
 
 - **Good news first:** the `== myserver` line proves the tunnel, key, fingerprint and sudo all work.
   The error is about the server's distribution, not the connection.
-- **Why:** `packages` only knows `apt-get` (Debian, Ubuntu), `dnf` and `yum` (Fedora, RHEL, Rocky, Alma).
-  The server used another distribution (for example Arch with `pacman`, Alpine with `apk`, openSUSE with
-  `zypper`).
+- **Why:** at that time `packages` only knew `apt-get` (Debian, Ubuntu), `dnf` and `yum` (Fedora, RHEL,
+  Rocky, Alma). The server was CachyOS, which uses `pacman`.
+- **Solved:** `pacman` is now supported. The same error can still appear on other distributions (for
+  example Alpine with `apk`, openSUSE with `zypper`).
 - **Find out your distribution:**
 
   ```sh
@@ -633,7 +634,7 @@ it was solved.
 | `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell | one command per line (step 3.2) |
 | `sudo needs a password on this host` | sudo asks for a password | add `--ask-become-pass` |
 | `the sudo password was rejected` | wrong password | stop and check it (see the faillock warning in step 4) |
-| `no supported package manager found on host` | the distribution has no `apt-get`, `dnf` or `yum` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
+| `no supported package manager found on host` | the distribution has no `apt-get`, `dnf`, `yum` or `pacman` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
 | `flag provided but not defined: -i inventory.yaml ...` | arguments passed as one word | write them out in full (step 9) |
 | `refusing: parent directory ... is writable by ...` | the folder is not owned by root | `sudo chown root:root` and `sudo chmod 755` that folder |
 | `map has no entry for key` | a template variable is missing | check the names in the inventory and `vars` |

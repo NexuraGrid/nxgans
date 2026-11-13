@@ -14,21 +14,26 @@ var (
 	// Any package name: starts alphanumeric, never with '-', no shell characters.
 	pkgName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+._-]{0,127}$`)
 	// Debian policy is stricter: lowercase only.
-	debName    = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{1,127}$`)
+	debName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{1,127}$`)
+	// Arch names are lowercase too, and may also contain '_'.
+	archName   = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,127}$`)
 	pkgVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,127}$`)
 )
 
 const (
-	detectPackageManager = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; else exit 3; fi"
+	detectPackageManager = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; elif command -v pacman >/dev/null 2>&1; then echo pacman; else exit 3; fi"
 	dpkgNotFound         = 1 // dpkg-query: unknown package
 	rpmNotInstalled      = 1 // rpm -q: package not installed
+	pacmanNotInstalled   = 1 // pacman -Q: package was not found
 	aptEnv               = "DEBIAN_FRONTEND=noninteractive "
 )
 
 // Package manages a system package. The package manager is detected on each
-// host: apt-get (Debian/Ubuntu), dnf, or yum (RHEL family). When Version is
-// set that exact version is installed. For rpm, Version may be "VERSION" or
-// "VERSION-RELEASE" (e.g. 1.20.1 or 1.20.1-14.el9).
+// host: apt-get (Debian/Ubuntu), dnf, yum (RHEL family), or pacman (Arch
+// family). When Version is set that exact version is installed. For rpm,
+// Version may be "VERSION" or "VERSION-RELEASE" (e.g. 1.20.1 or
+// 1.20.1-14.el9). pacman only installs the repository version, so Version is
+// refused on pacman hosts.
 type Package struct {
 	Name    string
 	State   string
@@ -48,7 +53,7 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 	}
 	manager := strings.TrimSpace(out.Stdout)
 	if out.ExitCode == 3 {
-		return nil, fmt.Errorf("%s: no supported package manager found on host (need apt-get, dnf or yum)", p.ID())
+		return nil, fmt.Errorf("%s: no supported package manager found on host (need apt-get, dnf, yum or pacman)", p.ID())
 	}
 
 	var installed bool
@@ -61,6 +66,14 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 		installed, current, err = p.queryDpkg(ctx, t)
 	case "dnf", "yum":
 		installed, current, err = p.queryRpm(ctx, t)
+	case "pacman":
+		if !archName.MatchString(p.Name) {
+			return nil, fmt.Errorf("invalid Arch package name %q (lowercase letters, digits, + . _ -)", p.Name)
+		}
+		if p.Version != "" {
+			return nil, fmt.Errorf("%s: pacman cannot pin a version (it only installs the repository version); remove version for this host", p.ID())
+		}
+		installed, current, err = p.queryPacman(ctx, t)
 	default:
 		return nil, fmt.Errorf("%s: unexpected package manager %q", p.ID(), manager)
 	}
@@ -105,6 +118,19 @@ func (p Package) queryRpm(ctx context.Context, t ports.Transport) (bool, string,
 	return true, first, nil
 }
 
+func (p Package) queryPacman(ctx context.Context, t ports.Transport) (bool, string, error) {
+	out, err := run(ctx, t, "pacman -Q -- "+q(p.Name), pacmanNotInstalled)
+	if err != nil || out.ExitCode != 0 {
+		return false, "", err
+	}
+	// "nginx 1.26.2-1"
+	fields := strings.Fields(out.Stdout)
+	if len(fields) < 2 {
+		return true, "", nil
+	}
+	return true, fields[1], nil
+}
+
 // sameVersion compares the desired version with the installed one. For rpm a
 // version without release ("1.20.1") matches any release of it.
 func sameVersion(manager, want, current string) bool {
@@ -129,6 +155,11 @@ func (p Package) installCmd(manager string) string {
 		cmd := aptEnv + "apt-get install -y -q -- " + q(target)
 		return cmd + " || { apt-get update -q && " + cmd + "; }"
 	}
+	if manager == "pacman" {
+		// No -y: refreshing only the sync database and then installing is a
+		// partial upgrade, which Arch does not support.
+		return "pacman -S --noconfirm --needed -- " + q(p.Name)
+	}
 	target := p.Name
 	if p.Version != "" {
 		target += "-" + p.Version
@@ -137,6 +168,9 @@ func (p Package) installCmd(manager string) string {
 }
 
 func (p Package) removeCmd(manager string) string {
+	if manager == "pacman" {
+		return "pacman -R --noconfirm -- " + q(p.Name)
+	}
 	if manager == "apt" {
 		return aptEnv + "apt-get remove -y -q -- " + q(p.Name)
 	}

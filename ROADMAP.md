@@ -4,7 +4,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Done
 
-- **`package` module**: install, remove and pin versions of system packages with apt, dnf or yum (detected per host).
+- **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum or pacman (detected per host).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
@@ -18,7 +18,6 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 ## Next
 
 - **SSH `ProxyCommand` / jump hosts** (Cloudflare Access, bastions) so no manual tunnel is needed.
-- **`pacman` support** (Arch, CachyOS) in `packages`.
 - **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
 - **Password SSH login** as a fallback when key login is not set up.
 
