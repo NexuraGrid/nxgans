@@ -1,58 +1,114 @@
 # Set up nxgans for a new server
 
-A step-by-step guide to connect nxgans to any server and describe what you want on it.
-Follow it top to bottom the first time; later, jump to the section you need.
+A step-by-step guide for people who have never done this before. Every step tells you:
 
-> Golden rule: always run `plan` first and read it. `apply` only does what `plan` shows.
+- **Why** — what problem the step solves, in plain words.
+- **Do it** — the exact commands.
+- **Check it** — a command that proves the step worked before you move on.
+- **If it fails** — what you will probably see and how to fix it.
+
+Follow it top to bottom the first time. Do not skip the **Check it** parts: if a step is broken,
+it is much easier to find the problem there than three steps later.
+
+> Golden rule: always run `plan` first and read it. `plan` changes nothing. `apply` only does what `plan` shows.
 
 ## Quick path
 
 | Step | What you do | Done when |
 |------|-------------|-----------|
-| 1 | [Build nxgans](#1-build-nxgans) | `./nxgans` prints the usage |
-| 2 | [Connect with an SSH key](#2-connect-with-an-ssh-key) | `ssh -o BatchMode=yes <alias> true` works |
-| 3 | [Trust the server](#3-trust-the-server) | the host is in `~/.ssh/known_hosts` |
-| 4 | [Decide how sudo works](#4-decide-how-sudo-works) | you know if you need `--ask-become-pass` |
-| 5 | [Create your project folder](#5-create-your-project-folder) | `inventory.yaml`, `state.yaml`, `templates/` |
-| 6 | [Write the inventory](#6-write-the-inventory) | your hosts and variables are listed |
-| 7 | [Write the desired state](#7-write-the-desired-state) | what the server must have |
+| 0 | [Understand the big picture](#0-the-big-picture) | you know what the inventory and the state are |
+| 1 | [Build nxgans](#1-build-nxgans) | `nxgans` prints the usage |
+| 2 | [Connect with an SSH key](#2-connect-with-an-ssh-key) | `ssh -o BatchMode=yes <alias> echo ok` prints `ok` |
+| 3 | [Trust the server](#3-trust-the-server) | the fingerprints match the server's |
+| 4 | [Find out how sudo works](#4-find-out-how-sudo-works) | you know if you need `--ask-become-pass` |
+| 5 | [Create your project folder](#5-create-your-project-folder) | `inventory.yaml`, `state.yaml`, `templates/` exist |
+| 6 | [Write the inventory](#6-write-the-inventory) | your host is listed |
+| 7 | [Write the state and test the connection](#7-write-the-desired-state) | the first `plan` reaches the server |
 | 8 | [Add secrets](#8-add-secrets) | passwords live in an encrypted file |
 | 9 | [Run it](#9-run-it) | the second `plan` prints `no changes` |
+
+At the end you will find [real problems from a first setup](#real-problems-from-a-first-setup),
+a [troubleshooting table](#troubleshooting) and a [checklist](#checklist-for-a-new-server).
 
 A complete working example lives in [`examples/demo-server/`](../examples/demo-server/), and
 [`try-on-your-server.md`](try-on-your-server.md) walks through it on a real server.
 
 ---
 
+## 0. The big picture
+
+Think of setting up a server like a construction site:
+
+| Construction | nxgans | File |
+|--------------|--------|------|
+| The address of the plot and the keys to the gate | **Inventory**: which servers, how to log in | `inventory.yaml` |
+| The blueprints of what must be built | **State**: packages, users, files, containers | `state.yaml` |
+| The inspector who compares blueprints with reality | `nxgans plan` | — |
+| The builder who fixes what is missing | `nxgans apply` | — |
+
+nxgans runs **on your machine**. It logs in to the server over SSH, looks at what is there, and changes
+only what differs from the blueprints. Nothing is installed on the server.
+
+Steps 2 to 4 are about **getting in** (keys, identity, permissions). Steps 5 to 9 are about **what to build**.
+
 ## 1. Build nxgans
 
-You need [Go](https://go.dev/dl/) on your machine. Nothing is installed on the server.
+**Why:** nxgans is a single program you compile once on your machine.
+
+**Do it.** You need [Go](https://go.dev/dl/):
 
 ```sh
 git clone <repo-url> nxgans && cd nxgans
 go build -o nxgans ./cmd/nxgans
-./nxgans          # prints the usage
 ```
 
-Rebuild after every `git pull`.
+You will run nxgans from your project folder (step 5), not from the repository. Either copy the binary to a
+folder in your `PATH`, or call it with its full path every time:
+
+```sh
+install -m 755 nxgans ~/.local/bin/nxgans     # option A: now "nxgans" works everywhere
+~/path/to/nxgans/nxgans                       # option B: full path every time
+```
+
+The rest of this guide writes `nxgans`; use the full path if you chose option B.
+
+**Check it:**
+
+```sh
+nxgans          # prints the usage
+```
+
+Rebuild (and copy again) after every `git pull`.
 
 ## 2. Connect with an SSH key
 
-nxgans logs in with an **SSH key without a passphrase**. It never uses the server password.
+**Why:** right now, when you run `ssh` to your server, it probably asks for a password. You can type it.
+nxgans, scripts and AI agents **cannot**: they have no keyboard, so a password prompt leaves them stuck.
+The fix is an **SSH key**, which works like a lock and its key:
 
-**2.1 Do you already have a key?**
+| File | Is | Where it lives |
+|------|----|----------------|
+| `~/.ssh/id_ed25519` | the **private key** — your key | only on your machine; never share it |
+| `~/.ssh/id_ed25519.pub` | the **public key** — the lock | installed on the server |
+
+Once the server has your lock installed, it recognizes your key and lets you in without a password.
+
+### 2.1 Do you already have a key?
 
 ```sh
 ls ~/.ssh/id_ed25519.pub
 ```
 
-If the file does not exist, create one (press Enter to leave the passphrase empty):
+If the file does not exist, create one. When it asks for a passphrase, press **Enter** to leave it empty
+(nxgans cannot use a key that has a passphrase):
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519
 ```
 
-**2.2 Give your SSH alias a name.** In `~/.ssh/config`, so you do not type the address every time:
+### 2.2 Give your server a short name (alias)
+
+In `~/.ssh/config`, so you do not type the full address every time:
 
 ```
 Host myserver
@@ -60,66 +116,172 @@ Host myserver
     User admin
 ```
 
-**2.3 Copy your key to the server, once.** Run it in a **normal terminal**: it asks for the server
-password, and tools without a terminal (scripts, AI agents) cannot ask for it.
+From now on `ssh myserver` means "connect to `server.example.com` as `admin`".
+**Use your real alias everywhere this guide says `myserver`.**
+
+### 2.3 Copy your key to the server, once
 
 ```sh
 ssh-copy-id -i ~/.ssh/id_ed25519.pub myserver
 ```
 
-**2.4 Check it.** This must print `ok` without asking for anything:
+- `-i ~/.ssh/id_ed25519.pub` says which public key (lock) to copy.
+- `myserver` is the alias from 2.2.
+
+It connects to the server, asks for the server password **this one time**, and adds your public key to
+`~/.ssh/authorized_keys` on the server.
+
+> ⚠️ Run it **yourself in a normal terminal**. It needs you to type the password. If you ask a script or an
+> AI agent to run it, it fails with `ssh_askpass: exec(...): No such file or directory`, because there is
+> nobody to type the password.
+
+### 2.4 Check it
 
 ```sh
 ssh -o BatchMode=yes myserver echo ok
 ```
 
-### Server behind a proxy or Cloudflare?
+`BatchMode=yes` tells `ssh` "never ask for anything; fail instead". That is exactly how nxgans connects, so
+this command simulates nxgans.
 
-nxgans connects over plain TCP and does not run `ProxyCommand` yet. Open a local tunnel in
-**another terminal** and leave it running while you use nxgans:
+| You see | Means |
+|---------|-------|
+| `ok` | ✅ the key works; go on |
+| `Permission denied (publickey,password)` | the key is not on the server; repeat 2.3 |
+
+### 2.5 Does your server need a tunnel? (Cloudflare or a proxy)
+
+**Why:** some servers are not reachable directly; you reach them through Cloudflare or a proxy. Plain `ssh`
+handles that with a `ProxyCommand` line in `~/.ssh/config`. **nxgans does not read `ProxyCommand` yet**: it
+connects straight to an address and a port, and the proxy blocks it.
+
+**Find out.** Look at your alias in `~/.ssh/config`:
+
+```sh
+grep -A5 '^Host myserver' ~/.ssh/config
+```
+
+| You see | Means |
+|---------|-------|
+| no `ProxyCommand` line | no tunnel needed; skip to step 3 |
+| `ProxyCommand cloudflared access ssh --hostname %h` | you need the tunnel below |
+
+> This is why `ssh myserver` can work perfectly while nxgans cannot connect: `ssh` uses the proxy, nxgans does not.
+
+**Do it.** Open a local tunnel in **another terminal** and **leave it open** while you use nxgans:
 
 ```sh
 cloudflared access tcp --hostname server.example.com --url 127.0.0.1:2222
 ```
 
-Then the inventory uses `address: 127.0.0.1` and `port: 2222` (see step 6).
+From now on, anything that connects to `127.0.0.1:2222` (your own machine, port 2222) ends up on your
+server. nxgans connects there and does not need to know about Cloudflare. If you close that terminal, the
+tunnel is gone and nxgans fails with `connection refused`.
+
+Remember these two values; you need them in steps 3 and 6:
+
+| | Direct connection | Through the tunnel |
+|-|-------------------|--------------------|
+| address | `server.example.com` | `127.0.0.1` |
+| port | `22` | `2222` |
 
 ## 3. Trust the server
 
-nxgans always checks the server identity against `~/.ssh/known_hosts` and refuses unknown servers.
-Add it once, using the **same address and port the inventory will use**:
+**Why:** `~/.ssh/known_hosts` is an **address book of known servers**. For each server it stores a
+fingerprint — its ID card. If someone pretends to be your server (a man-in-the-middle), the fingerprint does
+not match and the connection is refused. nxgans is strict: **if the server is not in that book, it does not
+even try to connect.**
+
+### 3.1 Add the fingerprint
+
+Use **exactly the same address and port the inventory will use** (the table at the end of step 2). The book
+stores `127.0.0.1:2222`, not your alias, so a different address or port means "unknown server".
 
 ```sh
 ssh-keyscan -p 22 server.example.com >> ~/.ssh/known_hosts     # direct connection
-ssh-keyscan -p 2222 127.0.0.1 >> ~/.ssh/known_hosts            # through a tunnel
+ssh-keyscan -p 2222 127.0.0.1 >> ~/.ssh/known_hosts            # through the tunnel (keep it open)
 ```
 
-Check that the fingerprints are really your server's before trusting them:
+### 3.2 Check that the fingerprints are really your server's
+
+The idea is to never write an impostor into your address book. Compare two lists.
+
+**What you just saved:**
 
 ```sh
 ssh-keygen -lf ~/.ssh/known_hosts | grep -E '2222|server.example.com'
 ```
 
-## 4. Decide how sudo works
+Example output (one line per key type):
 
-Most changes need root. Set `become: true` in the inventory, then pick one:
+```
+3072 SHA256:/Arm...zbDU [127.0.0.1]:2222 (RSA)
+256 SHA256:11B5...g+Ck [127.0.0.1]:2222 (ECDSA)
+256 SHA256:12fs...WCik [127.0.0.1]:2222 (ED25519)
+```
 
-| Your server | What to do |
-|-------------|------------|
-| sudo asks for a password (most servers) | add `--ask-become-pass` to every command; it asks once |
-| sudo has `NOPASSWD` for your user | nothing extra |
-| scripts or CI | set `NXGANS_BECOME_PASS` (keep it out of shell history) |
+**What the server says it has**, asked through your normal `ssh` connection, which you already trust.
+Run one command per key type:
+
+```sh
+ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub'
+ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub'
+ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+```
+
+| Result | Means |
+|--------|-------|
+| every `SHA256:...` matches its type | ✅ it is your server; go on |
+| any of them differs | ⛔ stop; remove those lines from `~/.ssh/known_hosts` and find out why |
+
+> 💡 Why not a `for` loop? The text in quotes after `ssh myserver` is not run by your terminal: it is sent
+> to the server and run by **your login shell there**. If that shell is fish, a bash loop
+> (`for ...; do ...; done`) fails with `fish: Missing end to balance this for loop`. One command per
+> line works in any shell. (nxgans itself is not affected: it always runs its commands with `sh`.)
+
+## 4. Find out how sudo works
+
+**Why:** almost everything nxgans changes (install packages, create users, write files in `/etc`) needs
+**root**. Your user gets root through `sudo`. You need to know whether your `sudo` **asks for a password**.
+
+**Check it:**
+
+```sh
+ssh myserver 'sudo -n true'
+```
+
+`-n` means "do not ask anything". There are two outcomes:
+
+| You see | Your server | What to do |
+|---------|-------------|------------|
+| nothing | sudo has `NOPASSWD` for your user | nothing extra |
+| `sudo: a password is required` | sudo asks for a password (most servers) | add `--ask-become-pass` to every nxgans command; it asks **once** at the start |
+
+In both cases you set `become: true` in the inventory (step 6). For scripts or CI, set the environment
+variable `NXGANS_BECOME_PASS` instead (keep it out of your shell history).
 
 The password is checked **once per host** before anything runs, never appears on a command line and is
 never written to the server.
 
-> ⚠️ Many distributions lock the account after 3 wrong sudo passwords (`pam_faillock`).
-> If a run says `the sudo password was rejected`, do not retry blindly. If you get locked,
-> wait about 10 minutes or run `faillock --reset` as root.
+> ⚠️ Many distributions **lock the account after 3 wrong sudo passwords** (`pam_faillock`).
+> If a run says `the sudo password was rejected`, do not retry blindly: check what you are typing.
+> If you get locked, wait about 10 minutes or run `faillock --reset` as root.
 
 ## 5. Create your project folder
 
-Keep one folder per environment or project. Paths in the state file are relative to it.
+**Why:** this folder describes **your** servers. Keep it outside the nxgans repository: one thing is the
+tool, the other is what you build with it. Use one folder per environment or project. Paths in the state
+file are relative to it.
+
+**Do it:**
+
+```sh
+mkdir -p ~/my-infra/templates
+cd ~/my-infra
+touch inventory.yaml state.yaml
+```
+
+Over time it will look like this:
 
 ```
 my-infra/
@@ -131,11 +293,47 @@ my-infra/
 └── prod.secrets.yaml.age   # encrypted secrets (commit it)
 ```
 
-Never commit plain `*.secrets.yaml` files or `age.key` (the repo `.gitignore` already ignores them).
+You do not need the secrets files yet; they come in step 8. Never commit plain `*.secrets.yaml` files or
+`age.key` (the repo `.gitignore` already ignores them).
 
 ## 6. Write the inventory
 
-The inventory says **where** to connect and **which variables** each host gets.
+**Why:** the inventory says **where** to connect, **how** to log in, and **which variables** each host gets.
+This is where everything from steps 2 to 4 comes together.
+
+### 6.1 Start with the minimum
+
+For one server, this is all you need in `inventory.yaml`:
+
+```yaml
+defaults:
+  user: admin                       # the same "User" as in ~/.ssh/config (step 2.2)
+  key: ~/.ssh/id_ed25519            # the private key from step 2
+  known_hosts: ~/.ssh/known_hosts   # the address book from step 3
+  become: true                      # use sudo (step 4)
+
+hosts:
+  - name: myserver                  # any name; used by --host and in templates
+    address: 127.0.0.1              # through the tunnel; otherwise server.example.com
+    port: 2222                      # through the tunnel; otherwise 22
+```
+
+Where each line comes from:
+
+| Line | Comes from |
+|------|------------|
+| `user`, `key` | step 2: which user and which key log in |
+| `known_hosts` | step 3: the address book with the fingerprint |
+| `become: true` | step 4: changes are made with sudo |
+| `address`, `port` | step 2.5: the tunnel, or the direct address |
+
+> ⚠️ `address` and `port` **must match** what you used with `ssh-keyscan` in step 3.
+> If they do not, nxgans does not find the fingerprint and refuses the server.
+
+### 6.2 Grow it: variables and groups
+
+When you have several servers, or templates (step 7), add variables. `defaults` applies to every host,
+`groups` to the hosts that join them, and each host can add its own:
 
 ```yaml
 defaults:                     # applies to every host unless the host overrides it
@@ -152,7 +350,7 @@ groups:                       # optional; a host can only use groups defined her
 hosts:
   - name: web1                # any name; used by --host and in templates
     address: 10.0.0.5         # IP or DNS name (127.0.0.1 with a tunnel)
-    port: 22                  # 2222 with the tunnel from step 2
+    port: 22                  # 2222 with the tunnel from step 2.5
     groups: [web]
     vars: {server_name: web1.example.com}
 ```
@@ -167,8 +365,46 @@ So with the example above, `web1` sees `env=prod`, `force_https=true`, `server_n
 
 ## 7. Write the desired state
 
-The state says **what** must exist. nxgans compares it with the server and changes only what differs.
-Unknown fields are rejected, so typos fail loudly.
+**Why:** the state says **what** must exist on the server. nxgans compares it with the server and changes
+only what differs. Unknown fields are rejected, so typos fail loudly.
+
+### 7.1 Start small and test the connection
+
+Do not write the whole state at once. Start with **one** resource: if something fails, you know exactly
+where. Put this in `state.yaml`:
+
+```yaml
+packages:
+  - name: curl
+```
+
+It means "`curl` must be installed". Now run a `plan`. It **changes nothing**; it only compares and shows
+what it would do. Open the tunnel first if you need one (step 2.5), then, from your project folder:
+
+```sh
+nxgans plan -i inventory.yaml -s state.yaml --ask-become-pass -v
+```
+
+(No `--secrets` yet: you have none. Drop `--ask-become-pass` if sudo does not ask for a password.)
+
+**Read the first lines before anything else:**
+
+```
+BECOME password (sudo):
+== myserver (127.0.0.1)
+```
+
+| You see | Means |
+|---------|-------|
+| `== myserver (...)` after the password | ✅ steps 2 to 6 work: tunnel, key, fingerprint and sudo |
+| `no changes` | ✅ `curl` was already installed |
+| a line saying it will install `curl` | ✅ it works; `curl` is just missing |
+| `no supported package manager found on host (need apt-get, dnf or yum)` | the connection works; your distribution is not supported by `packages` (see [real problem 4](#4-the-first-plan-no-supported-package-manager)) |
+| any other error | look it up in [troubleshooting](#troubleshooting) |
+
+### 7.2 Describe the rest
+
+Once the connection is proven, add what you need:
 
 ```yaml
 packages:
@@ -198,29 +434,33 @@ containers:
 
 | Section | Use it for |
 |---------|------------|
-| `packages` | install or remove packages (apt, dnf, yum) |
+| `packages` | install or remove packages (apt, dnf, yum only) |
 | `groups`, `users` | OS groups, users and memberships |
 | `files` | owner and permissions of existing files |
 | `templates` | files built from a template with variables and secrets |
 | `sudoers` | sudo rules |
 | `containers`, `compose` | Docker containers and Compose stacks |
 
-Every field is described in the [README](../README.md#desired-state).
+Every field is described in the [README](../README.md#desired-state). Run `plan` after each addition.
 
 > nxgans does not create directories yet. Create the parent once, owned by root:
 > `ssh -t myserver sudo mkdir -p /srv/app`
+> (`-t` gives sudo a terminal so it can ask for your password.)
 
 ### Templates
 
-Templates use Go template syntax:
+**Why:** a template is a file with blanks that nxgans fills in per server — for example an `.env` file
+whose values change between `prod` and `staging`. Templates use Go template syntax:
 
 | You write | You get |
 |-----------|---------|
 | `{{ .Vars.title }}` | a `vars` value of that `templates` entry in `state.yaml` |
-| `{{ .Host.Vars.env }}` | an inventory variable (defaults, groups and host merged) |
+| `{{ .Host.Vars.env }}` | an inventory variable (defaults, groups and host merged, step 6.2) |
 | `{{ .Host.Name }}`, `{{ .Host.Address }}` | the host name and address |
 | `{{ if has .Host.Groups "web" }}...{{ end }}` | content only for hosts in a group |
 | `{{ secret "db.password" }}` | a value from the secrets file (step 8) |
+
+`templates/app.env.tmpl`:
 
 ```
 APP_ENV={{ .Host.Vars.env }}
@@ -231,18 +471,26 @@ A missing variable or secret stops the run **before touching any host**.
 
 ## 8. Add secrets
 
-Passwords and tokens go in a secrets file, never in `state.yaml` or the inventory.
+**Why:** passwords and tokens must never be in `state.yaml` or the inventory, because those files go to
+git. They go in a secrets file encrypted with [age](https://age-encryption.org): you commit the encrypted
+file, and only people whose public key is listed can read it.
 
-**8.1 Create your personal key, once per machine:**
+### 8.1 Create your personal key, once per machine
 
 ```sh
-./nxgans secrets keygen > .age-recipients
+nxgans secrets keygen > .age-recipients
 ```
 
-This writes your private key to `~/.config/nxgans/age.key` and prints your public key (`age1...`).
-**Back up `age.key`**: without it, nobody can decrypt the file.
+This writes your private key to `~/.config/nxgans/age.key` and prints your public key (`age1...`), which
+goes into `.age-recipients`. **Back up `age.key`**: without it, nobody can decrypt the file.
 
-**8.2 Write the secrets, encrypt them, delete the plain copy:**
+**Check it:**
+
+```sh
+cat .age-recipients          # one line starting with age1
+```
+
+### 8.2 Write the secrets, encrypt them, delete the plain copy
 
 ```sh
 cat > prod.secrets.yaml <<'EOF'
@@ -250,16 +498,22 @@ db:
   password: "change-me"
 EOF
 chmod 600 prod.secrets.yaml
-./nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
+nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
 rm prod.secrets.yaml
 ```
 
 Nested keys are joined with dots: the example above is `{{ secret "db.password" }}`.
 
-**8.3 Change a secret later:**
+**Check it:**
 
 ```sh
-./nxgans secrets edit prod.secrets.yaml.age     # opens $EDITOR, re-encrypts on save
+ls prod.secrets.yaml*        # only prod.secrets.yaml.age must remain
+```
+
+### 8.3 Change a secret later
+
+```sh
+nxgans secrets edit prod.secrets.yaml.age     # opens $EDITOR, re-encrypts on save
 ```
 
 ### A teammate needs access
@@ -274,14 +528,18 @@ Public keys are safe to share. Never send `age.key` or a password through chat.
 
 ## 9. Run it
 
+**Why:** this is the cycle you will repeat every time you change something: look, apply, confirm.
+
 Write every argument out in full. A variable like `$ARGS` is not split into words by zsh or fish,
 so nxgans would receive them as a single argument.
 
 ```sh
-./nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass -v   # 1. read the changes
-./nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass      # 2. apply them
-./nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass      # 3. must print: no changes
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass -v   # 1. read the changes
+nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass      # 2. apply them
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass      # 3. must print: no changes
 ```
+
+Step 3 is your proof: if the second `plan` says `no changes`, the server matches the blueprints.
 
 | Flag | Meaning |
 |------|---------|
@@ -293,17 +551,89 @@ so nxgans would receive them as a single argument.
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
+---
+
+## Real problems from a first setup
+
+These happened while setting up a real server with this guide. Each one shows what was seen, why, and how
+it was solved.
+
+### 1. `ssh-copy-id` run by an AI agent
+
+- **Seen:** `ssh_askpass: exec(...): No such file or directory`.
+- **Why:** `ssh-copy-id` needs the server password, and the agent has no keyboard to type it.
+- **Fix:** run it yourself in a normal terminal (step 2.3). After that, nobody needs the password again.
+
+### 2. `ssh myserver` works, but nxgans cannot connect
+
+- **Seen:** plain `ssh` connects fine; nxgans times out or gets `connection refused`.
+- **Why:** `~/.ssh/config` had `ProxyCommand cloudflared access ssh --hostname %h`. `ssh` uses it,
+  nxgans does not.
+- **Fix:** open the tunnel (step 2.5) and use `address: 127.0.0.1`, `port: 2222` both in `ssh-keyscan`
+  (step 3) and in the inventory (step 6).
+
+### 3. Checking fingerprints fails with a fish error
+
+- **Seen:**
+
+  ```
+  fish: Missing end to balance this for loop
+  for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
+  ```
+
+- **Why:** the quoted command is run by the login shell **on the server**, which was fish. fish does not
+  understand bash's `for ...; do ...; done`.
+- **Fix:** one `ssh-keygen -lf` command per key type (step 3.2). This does not affect nxgans, which always
+  runs its commands with `sh`.
+
+### 4. The first `plan`: "no supported package manager"
+
+- **Seen:**
+
+  ```
+  == myserver (127.0.0.1)
+    ! package[curl]: no supported package manager found on host (need apt-get, dnf or yum)
+  myserver: 0 change(s) pending, 1 resource(s) failed
+  ```
+
+- **Good news first:** the `== myserver` line proves the tunnel, key, fingerprint and sudo all work.
+  The error is about the server's distribution, not the connection.
+- **Why:** `packages` only knows `apt-get` (Debian, Ubuntu), `dnf` and `yum` (Fedora, RHEL, Rocky, Alma).
+  The server used another distribution (for example Arch with `pacman`, Alpine with `apk`, openSUSE with
+  `zypper`).
+- **Find out your distribution:**
+
+  ```sh
+  ssh myserver 'cat /etc/os-release'
+  ```
+
+- **Fix:** remove the `packages` section from `state.yaml` and keep using the other sections (`users`,
+  `groups`, `files`, `templates`, `sudoers`, `containers`), which do not depend on the package manager.
+  Install packages by hand on that server until nxgans supports its package manager.
+
+### 5. sudo asks for a password
+
+- **Seen:** `ssh myserver 'sudo -n true'` printed `sudo: a password is required`.
+- **Why:** normal on most servers; the user does not have `NOPASSWD`.
+- **Fix:** add `--ask-become-pass` to every `plan` and `apply` (step 4). Type the password carefully:
+  three mistakes can lock the account.
+
+---
+
 ## Troubleshooting
 
 | You see | Cause | Fix |
 |---------|-------|-----|
 | `Permission denied (publickey,password)` | your key is not on the server | step 2.3 |
-| `ssh_askpass: exec(...): No such file or directory` | the command needed a password but had no terminal | run it in a normal terminal |
+| `ssh_askpass: exec(...): No such file or directory` | the command needed a password but had no terminal | run it yourself in a normal terminal |
 | `parse ssh key ...: passphrase protected` | the key has a passphrase | use a key without one (step 2.1) |
 | `load known_hosts ...` or host key error | server not trusted, or wrong address/port | step 3 with the inventory address and port |
-| `connection refused` on `127.0.0.1:2222` | the tunnel is closed | open it again (step 2) |
+| `connection refused` on `127.0.0.1:2222` | the tunnel is closed | open it again (step 2.5) |
+| `ssh` works but nxgans does not connect | the alias uses `ProxyCommand` | open a tunnel (step 2.5) |
+| `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell | one command per line (step 3.2) |
 | `sudo needs a password on this host` | sudo asks for a password | add `--ask-become-pass` |
 | `the sudo password was rejected` | wrong password | stop and check it (see the faillock warning in step 4) |
+| `no supported package manager found on host` | the distribution has no `apt-get`, `dnf` or `yum` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
 | `flag provided but not defined: -i inventory.yaml ...` | arguments passed as one word | write them out in full (step 9) |
 | `refusing: parent directory ... is writable by ...` | the folder is not owned by root | `sudo chown root:root` and `sudo chmod 755` that folder |
 | `map has no entry for key` | a template variable is missing | check the names in the inventory and `vars` |
@@ -315,10 +645,14 @@ Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
 ## Checklist for a new server
 
-- [ ] `ssh -o BatchMode=yes <alias> echo ok` prints `ok`
-- [ ] The inventory address and port are in `~/.ssh/known_hosts`
-- [ ] The tunnel is open, if the server needs one
-- [ ] You know whether to use `--ask-become-pass`
-- [ ] The parent directories of managed files exist and are owned by root
-- [ ] Secrets are only in `*.secrets.yaml.age`; no plain copy remains
+Each item has the command that proves it.
+
+- [ ] Key works: `ssh -o BatchMode=yes myserver echo ok` prints `ok`
+- [ ] Tunnel open, if the alias uses `ProxyCommand`: `cloudflared access tcp ...` running in another terminal
+- [ ] Server trusted: `ssh-keygen -lf ~/.ssh/known_hosts` fingerprints match the server's, for the inventory address and port
+- [ ] Sudo known: `ssh myserver 'sudo -n true'` tells you whether to use `--ask-become-pass`
+- [ ] Connection proven: the first `plan` prints `== <host> (<address>)`
+- [ ] Distribution supported for `packages` (`ssh myserver 'cat /etc/os-release'`), or `packages` left out
+- [ ] Parent directories of managed files exist and are owned by root
+- [ ] Secrets only in `*.secrets.yaml.age`; no plain copy remains
 - [ ] `plan` reads as expected, `apply` succeeds, the second `plan` prints `no changes`
