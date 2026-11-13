@@ -21,7 +21,8 @@ func main() {
 }
 
 func dialSSH(ctx context.Context, h nxyaml.Host) (ports.Transport, error) {
-	t, err := nxssh.Dial(ctx, nxssh.Config{Address: h.Address, Port: h.Port, User: h.User, KeyFile: h.KeyFile, KnownHostsFile: h.KnownHostsFile})
+	t, err := nxssh.Dial(ctx, nxssh.Config{Address: h.Address, Port: h.Port, User: h.User, KeyFile: h.KeyFile, KnownHostsFile: h.KnownHostsFile,
+		ProxyCommand: h.ProxyCommand, Jump: h.Jump})
 	if err != nil {
 		return nil, err
 	}

@@ -456,3 +456,40 @@ func TestLoadInventoryReportsFirstInvalidGroupDeterministically(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadInventoryProxyCommandAndJump(t *testing.T) {
+	p := write(t, `
+defaults:
+  proxy_command: cloudflared access ssh --hostname %h
+hosts:
+  - name: web
+    address: ssh.example.com
+  - name: db
+    address: 10.0.0.5
+    proxy_command: ""
+    jump: ops@bastion.example.com:2200
+  - name: direct
+    address: 10.0.0.6
+    proxy_command: none
+`)
+	hosts, err := nxyaml.LoadInventory(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hosts[0].ProxyCommand != "cloudflared access ssh --hostname %h" || hosts[0].Jump != "" {
+		t.Fatalf("web: %+v", hosts[0])
+	}
+	if hosts[1].ProxyCommand != "" || hosts[1].Jump != "ops@bastion.example.com:2200" {
+		t.Fatalf("db: a host jump replaces the default proxy_command: %+v", hosts[1])
+	}
+	if hosts[2].ProxyCommand != "" {
+		t.Fatalf("direct: proxy_command none disables the default: %+v", hosts[2])
+	}
+}
+
+func TestLoadInventoryRejectsProxyCommandWithJump(t *testing.T) {
+	p := write(t, "hosts:\n  - name: web\n    address: x\n    proxy_command: nc %h %p\n    jump: bastion\n")
+	if _, err := nxyaml.LoadInventory(p); err == nil || !strings.Contains(err.Error(), "proxy_command or jump") {
+		t.Fatalf("got %v", err)
+	}
+}

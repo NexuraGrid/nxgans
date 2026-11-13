@@ -13,12 +13,12 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
+- **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
-- **SSH `ProxyCommand` / jump hosts** (Cloudflare Access, bastions) so no manual tunnel is needed.
 - **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
 - **Password SSH login** as a fallback when key login is not set up.
 
@@ -58,6 +58,5 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - Integration test suite against a container with `sshd` in CI.
 - `not_members`: detect users whose primary group is the target group; LDAP/SSSD members.
 - `sudoers`: opt-in `args: none` (render `""` so a command allows no arguments) and a warning for bare paths.
-- SSH: set `HostKeyAlgorithms` from known_hosts so servers with several key types connect.
 - `files`: resolve root-owned symlinked ancestors (e.g. `/var/run -> /run`) instead of refusing them.
 - `users.shell`: validate it is an absolute path present in `/etc/shells`.

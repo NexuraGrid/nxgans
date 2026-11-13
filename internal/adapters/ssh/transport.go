@@ -4,6 +4,8 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -26,17 +28,29 @@ type Config struct {
 	KeyFile        string        // private key (unencrypted) used for authentication
 	KnownHostsFile string        // host keys are always verified against this file
 	Timeout        time.Duration // dial timeout; defaults to 10s
+	// ProxyCommand, when set, is run locally with sh -c and its stdin/stdout
+	// carry the SSH connection, like OpenSSH's ProxyCommand. %h, %p and %r
+	// expand to the address, port and user; %% is a literal %.
+	ProxyCommand string
+	// Jump, when set, is a bastion "[user@]host[:port]" (like ssh -J). It is
+	// reached with the same key and known_hosts file; its user defaults to User.
+	Jump string
 }
 
 // Transport is an SSH connection to one host. Each Run opens a new session.
 type Transport struct {
 	client *ssh.Client
+	jump   *ssh.Client // bastion, closed with the transport
 }
 
 var _ ports.Transport = (*Transport)(nil)
 
-// Dial connects and authenticates. Unknown or changed host keys are rejected.
+// Dial connects and authenticates. Unknown or changed host keys are rejected,
+// also when the connection goes through a proxy command or a jump host.
 func Dial(ctx context.Context, cfg Config) (*Transport, error) {
+	if cfg.ProxyCommand != "" && cfg.Jump != "" {
+		return nil, errors.New("set either proxy_command or jump, not both")
+	}
 	key, err := os.ReadFile(cfg.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("read ssh key: %w", err)
@@ -58,28 +72,91 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		port = 22
 	}
 	addr := net.JoinHostPort(cfg.Address, strconv.Itoa(port))
+	auth := []ssh.AuthMethod{ssh.PublicKeys(signer)}
+
+	switch {
+	case cfg.ProxyCommand != "":
+		cmd, err := expandProxyCommand(cfg.ProxyCommand, cfg.Address, port, cfg.User)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := startProxy(cmd, addr)
+		if err != nil {
+			return nil, fmt.Errorf("proxy_command: %w", err)
+		}
+		client, err := handshake(ctx, conn, addr, cfg.User, auth, hostKeys, timeout)
+		if err != nil {
+			return nil, fmt.Errorf("ssh handshake %s via proxy_command: %w%s", addr, err, conn.stderrNote())
+		}
+		return &Transport{client: client}, nil
+
+	case cfg.Jump != "":
+		jumpUser, jumpAddr, err := parseJump(cfg.Jump, cfg.User)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", jumpAddr)
+		if err != nil {
+			return nil, fmt.Errorf("dial jump host %s: %w", jumpAddr, err)
+		}
+		bastion, err := handshake(ctx, conn, jumpAddr, jumpUser, auth, hostKeys, timeout)
+		if err != nil {
+			return nil, fmt.Errorf("ssh handshake with jump host %s: %w", jumpAddr, err)
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		tunnel, err := bastion.DialContext(dialCtx, "tcp", addr)
+		if err != nil {
+			bastion.Close()
+			return nil, fmt.Errorf("dial %s through jump host %s: %w", addr, jumpAddr, err)
+		}
+		client, err := handshake(ctx, tunnel, addr, cfg.User, auth, hostKeys, timeout)
+		if err != nil {
+			bastion.Close()
+			return nil, fmt.Errorf("ssh handshake %s through jump host %s: %w", addr, jumpAddr, err)
+		}
+		return &Transport{client: client, jump: bastion}, nil
+	}
 
 	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	// ClientConfig.Timeout does not bound NewClientConn, so bound the handshake
-	// with a deadline and abort it if the context is cancelled.
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	c, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
-		User:            cfg.User,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: hostKeys,
-		Timeout:         timeout,
-	})
+	client, err := handshake(ctx, conn, addr, cfg.User, auth, hostKeys, timeout)
 	if err != nil {
-		conn.Close()
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return &Transport{client: ssh.NewClient(c, chans, reqs)}, nil
+	return &Transport{client: client}, nil
+}
+
+// handshake runs the SSH handshake on conn, verifying the host key of addr.
+// ClientConfig.Timeout does not bound NewClientConn, and SSH channels (jump
+// hosts) have no deadlines, so the handshake is bounded by closing conn when
+// the timeout expires or the context is cancelled. conn is closed on error.
+func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh.AuthMethod, hostKeys ssh.HostKeyCallback, timeout time.Duration) (*ssh.Client, error) {
+	timer := time.AfterFunc(timeout, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
+		User:              user,
+		Auth:              auth,
+		HostKeyCallback:   hostKeys,
+		HostKeyAlgorithms: knownAlgorithms(hostKeys, addr, conn.RemoteAddr()),
+		Timeout:           timeout,
+	})
+	expired := !timer.Stop()
+	stop()
+	if err != nil {
+		conn.Close()
+		if expired {
+			return nil, fmt.Errorf("timed out after %s: %w", timeout, err)
+		}
+		return nil, err
+	}
+	if expired { // the timer fired right after a successful handshake
+		c.Close()
+		return nil, fmt.Errorf("timed out after %s", timeout)
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 func (t *Transport) Run(ctx context.Context, cmd string) (ports.Output, error) {
@@ -121,7 +198,13 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 	return out, nil
 }
 
-func (t *Transport) Close() error { return t.client.Close() }
+func (t *Transport) Close() error {
+	err := t.client.Close()
+	if t.jump != nil {
+		t.jump.Close()
+	}
+	return err
+}
 
 // portable wraps cmd so it runs under POSIX sh whatever the user's login
 // shell is (fish, csh, ...). SSH hands the command line to the login shell;
@@ -132,4 +215,44 @@ func (t *Transport) Close() error { return t.client.Close() }
 func portable(cmd string) string {
 	payload := "LC_ALL=C; export LC_ALL\n" + cmd
 	return `sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(payload)) + ` | base64 -d)"'`
+}
+
+// probeKey is never trusted; it only makes knownhosts list the keys it knows.
+var probeKey = func() ssh.PublicKey {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		panic(err)
+	}
+	return signer.PublicKey()
+}()
+
+// knownAlgorithms returns the host key algorithms of the keys known_hosts
+// has for addr, so the server is asked for a key type we can verify instead
+// of failing with "key mismatch" when it prefers another type. The host key
+// is still verified by hostKeys; nil keeps the library defaults.
+func knownAlgorithms(hostKeys ssh.HostKeyCallback, addr string, remote net.Addr) []string {
+	var keyErr *knownhosts.KeyError
+	if err := hostKeys(addr, remote, probeKey); !errors.As(err, &keyErr) || len(keyErr.Want) == 0 {
+		return nil
+	}
+	var algos []string
+	seen := map[string]bool{}
+	add := func(a string) {
+		if !seen[a] {
+			seen[a] = true
+			algos = append(algos, a)
+		}
+	}
+	for _, k := range keyErr.Want {
+		if k.Key.Type() == ssh.KeyAlgoRSA {
+			add(ssh.KeyAlgoRSASHA512)
+			add(ssh.KeyAlgoRSASHA256)
+		}
+		add(k.Key.Type())
+	}
+	return algos
 }

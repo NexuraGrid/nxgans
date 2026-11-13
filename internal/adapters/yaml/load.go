@@ -29,6 +29,8 @@ type Host struct {
 	Become         bool              `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
 	Groups         []string          `yaml:"groups"`
+	ProxyCommand   string            `yaml:"proxy_command"`
+	Jump           string            `yaml:"jump"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 }
@@ -40,6 +42,8 @@ type hostDefaults struct {
 	KnownHostsFile string            `yaml:"known_hosts"`
 	Become         *bool             `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
+	ProxyCommand   *string           `yaml:"proxy_command"`
+	Jump           *string           `yaml:"jump"`
 }
 
 type inventoryFile struct {
@@ -57,6 +61,8 @@ type inventoryFile struct {
 		Become         *bool             `yaml:"become"`
 		Vars           map[string]string `yaml:"vars"`
 		Groups         []string          `yaml:"groups"`
+		ProxyCommand   *string           `yaml:"proxy_command"`
+		Jump           *string           `yaml:"jump"`
 	} `yaml:"hosts"`
 }
 
@@ -111,6 +117,20 @@ func LoadInventory(path string) ([]Host, error) {
 			out.Vars[k] = v
 		}
 		out.Groups = append([]string{}, h.Groups...)
+		route := [2]*string{d.ProxyCommand, d.Jump}
+		if h.ProxyCommand != nil || h.Jump != nil { // a host route replaces the default one
+			route = [2]*string{h.ProxyCommand, h.Jump}
+		}
+		out.ProxyCommand, out.Jump = deref(route[0]), deref(route[1])
+		if out.ProxyCommand == "none" {
+			out.ProxyCommand = ""
+		}
+		if out.Jump == "none" {
+			out.Jump = ""
+		}
+		if out.ProxyCommand != "" && out.Jump != "" {
+			return nil, fmt.Errorf("%s: host %s: set either proxy_command or jump, not both", path, h.Name)
+		}
 		switch {
 		case h.Become != nil:
 			out.Become = *h.Become
@@ -413,4 +433,11 @@ func firstStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

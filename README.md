@@ -50,6 +50,12 @@ hosts:
     port: 22
     groups: [web]
     vars: {server_name: web1.example.com}   # overrides group and default vars
+  - name: home
+    address: ssh.example.com
+    proxy_command: cloudflared access ssh --hostname %h   # like ProxyCommand in ~/.ssh/config
+  - name: db1
+    address: 10.0.1.7
+    jump: ops@bastion.example.com:22                      # like ssh -J / ProxyJump
 ```
 
 Variable precedence (later wins): `defaults.vars`, the vars of each group in the order the host lists them,
@@ -63,7 +69,15 @@ To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs
 to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
 
 Host keys are always verified against `known_hosts`. Add a new server first with
-`ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint).
+`ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint). nxgans asks the server for a key type
+listed there, so one key type per host is enough.
+
+`proxy_command` (in `defaults` or per host) runs locally with `sh`, like OpenSSH's `ProxyCommand`: `%h`, `%p`
+and `%r` become the address, port and user, `%%` is a `%`. `jump: [user@]host[:port]` goes through a bastion
+like `ssh -J`, with the same key and `known_hosts` (the bastion's key must be there too). A host's own
+`proxy_command` or `jump` replaces the default one, and `none` turns the default off. Host keys are verified
+the same way through both, against `address`; behind a proxy, add the entry with a first `ssh <alias>`, since
+`ssh-keyscan` cannot reach it.
 
 ## Desired state
 
