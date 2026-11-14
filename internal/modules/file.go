@@ -136,36 +136,41 @@ func (f File) checkParents(ctx context.Context, t ports.Transport) error {
 	if err != nil {
 		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
 	}
-	return f.checkParentStat(out.Stdout)
+	return checkParentStat(f.ID(), out.Stdout)
 }
 
 // checkExistingParents is checkParents for a path whose parents may not all
 // exist yet: missing ones are skipped (mkdir -p creates them).
 func (f File) checkExistingParents(ctx context.Context, t ports.Transport) error {
-	parents := parentDirs(f.Path)
+	return checkExistingParentDirs(ctx, t, f.ID(), f.Path)
+}
+
+// checkExistingParentDirs checks the parents of p that exist; id prefixes errors.
+func checkExistingParentDirs(ctx context.Context, t ports.Transport, id, p string) error {
+	parents := parentDirs(p)
 	args := make([]string, len(parents))
-	for i, p := range parents {
-		args[i] = q(p)
+	for i, d := range parents {
+		args[i] = q(d)
 	}
 	cmd := "for d in " + strings.Join(args, " ") + `; do if [ -e "$d" ] || [ -L "$d" ]; then stat -c '%U:%G:%a:%n' -- "$d" || exit 1; fi; done`
 	out, err := run(ctx, t, cmd)
 	if err != nil {
-		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
+		return fmt.Errorf("%s: cannot inspect parent directories: %w", id, err)
 	}
-	return f.checkParentStat(out.Stdout)
+	return checkParentStat(id, out.Stdout)
 }
 
 // checkParentStat checks "owner:group:mode:name" lines from stat.
-func (f File) checkParentStat(stdout string) error {
+func checkParentStat(id, stdout string) error {
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		fields := strings.SplitN(line, ":", 4) // the name is last and may contain ':'
 		if len(fields) != 4 {
-			return fmt.Errorf("%s: unexpected stat output %q", f.ID(), line)
+			return fmt.Errorf("%s: unexpected stat output %q", id, line)
 		}
 		owner, group, name := fields[0], fields[1], fields[3]
 		mode, err := strconv.ParseUint(fields[2], 8, 32)
 		if err != nil {
-			return fmt.Errorf("%s: unexpected mode %q for %s", f.ID(), fields[2], name)
+			return fmt.Errorf("%s: unexpected mode %q for %s", id, fields[2], name)
 		}
 		var who string
 		switch {
@@ -177,7 +182,7 @@ func (f File) checkParentStat(stdout string) error {
 			who = "everyone"
 		}
 		if who != "" {
-			return fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the file could be swapped for a symlink; make it owned by root and not writable by others (a files entry listed before this one can do it)", f.ID(), name, who)
+			return fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the file could be swapped for a symlink; make it owned by root and not writable by others (a files entry listed before this one can do it)", id, name, who)
 		}
 	}
 	return nil

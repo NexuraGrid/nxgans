@@ -17,6 +17,14 @@ users:
     shell: /bin/bash
     groups: [developers]
 
+repos:
+  # Cloned and checked out as owner. A tag or commit pins the code; a branch
+  # (ref: main) is followed and shows up in plan when it moves.
+  - path: /srv/shop
+    url: https://github.com/acme/shop.git
+    ref: v1.4.2
+    owner: juan
+
 files:
   # Normal users must not be able to swap files inside the app directory.
   - path: /var/www/app

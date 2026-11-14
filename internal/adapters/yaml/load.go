@@ -175,6 +175,13 @@ type stateFile struct {
 		Shell  string   `yaml:"shell"`
 		Groups []string `yaml:"groups"`
 	} `yaml:"users"`
+	Repos []struct {
+		Path  string `yaml:"path"`
+		URL   string `yaml:"url"`
+		Ref   string `yaml:"ref"`
+		Owner string `yaml:"owner"`
+		State string `yaml:"state"`
+	} `yaml:"repos"`
 	Files []struct {
 		Path  string `yaml:"path"`
 		Owner string `yaml:"owner"`
@@ -220,7 +227,8 @@ type stateFile struct {
 // packages (installing one may create users and groups), flatpak apps (flatpak
 // itself may be one of those packages), AppImages (curl or wget may be one
 // too), groups to create,
-// users, group memberships, files, templates, sudo rules, containers, compose stacks, and
+// users, group memberships, git repositories (git may be a package, the owner
+// a user, and files and templates may write into them), files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
 // Templates are rendered here for host, with secrets, which may be nil when
@@ -244,7 +252,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var packages, flatpaks, appimages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -295,6 +303,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	for _, u := range f.Users {
 		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
 	}
+	for _, r := range f.Repos {
+		repos = append(repos, modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State})
+	}
 	for _, x := range f.Files {
 		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})
 	}
@@ -320,7 +331,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -359,6 +370,11 @@ func checkDuplicates(path string, f stateFile) error {
 	}
 	for _, u := range f.Users {
 		if err := check("user", u.Name); err != nil {
+			return err
+		}
+	}
+	for _, r := range f.Repos {
+		if err := check("repo", r.Path); err != nil {
 			return err
 		}
 	}
