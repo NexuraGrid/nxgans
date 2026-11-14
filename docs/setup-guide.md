@@ -187,62 +187,97 @@ fingerprint — its ID card. If someone pretends to be your server (a man-in-the
 not match and the connection is refused. nxgans is strict: **if the server is not in that book, it does not
 even try to connect.**
 
-### 3.1 Add the fingerprint
+The book stores the **real name** (`HostName`, e.g. `server.example.com`), not your alias, and nxgans looks
+it up with the inventory `address` (step 6). Use the same name everywhere.
 
-Use **exactly the same address and port the inventory will use**. The book stores `server.example.com`,
-not your alias, so a different address or port means "unknown server".
+### 3.1 Get the real fingerprints through another channel
+
+**Why another channel:** asking the server through the same connection you want to check proves nothing.
+An impostor in the middle would answer with *its own* fingerprints and they would "match". It is like
+checking an ID card by asking its holder whether it is real.
+
+Use any channel that does not go through that connection:
+
+| Channel | How |
+|---------|-----|
+| The server's own console (screen and keyboard, or the provider's web console) | run the commands below there |
+| Another computer that already connects and that you trust | run them there through its `ssh`, or compare with `ssh-keygen -lF server.example.com` on that computer |
+| The person or panel that installed the server | ask for the `SHA256:...` fingerprints |
+
+On the server (one command per key type):
 
 ```sh
-ssh-keyscan -p 22 server.example.com >> ~/.ssh/known_hosts     # direct connection
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub
+ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub
 ```
 
-With `proxy_command` or `jump`, `ssh-keyscan` cannot reach the server. Connect once with plain `ssh`, which
-uses your `~/.ssh/config` and asks you to accept the fingerprint (check it with step 3.2 before answering
-`yes`):
+Example output:
+
+```
+256 SHA256:12fs...WCik root@server (ED25519)
+```
+
+Write down each `SHA256:...` value; you compare them in step 3.3.
+
+> 💡 From another computer, send them as `ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'`,
+> one command per line. The text in quotes is run by **your login shell on the server**; if that is fish, a
+> bash loop (`for ...; do ...; done`) fails with `fish: Missing end to balance this for loop`. (nxgans itself
+> is not affected: it always runs its commands with `sh`.)
+
+### 3.2 Save the fingerprint
+
+Pick your case from step 2.5:
+
+**A. Direct connection** (no `ProxyCommand` or `ProxyJump` in `~/.ssh/config`): ask the server for its
+keys and save them, with the same address and port the inventory will use:
+
+```sh
+ssh-keyscan -p 22 server.example.com >> ~/.ssh/known_hosts
+```
+
+**B. Through Cloudflare or a bastion** (`ProxyCommand cloudflared ...` or `ProxyJump ...`): `ssh-keyscan`
+connects straight to the address and cannot pass through the proxy, so it fails or times out. Connect once
+with plain `ssh`, which uses the proxy from `~/.ssh/config`:
 
 ```sh
 ssh myserver true
-ssh-keygen -lF server.example.com      # the entry nxgans will use
 ```
+
+The first time, `ssh` shows the fingerprint and asks before saving it:
+
+```
+ED25519 key fingerprint is SHA256:12fs...WCik.
+Are you sure you want to continue connecting (yes/no/[fingerprint])?
+```
+
+Answer `yes` **only if** that `SHA256:...` is one of the values from step 3.1; otherwise answer `no`. `ssh`
+saves it under the `HostName` (`server.example.com`), the name nxgans uses. If it asks nothing, the server
+was already in the book: check it in step 3.3 anyway. If it then asks for your password, the key from step 2
+is not authorized yet; that is fine, the fingerprint is saved before the login.
 
 One key type is enough: nxgans asks the server for a type it finds in `known_hosts`.
 
-### 3.2 Check that the fingerprints are really your server's
+### 3.3 Compare
 
-The idea is to never write an impostor into your address book. Compare two lists.
-
-**What you just saved:**
+What your address book has now (the same command for A and B):
 
 ```sh
 ssh-keygen -lF server.example.com
 ```
 
-Example output (one line per key type):
+Example output (one line per saved key type):
 
 ```
-3072 SHA256:/Arm...zbDU server.example.com (RSA)
-256 SHA256:11B5...g+Ck server.example.com (ECDSA)
-256 SHA256:12fs...WCik server.example.com (ED25519)
-```
-
-**What the server says it has**, asked through your normal `ssh` connection, which you already trust.
-Run one command per key type:
-
-```sh
-ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub'
-ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub'
-ssh myserver 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+# Host server.example.com found: line 4
+server.example.com ED25519 SHA256:12fs...WCik
 ```
 
 | Result | Means |
 |--------|-------|
-| every `SHA256:...` matches its type | ✅ it is your server; go on |
-| any of them differs | ⛔ stop; remove those lines from `~/.ssh/known_hosts` and find out why |
-
-> 💡 Why not a `for` loop? The text in quotes after `ssh myserver` is not run by your terminal: it is sent
-> to the server and run by **your login shell there**. If that shell is fish, a bash loop
-> (`for ...; do ...; done`) fails with `fish: Missing end to balance this for loop`. One command per
-> line works in any shell. (nxgans itself is not affected: it always runs its commands with `sh`.)
+| every `SHA256:...` matches the value of its type from step 3.1 | ✅ it is your server; go on |
+| any of them differs | ⛔ stop: `ssh-keygen -R server.example.com` removes the entries; find out why before trying again |
+| `ssh-keygen -lF` prints nothing | the name is not in the book; check that you used the `HostName`, not the alias |
 
 ## 4. Find out how sudo works
 
@@ -335,7 +370,7 @@ Where each line comes from:
 | `address`, `port` | the server name and SSH port, as in step 3 |
 | `proxy_command` or `jump` | step 2.5, only when `~/.ssh/config` uses one |
 
-> ⚠️ `address` and `port` **must match** what you used with `ssh-keyscan` in step 3.
+> ⚠️ `address` and `port` **must match** the name and port saved in step 3 (`ssh-keygen -lF <address>`).
 > If they do not, nxgans does not find the fingerprint and refuses the server.
 
 ### 6.2 Grow it: variables and groups
@@ -599,7 +634,7 @@ it was solved.
 
 - **Why:** the quoted command is run by the login shell **on the server**, which was fish. fish does not
   understand bash's `for ...; do ...; done`.
-- **Fix:** one `ssh-keygen -lf` command per key type (step 3.2). This does not affect nxgans, which always
+- **Fix:** one `ssh-keygen -lf` command per key type (step 3.1). This does not affect nxgans, which always
   runs its commands with `sh`.
 
 ### 4. The first `plan`: "no supported package manager"
@@ -648,7 +683,7 @@ it was solved.
 | `ssh` works but nxgans does not connect | the alias uses `ProxyCommand` or `ProxyJump` | add `proxy_command` or `jump` (step 2.5) |
 | `... via proxy_command: ... (proxy_command said: ...)` | the proxy command failed; its own message is in brackets | run that command yourself, e.g. log in to `cloudflared` |
 | `ssh handshake with jump host ...` | the bastion is not in `known_hosts`, or the key is not accepted there | step 3 for the bastion: `ssh-keygen -lF <bastion>` |
-| `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell | one command per line (step 3.2) |
+| `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell | one command per line (step 3.1) |
 | `sudo needs a password on this host` | sudo asks for a password | add `--ask-become-pass` |
 | `the sudo password was rejected` | wrong password | stop and check it (see the faillock warning in step 4) |
 | `no supported package manager found on host` | the distribution has no `apt-get`, `dnf`, `yum`, `zypper`, `pacman` or `apk` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
@@ -667,7 +702,7 @@ Each item has the command that proves it.
 
 - [ ] Key works: `ssh -o BatchMode=yes myserver echo ok` prints `ok`
 - [ ] Proxy copied, if the alias uses `ProxyCommand` or `ProxyJump`: `proxy_command` or `jump` in the inventory
-- [ ] Server trusted: `ssh-keygen -lF <address>` shows a fingerprint that matches the server's
+- [ ] Server trusted: `ssh-keygen -lF <address>` matches the fingerprints you got through another channel (step 3.1)
 - [ ] Sudo known: `ssh myserver 'sudo -n true'` tells you whether to use `--ask-become-pass`
 - [ ] Connection proven: the first `plan` prints `== <host> (<address>)`
 - [ ] Distribution supported for `packages` (`ssh myserver 'cat /etc/os-release'`), or `packages` left out
