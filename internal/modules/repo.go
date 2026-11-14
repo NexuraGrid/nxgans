@@ -15,11 +15,28 @@ import (
 var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	gitRefName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+-]*$`)
+	// sshURL accepts user@host:path and ssh://user@host[:port]/path. Nothing
+	// may start with "-" (it would reach ssh as an option) and no shell
+	// characters are allowed.
+	sshURL = regexp.MustCompile(`^(?:ssh://([A-Za-z0-9_][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9.-]*)(?::[0-9]{1,5})?/|([A-Za-z0-9_][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9.-]*):)[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
 )
 
 // gitEnv runs git without prompting for credentials and only over https, so a
 // URL cannot select a transport that runs commands (ext::, file helpers).
 const gitEnv = "env GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https git"
+
+// RepoSSHHost returns the host of an ssh repository URL and whether the URL
+// is one Repo accepts with a deploy key.
+func RepoSSHHost(url string) (string, bool) {
+	m := sshURL.FindStringSubmatch(url)
+	if m == nil {
+		return "", false
+	}
+	if m[2] != "" {
+		return m[2], true
+	}
+	return m[4], true
+}
 
 // Exit codes of the inspect query.
 const (
@@ -38,20 +55,33 @@ const (
 // the files belong to the application user and git never runs as root inside
 // a directory that user controls (its .git/config could run commands). The
 // parents of Path get the same root-owned check as files. Only https URLs are
-// accepted.
+// accepted for public repositories.
+//
+// A private repository has a Key (kept on the host by its RepoKey resource,
+// planned right before it): git then runs only over ssh with that key and
+// its known host keys. While the key on the host is missing or outdated,
+// plan cannot ask the remote for the ref, so the ref is fetched by name.
 type Repo struct {
 	Path  string
 	URL   string
 	Ref   string
 	Owner string
 	State string
+	Key   *RepoKey // nil for a public repository
 }
 
 func (r Repo) ID() string { return "repo[" + r.Path + "]" }
 
+func (r Repo) git() string {
+	if r.Key == nil {
+		return gitEnv
+	}
+	return "env GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=ssh GIT_SSH_COMMAND=" + q(r.Key.sshCommand()) + " git"
+}
+
 // ownerGit runs git as the owner of the working tree.
 func (r Repo) ownerGit(args string) string {
-	return "runuser -u " + q(r.Owner) + " -- " + gitEnv + " " + args
+	return "runuser -u " + q(r.Owner) + " -- " + r.git() + " " + args
 }
 
 func (r Repo) inTree(args string) string { return r.ownerGit("-C " + q(r.Path) + " " + args) }
@@ -88,9 +118,12 @@ func (r Repo) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 func (r Repo) planClone(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	refspec, sha, err := r.resolve(ctx, t)
 	summary := "clone " + r.URL + " at " + r.Ref + " (" + short(sha) + ")"
-	if err == errGitMissing { // git may be installed by packages in this same apply
+	switch {
+	case err == errGitMissing: // git may be installed by packages in this same apply
 		summary, sha = "clone "+r.URL+" at "+r.Ref+" (git is not installed yet)", "FETCH_HEAD"
-	} else if err != nil {
+	case err == errKeyPending:
+		summary, sha = "clone "+r.URL+" at "+r.Ref+" (deploy key is installed first)", "FETCH_HEAD"
+	case err != nil:
 		return nil, err
 	}
 	cmds := []string{
@@ -117,7 +150,10 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 	}
 	head, url := lines[0], lines[1]
 	refspec, sha, err := r.resolve(ctx, t)
-	if err != nil {
+	pending := err == errKeyPending
+	if pending {
+		sha = "FETCH_HEAD"
+	} else if err != nil {
 		return nil, err
 	}
 	var cmds, summaries []string
@@ -125,7 +161,11 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		cmds = append(cmds, r.inTree("remote set-url origin "+q(r.URL)))
 		summaries = append(summaries, "set origin "+url+" -> "+r.URL)
 	}
-	if head != sha {
+	switch {
+	case pending:
+		cmds = append(cmds, r.checkout(refspec, sha)...)
+		summaries = append(summaries, "update "+short(head)+" -> "+r.Ref+" (deploy key is installed first)")
+	case head != sha:
 		cmds = append(cmds, r.checkout(refspec, sha)...)
 		summaries = append(summaries, "update "+short(head)+" -> "+short(sha)+" ("+r.Ref+")")
 	}
@@ -142,7 +182,10 @@ func (r Repo) checkout(refspec, target string) []string {
 	}
 }
 
-var errGitMissing = errors.New("git is not installed")
+var (
+	errGitMissing = errors.New("git is not installed")
+	errKeyPending = errors.New("deploy key is not installed yet")
+)
 
 // resolve returns what to fetch and the commit it points to. A commit hash
 // needs no network; a tag (peeled to its commit) wins over a branch with the
@@ -152,8 +195,17 @@ func (r Repo) resolve(ctx context.Context, t ports.Transport) (refspec, sha stri
 	if commitHash.MatchString(r.Ref) {
 		return r.Ref, r.Ref, nil
 	}
+	if r.Key != nil {
+		current, err := r.Key.current(ctx, t)
+		if err != nil {
+			return "", "", err
+		}
+		if !current {
+			return r.Ref, "", errKeyPending
+		}
+	}
 	tag, peeled, branch := "refs/tags/"+r.Ref, "refs/tags/"+r.Ref+"^{}", "refs/heads/"+r.Ref
-	cmd := gitEnv + " ls-remote -- " + q(r.URL) + " " + q(tag) + " " + q(peeled) + " " + q(branch)
+	cmd := r.git() + " ls-remote -- " + q(r.URL) + " " + q(tag) + " " + q(peeled) + " " + q(branch)
 	out, err := run(ctx, t, cmd, 127)
 	if err != nil {
 		return "", "", fmt.Errorf("%s: cannot resolve ref %q: %w", r.ID(), r.Ref, err)
@@ -202,8 +254,17 @@ func (r Repo) validate() error {
 	if state == StateAbsent {
 		return fmt.Errorf("%s: state absent is not supported yet", r.ID())
 	}
-	if !httpsURL.MatchString(r.URL) {
+	_, isSSH := RepoSSHHost(r.URL)
+	switch {
+	case r.Key != nil && !isSSH:
+		return fmt.Errorf("%s: url must be ssh (git@host:org/app.git or ssh://git@host/org/app.git) when deploy_key is set", r.ID())
+	case r.Key == nil && isSSH:
+		return fmt.Errorf("%s: ssh urls need deploy_key (a public repo uses its https:// url)", r.ID())
+	case r.Key == nil && !httpsURL.MatchString(r.URL):
 		return fmt.Errorf("%s: url must be an https:// URL without spaces or quotes", r.ID())
+	}
+	if r.Key != nil && (r.Key.Repo != r.Path || r.Key.Owner != r.Owner) {
+		return fmt.Errorf("%s: deploy key belongs to another repo or owner", r.ID())
 	}
 	if r.Ref == "" {
 		return fmt.Errorf("%s: ref is required (a tag, a branch or a full commit hash)", r.ID())

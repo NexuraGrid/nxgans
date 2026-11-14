@@ -2,6 +2,7 @@ package yaml_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -57,7 +58,7 @@ sudoers:
 	for _, r := range res {
 		ids = append(ids, r.ID())
 	}
-	want := []string{"group[docker]", "user[juan]", "membership[docker]", "repo[/var/www/app]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
+	want := []string{"group[docker]", "user[juan]", "membership[docker]", "repo-key[/var/www/app]", "repo[/var/www/app]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
 	if len(ids) != len(want) {
 		t.Fatalf("got %v, want %v", ids, want)
 	}
@@ -66,10 +67,10 @@ sudoers:
 			t.Fatalf("got %v, want %v", ids, want)
 		}
 	}
-	if r := res[3].(modules.Repo); r.URL != "https://github.com/acme/app.git" || r.Ref != "v1.0.0" || r.Owner != "juan" {
+	if r := res[4].(modules.Repo); r.URL != "https://github.com/acme/app.git" || r.Ref != "v1.0.0" || r.Owner != "juan" {
 		t.Fatalf("got %+v", r)
 	}
-	if f := res[4].(modules.File); f.Mode != "0640" {
+	if f := res[5].(modules.File); f.Mode != "0640" {
 		t.Fatalf("unquoted octal mode must be kept as written, got %q", f.Mode)
 	}
 }
@@ -510,5 +511,89 @@ func TestLoadStateFilesDirectoryState(t *testing.T) {
 	}
 	if f := res[0].(modules.File); f.State != "directory" || f.Mode != "0755" {
 		t.Fatalf("fields not loaded: %+v", f)
+	}
+}
+
+const deployKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----"
+
+func TestLoadStatePrivateGitHubRepoUsesItsDeployKey(t *testing.T) {
+	p := write(t, "repos:\n  - path: /srv/app\n    url: git@github.com:acme/app.git\n    ref: main\n    owner: deploy\n    deploy_key: github.app\n")
+
+	res, err := nxyaml.LoadState(p, fakeSecrets{"github.app": deployKey}, templating.Host{})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].ID() != "repo-key[/srv/app]" || res[1].ID() != "repo[/srv/app]" {
+		t.Fatalf("got %v", res)
+	}
+	k := res[0].(modules.RepoKey)
+	if string(k.Key) != deployKey+"\n" || string(k.KnownHosts) != modules.GitHubKnownHosts || k.Owner != "deploy" {
+		t.Fatalf("got %+v", k)
+	}
+	if r := res[1].(modules.Repo); r.Key == nil || !reflect.DeepEqual(*r.Key, k) {
+		t.Fatalf("repo does not use its key: %+v", r)
+	}
+}
+
+func TestLoadStatePrivateRepoReadsKnownHostsFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "known_hosts"), []byte("[git.acme.test]:2222 ssh-ed25519 AAAA\n"), 0o600)
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte("repos:\n  - path: /srv/app\n    url: ssh://git@git.acme.test:2222/acme/app.git\n    ref: main\n    owner: deploy\n    deploy_key: acme.app\n    known_hosts: known_hosts\n"), 0o600)
+
+	res, err := nxyaml.LoadState(state, fakeSecrets{"acme.app": deployKey + "\n"}, templating.Host{})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := res[0].(modules.RepoKey); string(k.KnownHosts) != "[git.acme.test]:2222 ssh-ed25519 AAAA\n" || string(k.Key) != deployKey+"\n" {
+		t.Fatalf("got %+v", k)
+	}
+}
+
+func TestLoadStatePublicRepoGetsKeyCleanup(t *testing.T) {
+	p := write(t, "repos:\n  - path: /srv/app\n    url: https://github.com/acme/app.git\n    ref: main\n    owner: deploy\n")
+
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+
+	if err != nil || len(res) != 2 {
+		t.Fatalf("got %v err=%v", res, err)
+	}
+	if k := res[0].(modules.RepoKey); k.Key != nil || k.Repo != "/srv/app" {
+		t.Fatalf("got %+v", k)
+	}
+	if r := res[1].(modules.Repo); r.Key != nil {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestLoadStatePrivateRepoErrors(t *testing.T) {
+	repo := "repos:\n  - path: /srv/app\n    url: %s\n    ref: main\n    owner: deploy\n    deploy_key: acme.app\n"
+	cases := []struct {
+		name, url string
+		secrets   ports.Secrets
+		want      string
+	}{
+		{"no secrets file", "git@github.com:acme/app.git", nil, "deploy_key needs a secrets file (use --secrets)"},
+		{"missing secret", "git@github.com:acme/app.git", fakeSecrets{}, `deploy_key "acme.app": secret not found`},
+		{"https url", "https://github.com/acme/app.git", fakeSecrets{"acme.app": deployKey}, "url must be ssh"},
+		{"unknown host", "git@git.acme.test:acme/app.git", fakeSecrets{"acme.app": deployKey}, "known_hosts is required for git.acme.test"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := write(t, fmt.Sprintf(repo, c.url))
+			_, err := nxyaml.LoadState(p, c.secrets, templating.Host{})
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "b3BlbnNzaC1rZXktdjE") {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestCheckStateAcceptsDeployKeyWithoutSecrets(t *testing.T) {
+	p := write(t, "repos:\n  - path: /srv/app\n    url: git@github.com:acme/app.git\n    ref: main\n    owner: deploy\n    deploy_key: acme.app\n")
+	if err := nxyaml.CheckState(p); err != nil {
+		t.Fatal(err)
 	}
 }

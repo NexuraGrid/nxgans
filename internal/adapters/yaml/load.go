@@ -176,11 +176,13 @@ type stateFile struct {
 		Groups []string `yaml:"groups"`
 	} `yaml:"users"`
 	Repos []struct {
-		Path  string `yaml:"path"`
-		URL   string `yaml:"url"`
-		Ref   string `yaml:"ref"`
-		Owner string `yaml:"owner"`
-		State string `yaml:"state"`
+		Path       string `yaml:"path"`
+		URL        string `yaml:"url"`
+		Ref        string `yaml:"ref"`
+		Owner      string `yaml:"owner"`
+		State      string `yaml:"state"`
+		DeployKey  string `yaml:"deploy_key"`  // secret key of the private key
+		KnownHosts string `yaml:"known_hosts"` // file relative to the state file
 	} `yaml:"repos"`
 	Files []struct {
 		Path  string `yaml:"path"`
@@ -304,7 +306,19 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
 	}
 	for _, r := range f.Repos {
-		repos = append(repos, modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State})
+		repo := modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State}
+		key := modules.RepoKey{Repo: r.Path, Owner: r.Owner}
+		if r.DeployKey != "" {
+			var err error
+			if key.Key, key.KnownHosts, err = repoKey(path, r.Path, r.URL, r.DeployKey, r.KnownHosts, secrets, render); err != nil {
+				return nil, err
+			}
+			repo.Key = &key
+		} else if r.KnownHosts != "" {
+			return nil, fmt.Errorf("%s: repo %s: known_hosts is only used with deploy_key", path, r.Path)
+		}
+		// The key goes first: it is installed before the repo plans again.
+		repos = append(repos, key, repo)
 	}
 	for _, x := range f.Files {
 		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})
@@ -404,6 +418,40 @@ func checkDuplicates(path string, f stateFile) error {
 		}
 	}
 	return nil
+}
+
+// repoKey reads the deploy key of a private repo from the secrets and its
+// host keys from knownHosts (relative to the state file), or GitHub's
+// published keys for github.com. Without render (CheckState) the secret is
+// not read. Errors never include the key.
+func repoKey(state, repo, url, secret, knownHosts string, secrets ports.Secrets, render bool) (key, hosts []byte, err error) {
+	where := fmt.Sprintf("%s: repo %s", state, repo)
+	if _, ok := modules.RepoSSHHost(url); !ok {
+		return nil, nil, fmt.Errorf("%s: url must be ssh (git@host:org/app.git or ssh://git@host/org/app.git) when deploy_key is set", where)
+	}
+	if knownHosts != "" {
+		if hosts, err = os.ReadFile(relativeTo(state, knownHosts)); err != nil {
+			return nil, nil, fmt.Errorf("%s: known_hosts: %w", where, err)
+		}
+	} else if host, ok := modules.RepoSSHHost(url); ok && host == "github.com" {
+		hosts = []byte(modules.GitHubKnownHosts)
+	} else if ok {
+		return nil, nil, fmt.Errorf("%s: known_hosts is required for %s (a file with its ssh host keys, e.g. from ssh-keyscan checked against the provider)", where, host)
+	}
+	if !render {
+		return []byte{}, hosts, nil
+	}
+	if secrets == nil {
+		return nil, nil, fmt.Errorf("%s: deploy_key needs a secrets file (use --secrets)", where)
+	}
+	value, err := secrets.Secret(context.Background(), secret)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: deploy_key %q: %w", where, secret, err)
+	}
+	if !strings.HasSuffix(value, "\n") { // ssh rejects a key without its final newline
+		value += "\n"
+	}
+	return []byte(value), hosts, nil
 }
 
 // relativeTo resolves p against the directory of the file base.

@@ -220,3 +220,98 @@ func TestRepoInvalidFieldsAreRejected(t *testing.T) {
 		}
 	}
 }
+
+const privURL = "git@github.com:acme/shop.git"
+
+func privGit() string {
+	dir := shopKeyDir()
+	return "env GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=ssh GIT_SSH_COMMAND='ssh -F /dev/null -i " + dir +
+		"/deploy_key -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" +
+		dir + "/known_hosts -o GlobalKnownHostsFile=/dev/null' git"
+}
+
+func privRepo() modules.Repo {
+	k := shopKey
+	return modules.Repo{Path: "/srv/shop", URL: privURL, Ref: "main", Owner: "deploy", Key: &k}
+}
+
+func privCloneCmds(refspec, target string) []string {
+	g := "runuser -u 'deploy' -- " + privGit()
+	return []string{
+		"mkdir -p -- '/srv'",
+		"mkdir -m 0755 -- '/srv/shop'",
+		"chown -h 'deploy' -- '/srv/shop'",
+		g + " init -q -- '/srv/shop'",
+		g + " -C '/srv/shop' remote add origin '" + privURL + "'",
+		g + " -C '/srv/shop' fetch -q --depth 1 origin '" + refspec + "'",
+		g + " -C '/srv/shop' checkout -q --detach '" + target + "'",
+	}
+}
+
+func TestPrivateRepoIsClonedWithItsDeployKey(t *testing.T) {
+	ls := privGit() + " ls-remote -- '" + privURL + "' 'refs/tags/main' 'refs/tags/main^{}' 'refs/heads/main'"
+	fake := porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 4}).On(shopParents, safeParent).
+		On(keyInspect(shopKeyDir()), keyInstalled()).On(ls, ports.Output{Stdout: shaA + "\trefs/heads/main\n"})
+
+	changes, err := privRepo().Plan(context.Background(), fake)
+
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, privCloneCmds("refs/heads/main", shaA)) ||
+		changes[0].Summary != "clone "+privURL+" at main (aaaaaaaaaaaa)" {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestPrivateRepoWithoutKeyOnHostFetchesTheRefByName(t *testing.T) {
+	fake := porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 4}).On(shopParents, safeParent).
+		On(keyInspect(shopKeyDir()), ports.Output{Stdout: "missing\nmissing\nmissing\nmissing\nmissing\n"})
+
+	changes, err := privRepo().Plan(context.Background(), fake)
+
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, privCloneCmds("main", "FETCH_HEAD")) ||
+		changes[0].Summary != "clone "+privURL+" at main (deploy key is installed first)" {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestPrivateRepoUpdateWithOutdatedKeyOnHost(t *testing.T) {
+	g := "runuser -u 'deploy' -- " + privGit()
+	read := `head=$(` + g + ` -C '/srv/shop' rev-parse --verify -q 'HEAD^{commit}') || head=; url=$(` + g + ` -C '/srv/shop' config --get remote.origin.url) || url=; printf '%s\n%s\n' "$head" "$url"`
+	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
+		On(read, ports.Output{Stdout: shaA + "\n" + privURL + "\n"}).
+		On(keyInspect(shopKeyDir()), ports.Output{Stdout: strings.Replace(keyInstalled().Stdout, hexSum(testKey), hexSum("old"), 1)})
+
+	changes, err := privRepo().Plan(context.Background(), fake)
+
+	want := []string{g + " -C '/srv/shop' fetch -q --depth 1 origin 'main'", g + " -C '/srv/shop' checkout -q --detach 'FETCH_HEAD'"}
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, want) ||
+		changes[0].Summary != "update aaaaaaaaaaaa -> main (deploy key is installed first)" {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestPrivateRepoURLRules(t *testing.T) {
+	k := shopKey
+	cases := map[string]modules.Repo{
+		"url must be ssh":           {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "deploy", Key: &k},
+		"ssh urls need deploy_key":  {Path: "/srv/shop", URL: privURL, Ref: "main", Owner: "deploy"},
+		"url must be ssh (git@host": {Path: "/srv/shop", URL: "git@-oProxyCommand=touch:x", Ref: "main", Owner: "deploy", Key: &k},
+		"url must be ssh (git@":     {Path: "/srv/shop", URL: "ssh://git@host/-x 'y'", Ref: "main", Owner: "deploy", Key: &k},
+	}
+	for want, r := range cases {
+		fake := porttest.NewFake()
+		if _, err := r.Plan(context.Background(), fake); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%q: got %v, want %q", r.URL, err, want)
+		}
+		if len(fake.Ran) != 0 {
+			t.Fatalf("ran %q before validating", fake.Ran)
+		}
+	}
+	for _, ok := range []string{"git@github.com:acme/shop.git", "ssh://git@git.acme.test:2222/acme/shop.git"} {
+		if host, valid := modules.RepoSSHHost(ok); !valid || host == "" {
+			t.Fatalf("%q: got %q %v", ok, host, valid)
+		}
+	}
+	if host, _ := modules.RepoSSHHost("git@github.com:acme/shop.git"); host != "github.com" {
+		t.Fatalf("got %q", host)
+	}
+}
