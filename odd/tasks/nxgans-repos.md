@@ -1,6 +1,6 @@
 # nxgans repos: clone a project from git and configure it
 
-Objective: a `repos` section that clones or updates a git repository on the host at a chosen tag, commit or branch, so templates (`.htaccess`, `.env`, `.yaml`, ...) and containers configure it in the same `apply`. Branch: `feat/repos-module`. Delivery: ask-on-risk. Test runner: `go test ./...`.
+Objective: a `repos` section that clones or updates a git repository on the host at a chosen tag, commit or branch, so templates (`.htaccess`, `.env`, `.yaml`, ...) and containers configure it in the same `apply`. Branch: `feat/repos-module`. Delivery: ask-on-risk, chain strategy stacked-to-main (each slice PR targets main, merged in order). Test runner: `go test ./...`.
 
 ## Specs
 
@@ -39,7 +39,7 @@ Objective: a `repos` section that clones or updates a git repository on the host
 
 ## Tasks
 
-- [x] T1 (S1, S1a-c, S3, S3a-b) `modules.Repo` for public repos: clone, update to tag/commit/branch, owner, parent checks, ordering in the loader, docs — inline; tests `internal/modules/repo_test.go`, loader order/duplicate tests; commit: see L5
+- [x] T1 (S1, S1a-c, S3, S3a-b) `modules.Repo` for public repos: clone, update to tag/commit/branch, owner, parent checks, ordering in the loader, docs — inline; tests `internal/modules/repo_test.go`, loader order/duplicate tests; commit: cbd9281
 - [ ] T2 (S2, S2a, D1) private repos per D1, host key verification for the git host — inline, high risk (credentials) → independent verifier
 - [ ] T3 (S4, S4a, D2) generated files inside the working tree per D2 — inline
 - [ ] T4 (S5, D3) host edits detection and refusal — inline
@@ -55,3 +55,5 @@ Route evidence: sequential units, no parallel writers yet → inline.
 - L3: context: today no module clones repos or runs arbitrary commands (modules: packages, appimages, groups, users, files, sudoers, templates, containers, compose); compose uploads only compose.yaml. Next step: user decides D1-D4, then T1.
 - L4 (2026-11-13, user): D1 = deploy key as encrypted secret; D2 = `.git/info/exclude`; D3 = refuse, no override; D4 = delete the directory ("Ok me aprece bien el 1"), plus the ignored-files guard ("ok me parece bien").
 - L5 (2026-11-13): T1 done. RED: `modules.Repo` undefined; GREEN: `go test ./...` passes. Real git check against a public GitHub repo: clone by branch, fetch by commit hash, checkout detached, and `GIT_ALLOW_PROTOCOL=https` rejects `ext::`. Changes to S1a: `group` dropped (git creates files with the owner's primary group; no clear meaning yet); `ref` and `owner` are required; `state: absent` errors until T5. Plan without git installed (it may come from `packages` in the same apply) still shows the clone; apply re-plans with git present. Needs root on the host (`runuser`). Next: T2 (private repos, D1).
+- L6 (2026-11-13): T1 commit cbd9281. Native assess (untracked `.atl/` excluded): medium, `under_budget`, no review yet; the slice stays pending. Running count 529 authored lines (> ~400): ask-on-risk asks the chain strategy before the next commit.
+- L7 (2026-11-13, user): chain strategy "1" = stacked-to-main. Slice 1 = T1 (commits 2996876..cbd9281) on `feat/repos-module`; T2 starts on a new branch from it.
