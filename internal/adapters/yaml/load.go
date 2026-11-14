@@ -29,8 +29,12 @@ type Host struct {
 	Become         bool              `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
 	Groups         []string          `yaml:"groups"`
+	ProxyCommand   string            `yaml:"proxy_command"`
+	Jump           string            `yaml:"jump"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
+	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
+	SSHPassword string `yaml:"-"`
 }
 
 type hostDefaults struct {
@@ -40,6 +44,8 @@ type hostDefaults struct {
 	KnownHostsFile string            `yaml:"known_hosts"`
 	Become         *bool             `yaml:"become"`
 	Vars           map[string]string `yaml:"vars"`
+	ProxyCommand   *string           `yaml:"proxy_command"`
+	Jump           *string           `yaml:"jump"`
 }
 
 type inventoryFile struct {
@@ -57,6 +63,8 @@ type inventoryFile struct {
 		Become         *bool             `yaml:"become"`
 		Vars           map[string]string `yaml:"vars"`
 		Groups         []string          `yaml:"groups"`
+		ProxyCommand   *string           `yaml:"proxy_command"`
+		Jump           *string           `yaml:"jump"`
 	} `yaml:"hosts"`
 }
 
@@ -111,6 +119,20 @@ func LoadInventory(path string) ([]Host, error) {
 			out.Vars[k] = v
 		}
 		out.Groups = append([]string{}, h.Groups...)
+		route := [2]*string{d.ProxyCommand, d.Jump}
+		if h.ProxyCommand != nil || h.Jump != nil { // a host route replaces the default one
+			route = [2]*string{h.ProxyCommand, h.Jump}
+		}
+		out.ProxyCommand, out.Jump = deref(route[0]), deref(route[1])
+		if out.ProxyCommand == "none" {
+			out.ProxyCommand = ""
+		}
+		if out.Jump == "none" {
+			out.Jump = ""
+		}
+		if out.ProxyCommand != "" && out.Jump != "" {
+			return nil, fmt.Errorf("%s: host %s: set either proxy_command or jump, not both", path, h.Name)
+		}
 		switch {
 		case h.Become != nil:
 			out.Become = *h.Become
@@ -132,7 +154,15 @@ type stateFile struct {
 		Name    string `yaml:"name"`
 		State   string `yaml:"state"`
 		Version string `yaml:"version"`
+		Manager string `yaml:"manager"` // "" or "system" (detected per host), or "flatpak"
+		Remote  string `yaml:"remote"`  // flatpak only
 	} `yaml:"packages"`
+	AppImages []struct {
+		Name   string `yaml:"name"`
+		State  string `yaml:"state"`
+		URL    string `yaml:"url"`
+		SHA256 string `yaml:"sha256"`
+	} `yaml:"appimages"`
 	Groups []struct {
 		Name       string   `yaml:"name"`
 		State      string   `yaml:"state"`
@@ -150,6 +180,7 @@ type stateFile struct {
 		Owner string `yaml:"owner"`
 		Group string `yaml:"group"`
 		Mode  string `yaml:"mode"`
+		State string `yaml:"state"`
 	} `yaml:"files"`
 	Sudoers []struct {
 		Name     string   `yaml:"name"`
@@ -186,7 +217,9 @@ type stateFile struct {
 }
 
 // LoadState reads the desired state and returns resources in a safe order:
-// packages (installing one may create users and groups), groups to create,
+// packages (installing one may create users and groups), flatpak apps (flatpak
+// itself may be one of those packages), AppImages (curl or wget may be one
+// too), groups to create,
 // users, group memberships, files, templates, sudo rules, containers, compose stacks, and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
@@ -211,7 +244,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
-	var packages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, appimages, created, memberships, removed, users, files, templates, sudoers, containers, stacks []ports.Resource
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -229,7 +262,24 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		templates = append(templates, modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src})
 	}
 	for _, p := range f.Packages {
-		packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+		switch p.Manager {
+		case "", "system":
+			if p.Remote != "" {
+				return nil, fmt.Errorf("%s: package %q: remote is only valid with manager: flatpak", path, p.Name)
+			}
+			packages = append(packages, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+		case "flatpak":
+			if p.Version != "" {
+				return nil, fmt.Errorf("%s: package %q: version is not supported with manager: flatpak", path, p.Name)
+			}
+			// Flatpaks go right after system packages, which may install flatpak itself.
+			flatpaks = append(flatpaks, modules.Flatpak{Name: p.Name, State: p.State, Remote: p.Remote})
+		default:
+			return nil, fmt.Errorf("%s: package %q: unknown manager %q (want system or flatpak)", path, p.Name, p.Manager)
+		}
+	}
+	for _, a := range f.AppImages {
+		appimages = append(appimages, modules.AppImage{Name: a.Name, State: a.State, URL: a.URL, SHA256: a.SHA256})
 	}
 	for _, g := range f.Groups {
 		grp := modules.Group{Name: g.Name, State: g.State}
@@ -246,7 +296,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
 	}
 	for _, x := range f.Files {
-		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode})
+		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})
 	}
 	for _, s := range f.Sudoers {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
@@ -270,7 +320,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, files, templates, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -289,7 +339,16 @@ func checkDuplicates(path string, f stateFile) error {
 		return nil
 	}
 	for _, p := range f.Packages {
-		if err := check("package", p.Name); err != nil {
+		kind := "package"
+		if p.Manager == "flatpak" {
+			kind = "flatpak"
+		}
+		if err := check(kind, p.Name); err != nil {
+			return err
+		}
+	}
+	for _, a := range f.AppImages {
+		if err := check("appimage", a.Name); err != nil {
 			return err
 		}
 	}
@@ -377,4 +436,11 @@ func firstStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

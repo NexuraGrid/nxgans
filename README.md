@@ -24,6 +24,7 @@ go build -o nxgans ./cmd/nxgans
 | `--secrets <file>` | Secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
 | `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
 | `--host <name>` | Run only against one inventory host |
+| `--ask-ssh-pass` | Prompt once for an SSH login password used for every selected host (or set `NXGANS_SSH_PASS`). A fallback for servers without your key yet; the key is still tried first |
 | `--ask-become-pass` | Prompt once for the sudo password of hosts with `become: true` (or set `NXGANS_BECOME_PASS`). Checked once per host before anything runs |
 | `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
 | `-v` | Print the shell commands of each change |
@@ -50,6 +51,12 @@ hosts:
     port: 22
     groups: [web]
     vars: {server_name: web1.example.com}   # overrides group and default vars
+  - name: home
+    address: ssh.example.com
+    proxy_command: cloudflared access ssh --hostname %h   # like ProxyCommand in ~/.ssh/config
+  - name: db1
+    address: 10.0.1.7
+    jump: ops@bastion.example.com:22                      # like ssh -J / ProxyJump
 ```
 
 Variable precedence (later wins): `defaults.vars`, the vars of each group in the order the host lists them,
@@ -62,8 +69,25 @@ The password is read by the remote shell from stdin and never appears on a comma
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);
 to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
 
+SSH login uses the inventory `key`. For a new server where the key is not installed yet, `--ask-ssh-pass` (or
+`NXGANS_SSH_PASS`) adds a password, offered after the key through `password` and `keyboard-interactive` auth, also
+to a `jump` host. When the key file is missing or unusable, only the password is used. Keys remain the preferred
+method: use the password to bootstrap (for example a state that installs your key), then drop it. The password
+never appears on a command line, in output or in files, and host keys are still verified.
+
 Host keys are always verified against `known_hosts`. Add a new server first with
-`ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint).
+`ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint). nxgans asks the server for a key type
+listed there, so one key type per host is enough (files with `@cert-authority` lines keep the default list, so
+host certificates keep working).
+
+`proxy_command` (in `defaults` or per host) runs locally with `sh`, like OpenSSH's `ProxyCommand`: `%h`, `%p`
+and `%r` become the address, port and user, `%%` is a `%`. `jump: [user@]host[:port]` goes through a bastion
+like `ssh -J`, with the same key and `known_hosts` (the bastion's key must be there too). Like OpenSSH, an address or
+user with shell characters is refused when `%h` or `%r` would put it in the command, and the whole command
+(children included) is stopped when the connection ends. A host's own
+`proxy_command` or `jump` replaces the default one, and `none` turns the default off. Host keys are verified
+the same way through both, against `address`; behind a proxy, add the entry with a first `ssh <alias>`, since
+`ssh-keyscan` cannot reach it.
 
 ## Desired state
 
@@ -71,10 +95,11 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 
 | Section | Fields | Notes |
 |---------|--------|-------|
-| `packages` | `name`, `state`, `version` | The package manager is detected per host: apt-get (Debian/Ubuntu), dnf or yum (RHEL family). `version` pins an exact version (`1.22.1-9` for apt; `1.20.1` or `1.20.1-14.el9` for rpm). apt lists are refreshed only when an install fails. `absent` removes the package (config files are kept with apt). |
+| `packages` | `name`, `state`, `version`, `manager`, `remote` | With `manager: flatpak` the entry is a system-wide Flatpak app (`name` is its ID, e.g. `org.mozilla.firefox`) installed from `remote` (default `flathub`, added when missing; other remotes must already exist); `version` is refused, and Flatpak apps run right after system packages, so list `flatpak` itself there. Otherwise (`manager` omitted or `system`) the package manager is detected per host: apt-get (Debian/Ubuntu), dnf or yum (RHEL family), zypper (openSUSE), pacman (Arch, CachyOS) or apk (Alpine). `version` pins an exact version (`1.22.1-9` for apt; `1.20.1` or `1.20.1-14.el9` for dnf, yum and zypper); pacman and apk only install the repository version, so `version` is refused there. apt lists are refreshed only when an install fails; pacman never refreshes alone (that would be a partial upgrade), so keep the host up to date with `pacman -Syu`. `absent` removes the package (config files are kept with apt). |
+| `appimages` | `name`, `state`, `url`, `sha256` | Downloads a single-file app to `/opt/appimages/<name>.AppImage` (mode 0755) with curl or wget. `url` must be `https://` and `sha256` is required: the file goes to a temporary file, is checked, and only then replaces the installed one, so a wrong hash changes nothing. `/opt/appimages` must be owned by root and not writable by others. A different hash on the host means the file is replaced; `absent` deletes it. Runs after `packages`, so curl can be installed in the same apply. |
 | `groups` | `name`, `state`, `members`, `not_members` | Users listed in neither set are left untouched. |
 | `users` | `name`, `state`, `shell`, `groups` | `groups` are added, never removed; use `not_members` on the group to remove. `absent` runs `userdel` and keeps the home directory. |
-| `files` | `path`, `owner`, `group`, `mode` | Manages existing files and directories only. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |
+| `files` | `path`, `owner`, `group`, `mode`, `state` | Manages existing files and directories. With `state: directory` the directory is created when missing (missing parents too, like `mkdir -p`; with `become` they belong to root, mode 0755) and a path that exists but is not a directory is an error. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are not root-owned and root-writable only (otherwise a user could swap the file for a symlink). |
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
 | `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`. A path can be managed by `files` or `templates`, not both. |

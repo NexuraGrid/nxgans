@@ -1,7 +1,7 @@
 # Try nxgans on your own server
 
 A step-by-step guide to run the demo in [`examples/demo-server/`](../examples/demo-server/) against a real
-server (written for `sshhouse`: CachyOS, fish login shell, sudo with password, SSH behind a Cloudflare tunnel).
+server (written for `sshhouse`: CachyOS, fish login shell, sudo with password, SSH behind Cloudflare Access).
 
 `sshhouse` is the SSH alias of the server in `~/.ssh/config`. If your alias has another name
 (for example `nexuragrid`), use it in every `ssh` and `ssh-copy-id` command below.
@@ -32,13 +32,13 @@ ssh-copy-id -i ~/.ssh/id_ed25519.pub sshhouse
 ssh -o PasswordAuthentication=no sshhouse true && echo "key login works"
 ```
 
-### 1.2 Open a local tunnel to the server
+### 1.2 Reach the server through Cloudflare
 
-nxgans connects over plain TCP and does not run `ProxyCommand` yet (it is in the ROADMAP).
-Your server is reached through Cloudflare, so open a local tunnel in **another terminal** and leave it running:
+Your server is reached through Cloudflare. The demo inventory already has the same line as your
+`~/.ssh/config`, so nxgans runs `cloudflared` itself and no tunnel is needed:
 
-```sh
-cloudflared access tcp --hostname sshhouse.nexuragrid.com --url 127.0.0.1:2222
+```yaml
+proxy_command: cloudflared access ssh --hostname %h
 ```
 
 ### 1.3 Trust the server's host key
@@ -46,17 +46,14 @@ cloudflared access tcp --hostname sshhouse.nexuragrid.com --url 127.0.0.1:2222
 nxgans always verifies the server identity against `~/.ssh/known_hosts`:
 
 ```sh
-ssh-keyscan -p 2222 127.0.0.1 >> ~/.ssh/known_hosts
+ssh sshhouse true                                   # accept the fingerprint once, if asked
+ssh-keygen -lF sshhouse.nexuragrid.com              # the entry nxgans will use
 ```
 
-### 1.4 Create the demo directory (once)
+### 1.4 The demo directory
 
-nxgans does not create directories yet (ROADMAP), so create the parent once. It must be owned by root
-(nxgans refuses to write under directories other users can modify):
-
-```sh
-ssh -t sshhouse sudo mkdir -p /srv/nxgans-demo/www
-```
+Nothing to do: `state.yaml` has a `files` entry with `state: directory`, so nxgans creates
+`/srv/nxgans-demo/www` (owned by root) before writing the page into it.
 
 ## 2. Secrets: keep them encrypted in the repo
 
@@ -75,7 +72,7 @@ rm demo.secrets.yaml                                 # only the .age file stays
 
 ## 3. Run the demo
 
-Run these from `examples/demo-server/`, with the tunnel open:
+Run these from `examples/demo-server/`:
 
 ```sh
 ../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass -v  # read it: group, 2 templates, 1 container
@@ -136,8 +133,4 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 
 | Limit | Workaround |
 |---|---|
-| No `ProxyCommand` support | local `cloudflared access tcp` tunnel (step 1.2) |
-| No pacman support in `packages` | install packages by hand for now |
-| No directory creation | `sudo mkdir -p` once (step 1.4) |
-| Login with SSH key only | `ssh-copy-id` (step 1.1) |
 | `ssh-copy-id` or `sudo` cannot ask for a password from an agent or a non-interactive shell | run them in a normal terminal |

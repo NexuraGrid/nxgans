@@ -16,7 +16,8 @@ var octalMode = regexp.MustCompile(`^[0-7]{3,4}$`)
 
 // File manages ownership and permissions of an existing file or directory, such
 // as an application's .env or an Apache .htaccess. Empty fields are left
-// untouched. It never creates files.
+// untouched. It never creates files; with State "directory" it creates the
+// directory (and missing parents, like mkdir -p) when it does not exist.
 //
 // Symlink safety: the path itself must not be a symlink, chown/chgrp use -h, and
 // every parent directory must be root-owned and writable only by root. Without
@@ -28,13 +29,20 @@ type File struct {
 	Owner string
 	Group string
 	Mode  string // octal, e.g. "0640"
+	State string // "" (must exist) or "directory" (created when missing)
 }
+
+// StateDirectory makes a files entry create its directory when missing.
+const StateDirectory = "directory"
 
 func (f File) ID() string { return "file[" + f.Path + "]" }
 
 func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := f.validate(); err != nil {
 		return nil, err
+	}
+	if f.State == StateDirectory {
+		return f.planDirectory(ctx, t)
 	}
 	out, err := run(ctx, t, "stat -c '%f:%U:%G:%a' -- "+q(f.Path))
 	if err != nil {
@@ -51,7 +59,53 @@ func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 	if err := f.checkParents(ctx, t); err != nil {
 		return nil, err
 	}
+	return f.attrChanges(owner, group, mode), nil
+}
 
+// planDirectory creates the directory when it is missing, then sets its
+// owner, group and mode. Existing parents get the same safety check as files;
+// parents that mkdir -p creates belong to the user running the commands.
+func (f File) planDirectory(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	query := "p=" + q(f.Path) + `; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%f:%U:%G:%a' -- "$p"; else exit 4; fi`
+	out, err := run(ctx, t, query, 4)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot inspect directory: %w", f.ID(), err)
+	}
+	if out.ExitCode == 0 {
+		fields := strings.Split(strings.TrimSpace(out.Stdout), ":")
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("%s: unexpected stat output %q", f.ID(), out.Stdout)
+		}
+		if kind := fileType(fields[0]); kind != "directory" {
+			return nil, fmt.Errorf("%s: exists and is not a directory (%s)", f.ID(), kind)
+		}
+		if err := f.checkExistingParents(ctx, t); err != nil {
+			return nil, err
+		}
+		return f.attrChanges(fields[1], fields[2], fields[3]), nil
+	}
+
+	if err := f.checkExistingParents(ctx, t); err != nil {
+		return nil, err
+	}
+	mkdir := "mkdir -p -- " + q(f.Path)
+	if f.Mode != "" {
+		mkdir = "mkdir -p -m " + normalizeMode(f.Mode) + " -- " + q(f.Path)
+	}
+	cmds := []string{mkdir}
+	switch {
+	case f.Owner != "" && f.Group != "":
+		cmds = append(cmds, "chown -h "+q(f.Owner)+":"+q(f.Group)+" -- "+q(f.Path))
+	case f.Owner != "":
+		cmds = append(cmds, "chown -h "+q(f.Owner)+" -- "+q(f.Path))
+	case f.Group != "":
+		cmds = append(cmds, "chgrp -h "+q(f.Group)+" -- "+q(f.Path))
+	}
+	return []domain.Change{{Resource: f.ID(), Summary: "create directory", Commands: cmds}}, nil
+}
+
+// attrChanges returns the owner, group and mode changes from the current values.
+func (f File) attrChanges(owner, group, mode string) []domain.Change {
 	var changes []domain.Change
 	ownerDiff := f.Owner != "" && f.Owner != owner
 	groupDiff := f.Group != "" && f.Group != group
@@ -67,7 +121,7 @@ func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 		want := normalizeMode(f.Mode)
 		changes = append(changes, f.change(fmt.Sprintf("mode %s -> %s", mode, want), "chmod "+want+" -- "+q(f.Path)))
 	}
-	return changes, nil
+	return changes
 }
 
 // checkParents fails when any parent directory could be modified by a non-root
@@ -82,7 +136,28 @@ func (f File) checkParents(ctx context.Context, t ports.Transport) error {
 	if err != nil {
 		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(out.Stdout), "\n") {
+	return f.checkParentStat(out.Stdout)
+}
+
+// checkExistingParents is checkParents for a path whose parents may not all
+// exist yet: missing ones are skipped (mkdir -p creates them).
+func (f File) checkExistingParents(ctx context.Context, t ports.Transport) error {
+	parents := parentDirs(f.Path)
+	args := make([]string, len(parents))
+	for i, p := range parents {
+		args[i] = q(p)
+	}
+	cmd := "for d in " + strings.Join(args, " ") + `; do if [ -e "$d" ] || [ -L "$d" ]; then stat -c '%U:%G:%a:%n' -- "$d" || exit 1; fi; done`
+	out, err := run(ctx, t, cmd)
+	if err != nil {
+		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
+	}
+	return f.checkParentStat(out.Stdout)
+}
+
+// checkParentStat checks "owner:group:mode:name" lines from stat.
+func (f File) checkParentStat(stdout string) error {
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		fields := strings.SplitN(line, ":", 4) // the name is last and may contain ':'
 		if len(fields) != 4 {
 			return fmt.Errorf("%s: unexpected stat output %q", f.ID(), line)
@@ -123,7 +198,12 @@ func (f File) validate() error {
 	if err := f.validateFields(); err != nil {
 		return err
 	}
-	if f.Owner == "" && f.Group == "" && f.Mode == "" {
+	switch f.State {
+	case "", StateDirectory:
+	default:
+		return fmt.Errorf("%s: invalid state %q (want directory, or leave it empty for an existing path)", f.ID(), f.State)
+	}
+	if f.State == "" && f.Owner == "" && f.Group == "" && f.Mode == "" {
 		return fmt.Errorf("%s: nothing to manage (set owner, group or mode)", f.ID())
 	}
 	return nil

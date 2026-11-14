@@ -1,6 +1,5 @@
-# Inventory for trying nxgans on your own server through a local tunnel.
-# Open the tunnel first (see docs/try-on-your-server.md):
-#   cloudflared access tcp --hostname sshhouse.nexuragrid.com --url 127.0.0.1:2222
+# Inventory for trying nxgans on your own server behind Cloudflare Access
+# (see docs/try-on-your-server.md). nxgans runs cloudflared itself.
 defaults:
   user: inre
   key: ~/.ssh/id_ed25519
@@ -14,7 +13,8 @@ groups:
 
 hosts:
   - name: sshhouse
-    address: 127.0.0.1
-    port: 2222
+    address: sshhouse.nexuragrid.com
+    port: 22
+    proxy_command: cloudflared access ssh --hostname %h
     groups: [home]
     vars: {owner_name: Mauricio}

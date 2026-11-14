@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,6 +139,92 @@ packages:
 	}
 	if c := res[2].(modules.Package); c.Version != "7.88.1-10" {
 		t.Fatalf("version not loaded: %+v", c)
+	}
+}
+
+func TestLoadStateFlatpaksRunRightAfterSystemPackages(t *testing.T) {
+	p := write(t, `
+users:
+  - name: juan
+packages:
+  - name: org.mozilla.firefox
+    manager: flatpak
+  - name: flatpak
+  - name: com.example.App
+    manager: flatpak
+    remote: mycorp
+    state: absent
+`)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, r := range res {
+		ids = append(ids, r.ID())
+	}
+	want := []string{"package[flatpak]", "flatpak[org.mozilla.firefox]", "flatpak[com.example.App]", "user[juan]"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("order %v, want %v", ids, want)
+	}
+	if f := res[2].(modules.Flatpak); f.Remote != "mycorp" || f.State != "absent" {
+		t.Fatalf("fields not loaded: %+v", f)
+	}
+}
+
+func TestLoadStateRejectsBadPackageManagerFields(t *testing.T) {
+	for _, body := range []string{
+		"packages:\n  - name: nginx\n    manager: snap\n",
+		"packages:\n  - name: nginx\n    remote: flathub\n",
+		"packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n    version: \"1.0\"\n",
+		"packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n  - name: org.mozilla.firefox\n    manager: flatpak\n",
+	} {
+		if _, err := nxyaml.LoadState(write(t, body), nil, templating.Host{}); err == nil {
+			t.Errorf("expected an error for:\n%s", body)
+		}
+	}
+}
+
+func TestLoadStateSystemManagerIsTheDefault(t *testing.T) {
+	res, err := nxyaml.LoadState(write(t, "packages:\n  - name: nginx\n    manager: system\n"), nil, templating.Host{})
+	if err != nil || len(res) != 1 || res[0].ID() != "package[nginx]" {
+		t.Fatalf("got %v err=%v", res, err)
+	}
+}
+
+func TestLoadStateAppImagesRunAfterPackages(t *testing.T) {
+	p := write(t, `
+users:
+  - name: juan
+appimages:
+  - name: tool
+    url: https://example.com/tool.AppImage
+    sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - name: old
+    state: absent
+packages:
+  - name: curl
+`)
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, r := range res {
+		ids = append(ids, r.ID())
+	}
+	want := []string{"package[curl]", "appimage[tool]", "appimage[old]", "user[juan]"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("order %v, want %v", ids, want)
+	}
+	if a := res[1].(modules.AppImage); a.URL != "https://example.com/tool.AppImage" || len(a.SHA256) != 64 {
+		t.Fatalf("fields not loaded: %+v", a)
+	}
+}
+
+func TestLoadStateRejectsDuplicateAppImage(t *testing.T) {
+	if _, err := nxyaml.LoadState(write(t, "appimages:\n  - name: tool\n    state: absent\n  - name: tool\n    state: absent\n"), nil, templating.Host{}); err == nil {
+		t.Fatal("expected duplicate appimage to be rejected")
 	}
 }
 
@@ -367,5 +454,52 @@ func TestLoadInventoryReportsFirstInvalidGroupDeterministically(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `"a a"`) {
 			t.Fatalf("run %d: got %v", i, err)
 		}
+	}
+}
+
+func TestLoadInventoryProxyCommandAndJump(t *testing.T) {
+	p := write(t, `
+defaults:
+  proxy_command: cloudflared access ssh --hostname %h
+hosts:
+  - name: web
+    address: ssh.example.com
+  - name: db
+    address: 10.0.0.5
+    proxy_command: ""
+    jump: ops@bastion.example.com:2200
+  - name: direct
+    address: 10.0.0.6
+    proxy_command: none
+`)
+	hosts, err := nxyaml.LoadInventory(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hosts[0].ProxyCommand != "cloudflared access ssh --hostname %h" || hosts[0].Jump != "" {
+		t.Fatalf("web: %+v", hosts[0])
+	}
+	if hosts[1].ProxyCommand != "" || hosts[1].Jump != "ops@bastion.example.com:2200" {
+		t.Fatalf("db: a host jump replaces the default proxy_command: %+v", hosts[1])
+	}
+	if hosts[2].ProxyCommand != "" {
+		t.Fatalf("direct: proxy_command none disables the default: %+v", hosts[2])
+	}
+}
+
+func TestLoadInventoryRejectsProxyCommandWithJump(t *testing.T) {
+	p := write(t, "hosts:\n  - name: web\n    address: x\n    proxy_command: nc %h %p\n    jump: bastion\n")
+	if _, err := nxyaml.LoadInventory(p); err == nil || !strings.Contains(err.Error(), "proxy_command or jump") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestLoadStateFilesDirectoryState(t *testing.T) {
+	res, err := nxyaml.LoadState(write(t, "files:\n  - path: /srv/app\n    state: directory\n    mode: \"0755\"\n"), nil, templating.Host{})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("got %v err=%v", res, err)
+	}
+	if f := res[0].(modules.File); f.State != "directory" || f.Mode != "0755" {
+		t.Fatalf("fields not loaded: %+v", f)
 	}
 }

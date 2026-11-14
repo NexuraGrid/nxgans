@@ -4,7 +4,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Done
 
-- **`package` module**: install, remove and pin versions of system packages with apt, dnf or yum (detected per host).
+- **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), system-wide Flatpak apps (`manager: flatpak`), and AppImages checked by sha256 (`appimages`).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
@@ -13,14 +13,14 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
+- **Password SSH login**: `--ask-ssh-pass` / `NXGANS_SSH_PASS`, a fallback offered after the key while it is not installed.
+- **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
+- **Directory creation** in `files` (`state: directory`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
-- **SSH `ProxyCommand` / jump hosts** (Cloudflare Access, bastions) so no manual tunnel is needed.
-- **`pacman` support** (Arch, CachyOS) in `packages`.
-- **Directory creation** in `files` (`state: directory`, owner, mode) so no manual `mkdir` is needed.
-- **Password SSH login** as a fallback when key login is not set up.
+- **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
 
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
@@ -40,7 +40,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - Templates: chown the temporary file before the rename, so the target never has the wrong owner for an instant.
 - Secrets files: also require them to be owned by the current user (like ssh), and make `index .Vars "x"` fail on missing keys.
 - **`chattr +i` (immutable) option on `files`**: protect files even from users who own the parent directory.
-- **File and directory creation** (`state: present` with content), and recursive permissions for directories.
+- **File creation** (`state: present` with content), and recursive permissions for directories.
 
 ## Later
 
@@ -58,6 +58,5 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - Integration test suite against a container with `sshd` in CI.
 - `not_members`: detect users whose primary group is the target group; LDAP/SSSD members.
 - `sudoers`: opt-in `args: none` (render `""` so a command allows no arguments) and a warning for bare paths.
-- SSH: set `HostKeyAlgorithms` from known_hosts so servers with several key types connect.
 - `files`: resolve root-owned symlinked ancestors (e.g. `/var/run -> /run`) instead of refusing them.
 - `users.shell`: validate it is an absolute path present in `/etc/shells`.

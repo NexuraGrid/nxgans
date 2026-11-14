@@ -135,6 +135,11 @@ It connects to the server, asks for the server password **this one time**, and a
 > AI agent to run it, it fails with `ssh_askpass: exec(...): No such file or directory`, because there is
 > nobody to type the password.
 
+> 💡 No way to run `ssh-copy-id`? nxgans can log in with the server password instead: add `--ask-ssh-pass`
+> to every `plan` and `apply` (or set `NXGANS_SSH_PASS`). It asks **once** at the start. The key is still tried
+> first, so this keeps working after you install it. Treat it as a bootstrap only: keys are safer, and with a
+> key nothing has to type or store a password.
+
 ### 2.4 Check it
 
 ```sh
@@ -147,13 +152,13 @@ this command simulates nxgans.
 | You see | Means |
 |---------|-------|
 | `ok` | ✅ the key works; go on |
-| `Permission denied (publickey,password)` | the key is not on the server; repeat 2.3 |
+| `Permission denied (publickey,password)` | the key is not on the server; repeat 2.3 (or use `--ask-ssh-pass` until it is) |
 
-### 2.5 Does your server need a tunnel? (Cloudflare or a proxy)
+### 2.5 Does your server need a proxy? (Cloudflare or a bastion)
 
-**Why:** some servers are not reachable directly; you reach them through Cloudflare or a proxy. Plain `ssh`
-handles that with a `ProxyCommand` line in `~/.ssh/config`. **nxgans does not read `ProxyCommand` yet**: it
-connects straight to an address and a port, and the proxy blocks it.
+**Why:** some servers are not reachable directly; you reach them through Cloudflare or through another
+server (a bastion or jump host). Plain `ssh` handles that with a `ProxyCommand` or `ProxyJump` line in
+`~/.ssh/config`. nxgans does **not** read `~/.ssh/config`, so you copy that line into the inventory (step 6).
 
 **Find out.** Look at your alias in `~/.ssh/config`:
 
@@ -161,29 +166,19 @@ connects straight to an address and a port, and the proxy blocks it.
 grep -A5 '^Host myserver' ~/.ssh/config
 ```
 
-| You see | Means |
-|---------|-------|
-| no `ProxyCommand` line | no tunnel needed; skip to step 3 |
-| `ProxyCommand cloudflared access ssh --hostname %h` | you need the tunnel below |
+| You see | In the inventory (step 6) |
+|---------|---------------------------|
+| no `ProxyCommand` or `ProxyJump` line | nothing; skip to step 3 |
+| `ProxyCommand cloudflared access ssh --hostname %h` | `proxy_command: cloudflared access ssh --hostname %h` |
+| `ProxyJump ops@bastion.example.com` | `jump: ops@bastion.example.com` |
 
-> This is why `ssh myserver` can work perfectly while nxgans cannot connect: `ssh` uses the proxy, nxgans does not.
+> This is why `ssh myserver` can work while nxgans cannot connect: `ssh` uses the proxy from
+> `~/.ssh/config`, nxgans only uses what the inventory says.
 
-**Do it.** Open a local tunnel in **another terminal** and **leave it open** while you use nxgans:
-
-```sh
-cloudflared access tcp --hostname server.example.com --url 127.0.0.1:2222
-```
-
-From now on, anything that connects to `127.0.0.1:2222` (your own machine, port 2222) ends up on your
-server. nxgans connects there and does not need to know about Cloudflare. If you close that terminal, the
-tunnel is gone and nxgans fails with `connection refused`.
-
-Remember these two values; you need them in steps 3 and 6:
-
-| | Direct connection | Through the tunnel |
-|-|-------------------|--------------------|
-| address | `server.example.com` | `127.0.0.1` |
-| port | `22` | `2222` |
+`proxy_command` runs on **your** machine with `sh`, exactly like OpenSSH: `%h` becomes the `address`, `%p`
+the `port` and `%r` the `user`. `jump` connects to the bastion first with the same key and `known_hosts`.
+In both cases `address` is the real server name (`server.example.com`) and `port` is `22`; no tunnel to
+keep open.
 
 ## 3. Trust the server
 
@@ -194,13 +189,23 @@ even try to connect.**
 
 ### 3.1 Add the fingerprint
 
-Use **exactly the same address and port the inventory will use** (the table at the end of step 2). The book
-stores `127.0.0.1:2222`, not your alias, so a different address or port means "unknown server".
+Use **exactly the same address and port the inventory will use**. The book stores `server.example.com`,
+not your alias, so a different address or port means "unknown server".
 
 ```sh
 ssh-keyscan -p 22 server.example.com >> ~/.ssh/known_hosts     # direct connection
-ssh-keyscan -p 2222 127.0.0.1 >> ~/.ssh/known_hosts            # through the tunnel (keep it open)
 ```
+
+With `proxy_command` or `jump`, `ssh-keyscan` cannot reach the server. Connect once with plain `ssh`, which
+uses your `~/.ssh/config` and asks you to accept the fingerprint (check it with step 3.2 before answering
+`yes`):
+
+```sh
+ssh myserver true
+ssh-keygen -lF server.example.com      # the entry nxgans will use
+```
+
+One key type is enough: nxgans asks the server for a type it finds in `known_hosts`.
 
 ### 3.2 Check that the fingerprints are really your server's
 
@@ -209,15 +214,15 @@ The idea is to never write an impostor into your address book. Compare two lists
 **What you just saved:**
 
 ```sh
-ssh-keygen -lf ~/.ssh/known_hosts | grep -E '2222|server.example.com'
+ssh-keygen -lF server.example.com
 ```
 
 Example output (one line per key type):
 
 ```
-3072 SHA256:/Arm...zbDU [127.0.0.1]:2222 (RSA)
-256 SHA256:11B5...g+Ck [127.0.0.1]:2222 (ECDSA)
-256 SHA256:12fs...WCik [127.0.0.1]:2222 (ED25519)
+3072 SHA256:/Arm...zbDU server.example.com (RSA)
+256 SHA256:11B5...g+Ck server.example.com (ECDSA)
+256 SHA256:12fs...WCik server.example.com (ED25519)
 ```
 
 **What the server says it has**, asked through your normal `ssh` connection, which you already trust.
@@ -314,8 +319,10 @@ defaults:
 
 hosts:
   - name: myserver                  # any name; used by --host and in templates
-    address: 127.0.0.1              # through the tunnel; otherwise server.example.com
-    port: 2222                      # through the tunnel; otherwise 22
+    address: server.example.com     # the real name, also with a proxy
+    port: 22
+    # proxy_command: cloudflared access ssh --hostname %h   # only if step 2.5 said so
+    # jump: ops@bastion.example.com                         # or this one, never both
 ```
 
 Where each line comes from:
@@ -325,7 +332,8 @@ Where each line comes from:
 | `user`, `key` | step 2: which user and which key log in |
 | `known_hosts` | step 3: the address book with the fingerprint |
 | `become: true` | step 4: changes are made with sudo |
-| `address`, `port` | step 2.5: the tunnel, or the direct address |
+| `address`, `port` | the server name and SSH port, as in step 3 |
+| `proxy_command` or `jump` | step 2.5, only when `~/.ssh/config` uses one |
 
 > ⚠️ `address` and `port` **must match** what you used with `ssh-keyscan` in step 3.
 > If they do not, nxgans does not find the fingerprint and refuses the server.
@@ -349,8 +357,8 @@ groups:                       # optional; a host can only use groups defined her
 
 hosts:
   - name: web1                # any name; used by --host and in templates
-    address: 10.0.0.5         # IP or DNS name (127.0.0.1 with a tunnel)
-    port: 22                  # 2222 with the tunnel from step 2.5
+    address: 10.0.0.5         # IP or DNS name
+    port: 22
     groups: [web]
     vars: {server_name: web1.example.com}
 ```
@@ -379,7 +387,7 @@ packages:
 ```
 
 It means "`curl` must be installed". Now run a `plan`. It **changes nothing**; it only compares and shows
-what it would do. Open the tunnel first if you need one (step 2.5), then, from your project folder:
+what it would do. From your project folder:
 
 ```sh
 nxgans plan -i inventory.yaml -s state.yaml --ask-become-pass -v
@@ -396,10 +404,10 @@ BECOME password (sudo):
 
 | You see | Means |
 |---------|-------|
-| `== myserver (...)` after the password | ✅ steps 2 to 6 work: tunnel, key, fingerprint and sudo |
+| `== myserver (...)` after the password | ✅ steps 2 to 6 work: proxy, key, fingerprint and sudo |
 | `no changes` | ✅ `curl` was already installed |
 | a line saying it will install `curl` | ✅ it works; `curl` is just missing |
-| `no supported package manager found on host (need apt-get, dnf or yum)` | the connection works; your distribution is not supported by `packages` (see [real problem 4](#4-the-first-plan-no-supported-package-manager)) |
+| `no supported package manager found on host (need apt-get, dnf, yum, zypper, pacman or apk)` | the connection works; your distribution is not supported by `packages` (see [real problem 4](#4-the-first-plan-no-supported-package-manager)) |
 | any other error | look it up in [troubleshooting](#troubleshooting) |
 
 ### 7.2 Describe the rest
@@ -436,16 +444,23 @@ containers:
 |---------|------------|
 | `packages` | install or remove packages (apt, dnf, yum only) |
 | `groups`, `users` | OS groups, users and memberships |
-| `files` | owner and permissions of existing files |
+| `files` | owner and permissions of existing files; with `state: directory`, creates the directory |
 | `templates` | files built from a template with variables and secrets |
 | `sudoers` | sudo rules |
 | `containers`, `compose` | Docker containers and Compose stacks |
 
 Every field is described in the [README](../README.md#desired-state). Run `plan` after each addition.
 
-> nxgans does not create directories yet. Create the parent once, owned by root:
-> `ssh -t myserver sudo mkdir -p /srv/app`
-> (`-t` gives sudo a terminal so it can ask for your password.)
+> Need a directory first? Add it to `files` with `state: directory`, before the templates that write
+> into it:
+>
+> ```yaml
+> files:
+>   - path: /srv/app
+>     state: directory
+>     owner: root
+>     mode: "0755"
+> ```
 
 ### Templates
 
@@ -545,6 +560,7 @@ Step 3 is your proof: if the second `plan` says `no changes`, the server matches
 |------|---------|
 | `-i` / `-s` | inventory and state files (required) |
 | `--secrets <file>` | secrets file; repeat it to layer files, later ones win |
+| `--ask-ssh-pass` | ask once for the SSH login password (only while the key is not installed) |
 | `--ask-become-pass` | ask once for the sudo password |
 | `--host <name>` / `--group <name>` | run only on one host or one group |
 | `-v` | show the shell commands of each change |
@@ -569,8 +585,8 @@ it was solved.
 - **Seen:** plain `ssh` connects fine; nxgans times out or gets `connection refused`.
 - **Why:** `~/.ssh/config` had `ProxyCommand cloudflared access ssh --hostname %h`. `ssh` uses it,
   nxgans does not.
-- **Fix:** open the tunnel (step 2.5) and use `address: 127.0.0.1`, `port: 2222` both in `ssh-keyscan`
-  (step 3) and in the inventory (step 6).
+- **Fix at the time:** a manual `cloudflared access tcp` tunnel to `127.0.0.1:2222`.
+- **Solved:** copy the line into the inventory as `proxy_command` (or `jump` for `ProxyJump`), step 2.5.
 
 ### 3. Checking fingerprints fails with a fish error
 
@@ -596,11 +612,12 @@ it was solved.
   myserver: 0 change(s) pending, 1 resource(s) failed
   ```
 
-- **Good news first:** the `== myserver` line proves the tunnel, key, fingerprint and sudo all work.
+- **Good news first:** the `== myserver` line proves the proxy, key, fingerprint and sudo all work.
   The error is about the server's distribution, not the connection.
-- **Why:** `packages` only knows `apt-get` (Debian, Ubuntu), `dnf` and `yum` (Fedora, RHEL, Rocky, Alma).
-  The server used another distribution (for example Arch with `pacman`, Alpine with `apk`, openSUSE with
-  `zypper`).
+- **Why:** at that time `packages` only knew `apt-get` (Debian, Ubuntu), `dnf` and `yum` (Fedora, RHEL,
+  Rocky, Alma). The server was CachyOS, which uses `pacman`.
+- **Solved:** `pacman`, `zypper` (openSUSE) and `apk` (Alpine) are now supported. The same error can
+  still appear on a distribution with another package manager.
 - **Find out your distribution:**
 
   ```sh
@@ -624,16 +641,17 @@ it was solved.
 
 | You see | Cause | Fix |
 |---------|-------|-----|
-| `Permission denied (publickey,password)` | your key is not on the server | step 2.3 |
+| `Permission denied (publickey,password)` | your key is not on the server | step 2.3, or `--ask-ssh-pass` for now |
 | `ssh_askpass: exec(...): No such file or directory` | the command needed a password but had no terminal | run it yourself in a normal terminal |
 | `parse ssh key ...: passphrase protected` | the key has a passphrase | use a key without one (step 2.1) |
 | `load known_hosts ...` or host key error | server not trusted, or wrong address/port | step 3 with the inventory address and port |
-| `connection refused` on `127.0.0.1:2222` | the tunnel is closed | open it again (step 2.5) |
-| `ssh` works but nxgans does not connect | the alias uses `ProxyCommand` | open a tunnel (step 2.5) |
+| `ssh` works but nxgans does not connect | the alias uses `ProxyCommand` or `ProxyJump` | add `proxy_command` or `jump` (step 2.5) |
+| `... via proxy_command: ... (proxy_command said: ...)` | the proxy command failed; its own message is in brackets | run that command yourself, e.g. log in to `cloudflared` |
+| `ssh handshake with jump host ...` | the bastion is not in `known_hosts`, or the key is not accepted there | step 3 for the bastion: `ssh-keygen -lF <bastion>` |
 | `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell | one command per line (step 3.2) |
 | `sudo needs a password on this host` | sudo asks for a password | add `--ask-become-pass` |
 | `the sudo password was rejected` | wrong password | stop and check it (see the faillock warning in step 4) |
-| `no supported package manager found on host` | the distribution has no `apt-get`, `dnf` or `yum` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
+| `no supported package manager found on host` | the distribution has no `apt-get`, `dnf`, `yum`, `zypper`, `pacman` or `apk` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
 | `flag provided but not defined: -i inventory.yaml ...` | arguments passed as one word | write them out in full (step 9) |
 | `refusing: parent directory ... is writable by ...` | the folder is not owned by root | `sudo chown root:root` and `sudo chmod 755` that folder |
 | `map has no entry for key` | a template variable is missing | check the names in the inventory and `vars` |
@@ -648,8 +666,8 @@ it was solved.
 Each item has the command that proves it.
 
 - [ ] Key works: `ssh -o BatchMode=yes myserver echo ok` prints `ok`
-- [ ] Tunnel open, if the alias uses `ProxyCommand`: `cloudflared access tcp ...` running in another terminal
-- [ ] Server trusted: `ssh-keygen -lf ~/.ssh/known_hosts` fingerprints match the server's, for the inventory address and port
+- [ ] Proxy copied, if the alias uses `ProxyCommand` or `ProxyJump`: `proxy_command` or `jump` in the inventory
+- [ ] Server trusted: `ssh-keygen -lF <address>` shows a fingerprint that matches the server's
 - [ ] Sudo known: `ssh myserver 'sudo -n true'` tells you whether to use `--ask-become-pass`
 - [ ] Connection proven: the first `plan` prints `== <host> (<address>)`
 - [ ] Distribution supported for `packages` (`ssh myserver 'cat /etc/os-release'`), or `packages` left out

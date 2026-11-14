@@ -3,6 +3,13 @@
 groups:
   - name: nxgans-demo
 
+files:                       # created before the templates below are written
+  - path: /srv/nxgans-demo/www
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 templates:
   - path: /srv/nxgans-demo/www/index.html
     src: templates/index.html.tmpl
