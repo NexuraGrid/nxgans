@@ -21,6 +21,16 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 ## Next
 
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
+- **Follow-ups from the first real trial** (roadmap 5, `odd/tasks/nxgans-roadmap-5.md`):
+  - `plan` on a fresh host reports templates as failed when their directory is created by a `files` entry in the
+    same run (`apply` works); plan should treat a directory that an earlier entry creates as pending.
+  - `plan` shows "install package" for a package that does not exist in the repositories; check availability
+    (`apt-cache policy`, `dnf info`, `pacman -Si`, ...) so the error appears in `plan`, not only in `apply`.
+  - AppImages: a time limit for downloads, remove the temporary file on hangup, and check the file owner.
+  - A wrong SSH password counts twice (`password` and `keyboard-interactive`) for `MaxAuthTries` and fail2ban;
+    warn when a key is set but unusable and a password is used instead.
+  - The `wget` fallback for AppImages does not pin https on redirects (the sha256 still guards the content);
+    `flatpak info` treats any error as "not installed".
 
 
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
