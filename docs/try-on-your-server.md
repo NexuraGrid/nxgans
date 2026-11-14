@@ -43,10 +43,12 @@ proxy_command: cloudflared access ssh --hostname %h
 
 ### 1.3 Trust the server's host key
 
-nxgans always verifies the server identity against `~/.ssh/known_hosts`:
+nxgans always verifies the server identity against `~/.ssh/known_hosts`. The server is behind Cloudflare, so
+follow case B of [step 3 of the setup guide](setup-guide.md#3-trust-the-server): get the real fingerprints
+through another channel first (the server's console, or your other computer that already connects), then:
 
 ```sh
-ssh sshhouse true                                   # accept the fingerprint once, if asked
+ssh sshhouse true                                   # answer yes only if the fingerprint matches
 ssh-keygen -lF sshhouse.nexuragrid.com              # the entry nxgans will use
 ```
 
