@@ -489,3 +489,14 @@ func TestDialProxyCommandFailureKillsItsChildren(t *testing.T) {
 		t.Fatal("a child of the proxy command kept running after Dial failed")
 	}
 }
+
+func TestDialProxyCommandDoesNotInheritPasswords(t *testing.T) {
+	cfg := setup(t, true)
+	t.Setenv("NXGANS_SSH_PASS", "leak-ssh")
+	t.Setenv("NXGANS_BECOME_PASS", "leak-sudo")
+	cfg.ProxyCommand = `echo "env:${NXGANS_SSH_PASS}${NXGANS_BECOME_PASS}:end" >&2; exit 1`
+	_, err := nxssh.Dial(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "env::end") {
+		t.Fatalf("the proxy command must not see nxgans passwords: %v", err)
+	}
+}

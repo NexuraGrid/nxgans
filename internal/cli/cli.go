@@ -139,6 +139,20 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	return code
 }
 
+// stdinReader is shared by every prompt: a new bufio.Reader per prompt would
+// read ahead and swallow the lines meant for the next prompt.
+var stdinReader struct {
+	file *os.File
+	r    *bufio.Reader
+}
+
+func pipedStdin() *bufio.Reader {
+	if stdinReader.file != os.Stdin {
+		stdinReader.file, stdinReader.r = os.Stdin, bufio.NewReader(os.Stdin)
+	}
+	return stdinReader.r
+}
+
 // promptPassword reads a password without echo; replaced in tests.
 var promptPassword = func(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
@@ -147,7 +161,7 @@ var promptPassword = func(prompt string) (string, error) {
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
 		return string(b), err
 	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := pipedStdin().ReadString('\n')
 	if err != nil && line == "" {
 		return "", err
 	}

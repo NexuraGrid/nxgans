@@ -77,6 +77,7 @@ func startProxy(cmd, addr string) (*proxyConn, error) {
 	c := exec.Command("/bin/sh", "-c", cmd)
 	stderr := &capBuffer{max: 4096}
 	c.Stdin, c.Stdout, c.Stderr = inR, outW, stderr
+	c.Env = proxyEnv(os.Environ())
 	c.WaitDelay = time.Second // do not hang on children that keep stderr open
 	ownProcessGroup(c)        // so Close also stops the command's children
 	err = c.Start()
@@ -179,4 +180,22 @@ func parseJump(spec, defaultUser string) (user, addr string, err error) {
 		return bad()
 	}
 	return user, net.JoinHostPort(strings.Trim(host, "[]"), port), nil
+}
+
+// secretEnv are nxgans variables holding passwords; the proxy command (for
+// example cloudflared) has no use for them, so they are not passed on.
+var secretEnv = []string{"NXGANS_SSH_PASS=", "NXGANS_BECOME_PASS="}
+
+func proxyEnv(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		secret := false
+		for _, prefix := range secretEnv {
+			secret = secret || strings.HasPrefix(kv, prefix)
+		}
+		if !secret {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
