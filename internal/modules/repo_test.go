@@ -74,7 +74,7 @@ func TestRepoAtWantedCommitHasNoChanges(t *testing.T) {
 func TestRepoBranchMovedIsUpdated(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
-		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"})
+		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"}).On(statusShop, ports.Output{})
 
 	changes, err := shopRepo.Plan(context.Background(), fake)
 
@@ -278,6 +278,7 @@ func TestPrivateRepoUpdateWithOutdatedKeyOnHost(t *testing.T) {
 	read := `head=$(` + g + ` -C '/srv/shop' rev-parse --verify -q 'HEAD^{commit}') || head=; url=$(` + g + ` -C '/srv/shop' config --get remote.origin.url) || url=; printf '%s\n%s\n' "$head" "$url"`
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(read, ports.Output{Stdout: shaA + "\n" + privURL + "\n"}).On(readExclude, ports.Output{ExitCode: 3}).
+		On(g+" -C '/srv/shop' status --porcelain --untracked-files=no", ports.Output{}).
 		On(keyInspect(shopKeyDir()), ports.Output{Stdout: strings.Replace(keyInstalled().Stdout, hexSum(testKey), hexSum("old"), 1)})
 
 	changes, err := privRepo().Plan(context.Background(), fake)

@@ -105,7 +105,7 @@ func TestRepoTrackedAtHeadCanMoveToACommitThatDoesNotTrackIt(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
 		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"}).
-		On(lsGenerated, ports.Output{Stdout: ".env\n"}).On(readExclude, ports.Output{Stdout: excludeBlock})
+		On(lsGenerated, ports.Output{Stdout: ".env\n"}).On(readExclude, ports.Output{Stdout: excludeBlock}).On(statusShop, ports.Output{})
 
 	changes, err := genRepo.Plan(context.Background(), fake)
 

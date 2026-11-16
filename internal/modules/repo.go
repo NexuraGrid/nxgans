@@ -188,6 +188,11 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		cmds = append(cmds, r.inTree("remote set-url origin "+q(r.URL)))
 		summaries = append(summaries, "set origin "+url+" -> "+r.URL)
 	}
+	if pending || head != sha {
+		if err := r.checkHostEdits(ctx, t); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case pending:
 		cmds = append(cmds, r.checkout(refspec, sha)...)
@@ -213,6 +218,27 @@ func (r Repo) checkout(refspec, target string) []string {
 		cmds = append(cmds, "if "+r.inTree("cat-file -e "+q(target+":"+rel))+" 2>/dev/null; then echo "+q(msg)+" >&2; exit 1; fi")
 	}
 	return append(cmds, r.inTree("checkout -q --detach "+q(target)))
+}
+
+// checkHostEdits fails when a tracked file was changed on the host: a
+// checkout would carry the edit along or stop half-way, and nxgans never
+// discards it. Untracked files are left to git, which refuses a checkout
+// that would overwrite one.
+func (r Repo) checkHostEdits(ctx context.Context, t ports.Transport) error {
+	out, err := run(ctx, t, r.inTree("status --porcelain --untracked-files=no"))
+	if err != nil {
+		return fmt.Errorf("%s: cannot read the working tree status: %w", r.ID(), err)
+	}
+	var edited []string
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if len(line) > 3 {
+			edited = append(edited, line[3:])
+		}
+	}
+	if len(edited) > 0 {
+		return fmt.Errorf("%s: modified on the host: %s (commit, stash or discard them by hand; nxgans never discards host edits)", r.ID(), strings.Join(edited, ", "))
+	}
+	return nil
 }
 
 // checkUntracked fails when the checked-out commit tracks a generated file.
