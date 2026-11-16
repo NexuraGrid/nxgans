@@ -51,6 +51,11 @@ Objective: a `repos` section that clones or updates a git repository on the host
   - (b) Keep writing as root and require every directory inside the repo on the way to the file to be root-owned (the app user could not write there).
   - Recommendation: (a).
 
+- D6 (open, found in T6, 2026-11-16) a repo `path` under a home directory: the user wants `/home/inre/Documentos/Containers/Proyects/` on `sshhouse`, but `/home/inre` is owned by `inre`, so the root-owned parent check refuses it.
+  - (a) Use a path under a root-owned directory (for example `/srv/proyects/CalNG`); works today, no code change.
+  - (b) Accept parent directories owned by the repo `owner` (that user already controls them). Security change: every root command there (`mkdir`, `chown -h`, the `rm -rf` of `absent`, templates above the repo) must be reviewed, with an independent verifier (new task T7).
+  - Recommendation: none yet; the user decides when resuming.
+
 ## Tasks
 
 - [x] T1 (S1, S1a-c, S3, S3a-b) `modules.Repo` for public repos: clone, update to tag/commit/branch, owner, parent checks, ordering in the loader, docs — inline; tests `internal/modules/repo_test.go`, loader order/duplicate tests; commit: cbd9281
@@ -58,7 +63,7 @@ Objective: a `repos` section that clones or updates a git repository on the host
 - [x] T3 (S4, S4a-c, D2, D5) branch `feat/repos-generated` (slice 3, from `feat/repos-private`); generated files inside the working tree per D2/D5 — inline, high risk (privilege boundary) → independent verifier (2 blockers fixed); commits: b5635b3, 674de67, 5f35d18
 - [x] T4 (S5, S5a, D3) branch `feat/repos-host-edits` (slice 4, from `feat/repos-generated`); host edits detection and refusal — inline, not high risk (read-only check that adds a refusal) → own checks; commit: afbd7ba
 - [x] T5 (S6, S6a-c, D4) `state: absent`; remove key dirs of repos no longer in the state (L13); T3 review warnings (L20) — inline, high risk (deletes data) → independent verifier (B1 fixed, B2 fixed in the second correction); commits: c1d755f, d572df0, 3bcb081
-- [ ] T6 E2E: real git server or GitHub public repo in a container (done, L32), then the user's server (pending) — inline
+- [ ] T6 E2E: real git server or GitHub public repo in a container (done, L32), then the user's server (pending: D6, deploy key, L33) — inline
 
 Route evidence: sequential units, no parallel writers yet → inline.
 
@@ -102,3 +107,6 @@ Route evidence: sequential units, no parallel writers yet → inline.
   - `state: absent`: refused for `notes.txt` + root-owned `uploads/a.jpg` ("has files that are not in git"), for a `git revert` commit ("work saved only in git (a local commit)"), for a root 0700 dir ("git could not read the whole tree"); a clean clone with its generated `config/app.env` is deleted, plan "no changes";
   - private repo over ssh (bare repo on the same sshd, age-encrypted deploy key, `known_hosts` file): plan "(deploy key is installed first)", apply clones `v1.0.0`; dirs root 711, key deploy 600, known_hosts root 644; no key text in `plan -v`; a wrong host key fails ("Host key for 127.0.0.1 has changed and you have requested strict checking"); changing `path` removes the old key dir through `repo-keys`.
   - Found: none in nxgans (one setup mistake in the test git server). UX advisory: a failed `ls-remote` prints the whole command and ssh banner. Not covered: GitHub deploy key on github.com (needs a real deploy key), Alpine host, exec-bit advisory. Next: E2E on the user's server (user decision), then merge #16-#19.
+- L33 (2026-11-16, user): "Ok conectate a mi servidor el sshhouse y pon el proyecto en /home/inre/Documentos/Containers/Proyects/ y no se utiliza este : git@github.com:MauricioJC3/CalNG.git o git@github.com:MauricioJC3/platilla-angular.git son privados por cierto cualquiera de esos 2 utiliza". Not connected yet. Blockers found locally: (1) D6, the path's parent `/home/inre` is user-owned; (2) a deploy key is needed: generate a key pair, add the public key to the GitHub repo as a read-only deploy key (outward action on the user's account, confirm first; `gh repo deploy-key add` or by hand), store the private key in an age secrets file; (3) `sshhouse` (examples/demo-server/inventory.yaml: user inre via cloudflared, `become: true` with a sudo password), so the user runs `plan`/`apply` with `! ...` and `--ask-become-pass`.
+- L34 (2026-11-16, user): "Por ahora por favor guarda todo en engram y deja anotado en el readme no se esta desicion a tomar y la prueba que nos falta hacer y sube eso a github continuaremos despues". Recorded D6 and the pending server test here; README documents the current limitation (home-directory paths refused). Paused.
+  - Resume plan for the server test: user picks D6 (a or b; b adds T7 first); pick CalNG or platilla-angular; create the deploy key (confirm the GitHub action); write an age secrets file with it; state with `repos` (ssh url, `ref`, `owner: inre`, `deploy_key`) and, optionally, a template inside it; user runs `plan` then `apply` with `--ask-become-pass`; check owner/modes, `.git/info/exclude`, plan again "no changes". Then merge #16 → #19 in order with merge commits, retargeting each to main.
