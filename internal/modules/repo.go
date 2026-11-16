@@ -401,7 +401,7 @@ func (r Repo) checkHostEdits(ctx context.Context, t ports.Transport) error {
 		}
 	}
 	if len(edited) > 0 {
-		return fmt.Errorf("%s: modified on the host: %s (commit, stash or discard them by hand; nxgans never discards host edits)", r.ID(), strings.Join(edited, ", "))
+		return fmt.Errorf("%s: modified on the host: %s (commit, stash or discard them by hand; nxgans never discards host edits)", r.ID(), listSome(edited))
 	}
 	return nil
 }

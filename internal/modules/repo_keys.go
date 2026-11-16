@@ -14,7 +14,7 @@ import (
 var keyDirName = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // RepoKeys removes the deploy key directories under /etc/nxgans/repos that
-// belong to no repository in Keep (the paths of the present repos), so a
+// belong to no repository in Keep (the paths of the repos in the state), so a
 // changed path or a removed entry does not leave a readable key behind.
 // Entries not named like a key directory are left alone.
 type RepoKeys struct {

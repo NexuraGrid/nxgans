@@ -655,7 +655,7 @@ func TestLoadStateRepoKeysCleanupFollowsTheReposSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := res[len(res)-1]
-	if k, ok := last.(modules.RepoKeys); !ok || !reflect.DeepEqual(k.Keep, []string{"/srv/app"}) {
+	if k, ok := last.(modules.RepoKeys); !ok || !reflect.DeepEqual(k.Keep, []string{"/srv/app", "/srv/old"}) {
 		t.Fatalf("got %#v", last)
 	}
 	if r := res[3].(modules.Repo); r.State != "absent" || r.Key != nil {

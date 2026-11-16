@@ -256,7 +256,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
-	var keep []string                           // paths of the present repos
+	var keep []string                           // paths of every repo in the state
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -337,9 +337,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		// The key goes first: it is installed before the repo plans again.
 		repos = append(repos, key, repo)
-		if r.State != modules.StateAbsent {
-			keep = append(keep, r.Path)
-		}
+		keep = append(keep, r.Path) // an absent repo's own repo-key removes its key
 	}
 	if f.Repos != nil { // "repos: []" keeps removing keys after the last entry is gone
 		repos = append(repos, modules.RepoKeys{Keep: keep})

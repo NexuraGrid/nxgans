@@ -56,3 +56,14 @@ func TestRepoRenamedOnHostListsBothPaths(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestRepoHostEditsListsAtMostTenFiles(t *testing.T) {
+	var status strings.Builder
+	for i := 0; i < 12; i++ {
+		status.WriteString(" M f" + string(rune('a'+i)) + "\n")
+	}
+	_, err := shopRepo.Plan(context.Background(), shopAt(shaA, shaB).On(statusShop, ports.Output{Stdout: status.String()}))
+	if err == nil || !strings.Contains(err.Error(), "fj and 2 more (commit") {
+		t.Fatalf("got %v", err)
+	}
+}
