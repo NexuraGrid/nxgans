@@ -313,7 +313,8 @@ func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Chang
 
 // checkSavedWork fails when the clone holds work that lives only in .git: a
 // stash, a local branch (nxgans checks out detached) or a commit made on the
-// host (the HEAD reflog keeps it after HEAD moves away).
+// host (the HEAD reflog keeps it after HEAD moves away; any entry nxgans
+// does not write counts).
 func (r Repo) checkSavedWork(ctx context.Context, t ports.Transport, hasHead bool) error {
 	saved := func(what string) error {
 		return fmt.Errorf("%s: has work saved only in git (%s); push it elsewhere, or delete the directory by hand if it is not needed", r.ID(), what)
@@ -337,8 +338,10 @@ func (r Repo) checkSavedWork(ctx context.Context, t ports.Transport, hasHead boo
 	if out, err = run(ctx, t, r.inTree("log -g --format=%gs HEAD")); err != nil {
 		return fmt.Errorf("%s: cannot read the HEAD reflog: %w", r.ID(), err)
 	}
+	// nxgans only writes "checkout:" entries; anything else (commit, revert,
+	// am, merge, pull, rebase, reset, ...) may point at a commit made here.
 	for _, line := range strings.Split(out.Stdout, "\n") {
-		if strings.HasPrefix(line, "commit") || strings.HasPrefix(line, "merge") || strings.HasPrefix(line, "cherry-pick") || strings.HasPrefix(line, "rebase") {
+		if line != "" && !strings.HasPrefix(line, "checkout: ") {
 			return saved("a local commit")
 		}
 	}
