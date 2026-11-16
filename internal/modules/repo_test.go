@@ -196,19 +196,20 @@ func TestRepoPlanErrors(t *testing.T) {
 
 func TestRepoInvalidFieldsAreRejected(t *testing.T) {
 	cases := map[string]modules.Repo{
-		"path must be absolute":         {Path: "srv/shop", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"path must be canonical":        {Path: "/srv/../shop", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"url must be an https:// URL":   {Path: "/srv/shop", URL: "ext::sh -c touch% /tmp/x", Ref: "main", Owner: "deploy"},
-		"invalid ref":                   {Path: "/srv/shop", URL: shopURL, Ref: "../main", Owner: "deploy"},
-		"ref is required":               {Path: "/srv/shop", URL: shopURL, Owner: "deploy"},
-		"owner is required":             {Path: "/srv/shop", URL: shopURL, Ref: "main"},
-		"invalid user name":             {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "-rf"},
-		"state absent is not supported": {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "deploy", State: "absent"},
-		"cannot be the root directory":  {Path: "/", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"invalid ref \"-x\"":            {Path: "/srv/shop", URL: shopURL, Ref: "-x", Owner: "deploy"},
-		"invalid ref \"main.lock\"":     {Path: "/srv/shop", URL: shopURL, Ref: "main.lock", Owner: "deploy"},
-		"invalid ref \"feature//x\"":    {Path: "/srv/shop", URL: shopURL, Ref: "feature//x", Owner: "deploy"},
-		"invalid ref \"HEAD@{1}\"":      {Path: "/srv/shop", URL: shopURL, Ref: "HEAD@{1}", Owner: "deploy"},
+		"path must be absolute":            {Path: "srv/shop", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"path must be canonical":           {Path: "/srv/../shop", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"url must be an https:// URL":      {Path: "/srv/shop", URL: "ext::sh -c touch% /tmp/x", Ref: "main", Owner: "deploy"},
+		"invalid ref":                      {Path: "/srv/shop", URL: shopURL, Ref: "../main", Owner: "deploy"},
+		"ref is required":                  {Path: "/srv/shop", URL: shopURL, Owner: "deploy"},
+		"owner is required":                {Path: "/srv/shop", URL: shopURL, Ref: "main"},
+		"invalid user name":                {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "-rf"},
+		"state absent takes no deploy key": {Path: "/srv/shop", Owner: "deploy", State: "absent", Generated: []string{".env"}},
+		"owner is required (git":           {Path: "/srv/shop", State: "absent"},
+		"cannot be the root directory":     {Path: "/", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"invalid ref \"-x\"":               {Path: "/srv/shop", URL: shopURL, Ref: "-x", Owner: "deploy"},
+		"invalid ref \"main.lock\"":        {Path: "/srv/shop", URL: shopURL, Ref: "main.lock", Owner: "deploy"},
+		"invalid ref \"feature//x\"":       {Path: "/srv/shop", URL: shopURL, Ref: "feature//x", Owner: "deploy"},
+		"invalid ref \"HEAD@{1}\"":         {Path: "/srv/shop", URL: shopURL, Ref: "HEAD@{1}", Owner: "deploy"},
 	}
 	for want, r := range cases {
 		fake := porttest.NewFake()

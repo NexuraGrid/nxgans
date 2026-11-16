@@ -256,6 +256,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
+	var keep []string                           // paths of the present repos
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -272,8 +273,15 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		tpl := modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src}
 		if i := containingRepo(f, tp.Path); i >= 0 {
+			if f.Repos[i].State == modules.StateAbsent {
+				return nil, fmt.Errorf("%s: template for %s is inside repo %s, which has state: absent", path, tp.Path, f.Repos[i].Path)
+			}
 			tpl.Repo, tpl.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
-			generated[i] = append(generated[i], strings.TrimPrefix(tp.Path, tpl.Repo+"/"))
+			// A path inside .git fails in the template's own plan; it must not
+			// make the repo itself invalid.
+			if rel := strings.TrimPrefix(tp.Path, tpl.Repo+"/"); rel != ".git" && !strings.HasPrefix(rel, ".git/") {
+				generated[i] = append(generated[i], rel)
+			}
 		}
 		templates = append(templates, tpl)
 	}
@@ -315,6 +323,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		sort.Strings(generated[i])
 		repo := modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State, Generated: generated[i]}
 		key := modules.RepoKey{Repo: r.Path, Owner: r.Owner}
+		if r.DeployKey != "" && r.State == modules.StateAbsent {
+			return nil, fmt.Errorf("%s: repo %s: deploy_key is not used with state: absent (its key is removed)", path, r.Path)
+		}
 		if r.DeployKey != "" {
 			var err error
 			if key.Key, key.KnownHosts, err = repoKey(path, r.Path, r.URL, r.DeployKey, r.KnownHosts, secrets, render); err != nil {
@@ -326,6 +337,12 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		// The key goes first: it is installed before the repo plans again.
 		repos = append(repos, key, repo)
+		if r.State != modules.StateAbsent {
+			keep = append(keep, r.Path)
+		}
+	}
+	if f.Repos != nil { // "repos: []" keeps removing keys after the last entry is gone
+		repos = append(repos, modules.RepoKeys{Keep: keep})
 	}
 	for _, x := range f.Files {
 		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})

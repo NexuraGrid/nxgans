@@ -58,7 +58,7 @@ sudoers:
 	for _, r := range res {
 		ids = append(ids, r.ID())
 	}
-	want := []string{"group[docker]", "user[juan]", "membership[docker]", "repo-key[/var/www/app]", "repo[/var/www/app]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
+	want := []string{"group[docker]", "user[juan]", "membership[docker]", "repo-key[/var/www/app]", "repo[/var/www/app]", "repo-keys[/etc/nxgans/repos]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
 	if len(ids) != len(want) {
 		t.Fatalf("got %v, want %v", ids, want)
 	}
@@ -70,7 +70,7 @@ sudoers:
 	if r := res[4].(modules.Repo); r.URL != "https://github.com/acme/app.git" || r.Ref != "v1.0.0" || r.Owner != "juan" {
 		t.Fatalf("got %+v", r)
 	}
-	if f := res[5].(modules.File); f.Mode != "0640" {
+	if f := res[6].(modules.File); f.Mode != "0640" {
 		t.Fatalf("unquoted octal mode must be kept as written, got %q", f.Mode)
 	}
 }
@@ -524,7 +524,7 @@ func TestLoadStatePrivateGitHubRepoUsesItsDeployKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 2 || res[0].ID() != "repo-key[/srv/app]" || res[1].ID() != "repo[/srv/app]" {
+	if len(res) != 3 || res[0].ID() != "repo-key[/srv/app]" || res[1].ID() != "repo[/srv/app]" || res[2].ID() != "repo-keys[/etc/nxgans/repos]" {
 		t.Fatalf("got %v", res)
 	}
 	k := res[0].(modules.RepoKey)
@@ -557,7 +557,7 @@ func TestLoadStatePublicRepoGetsKeyCleanup(t *testing.T) {
 
 	res, err := nxyaml.LoadState(p, nil, templating.Host{})
 
-	if err != nil || len(res) != 2 {
+	if err != nil || len(res) != 3 {
 		t.Fatalf("got %v err=%v", res, err)
 	}
 	if k := res[0].(modules.RepoKey); k.Key != nil || k.Repo != "/srv/app" {
@@ -645,5 +645,64 @@ templates:
 	}
 	if tp := byID["template[/srv/application/.env]"].(modules.Template); tp.Repo != "" {
 		t.Fatalf("a sibling path is not inside the repo, got %+v", tp)
+	}
+}
+
+func TestLoadStateRepoKeysCleanupFollowsTheReposSection(t *testing.T) {
+	p := write(t, "repos:\n  - path: /srv/app\n    url: https://github.com/acme/app.git\n    ref: main\n    owner: deploy\n  - path: /srv/old\n    owner: deploy\n    state: absent\n")
+	res, err := nxyaml.LoadState(p, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := res[len(res)-1]
+	if k, ok := last.(modules.RepoKeys); !ok || !reflect.DeepEqual(k.Keep, []string{"/srv/app"}) {
+		t.Fatalf("got %#v", last)
+	}
+	if r := res[3].(modules.Repo); r.State != "absent" || r.Key != nil {
+		t.Fatalf("got %+v", r)
+	}
+
+	empty, err := nxyaml.LoadState(write(t, "repos: []\n"), nil, templating.Host{})
+	if err != nil || len(empty) != 1 || empty[0].ID() != "repo-keys[/etc/nxgans/repos]" {
+		t.Fatalf("repos: [] must keep the cleanup, got %v err=%v", empty, err)
+	}
+	none, err := nxyaml.LoadState(write(t, "users:\n  - name: juan\n"), nil, templating.Host{})
+	if err != nil || len(none) != 1 {
+		t.Fatalf("no repos section must add nothing, got %v err=%v", none, err)
+	}
+}
+
+func TestLoadStateAbsentRepoErrors(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(filepath.Join(dir, "env.tmpl"), []byte("A=1\n"), 0o600)
+	cases := map[string]string{
+		"repos:\n  - path: /srv/app\n    owner: deploy\n    state: absent\n    deploy_key: acme.app\n":                                    "deploy_key is not used with state: absent",
+		"repos:\n  - path: /srv/app\n    owner: deploy\n    state: absent\ntemplates:\n  - path: /srv/app/.env\n    src: env.tmpl\n": "template for /srv/app/.env is inside repo /srv/app, which has state: absent",
+	}
+	for yaml, want := range cases {
+		os.WriteFile(state, []byte(yaml), 0o600)
+		if _, err := nxyaml.LoadState(state, nil, templating.Host{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("got %v, want %q", err, want)
+		}
+	}
+}
+
+func TestLoadStateTemplateInsideGitDirIsNotGenerated(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(filepath.Join(dir, "env.tmpl"), []byte("A=1\n"), 0o600)
+	os.WriteFile(state, []byte("repos:\n  - path: /srv/app\n    url: https://github.com/acme/app.git\n    ref: main\n    owner: deploy\ntemplates:\n  - path: /srv/app/.git/hooks/post-checkout\n    src: env.tmpl\n"), 0o600)
+	res, err := nxyaml.LoadState(state, nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if repo, ok := r.(modules.Repo); ok && len(repo.Generated) != 0 {
+			t.Fatalf("a .git path must fail only its template, got %q", repo.Generated)
+		}
+		if tp, ok := r.(modules.Template); ok && tp.Repo != "/srv/app" {
+			t.Fatalf("template must still know its repo to refuse itself, got %+v", tp)
+		}
 	}
 }
