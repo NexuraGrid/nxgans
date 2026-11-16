@@ -61,7 +61,7 @@ func TestRepoMissingIsClonedAtBranch(t *testing.T) {
 
 func TestRepoAtWantedCommitHasNoChanges(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
-		On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
+		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
 		On(lsMain, ports.Output{Stdout: shaA + "\trefs/heads/main\n"})
 
 	changes, err := shopRepo.Plan(context.Background(), fake)
@@ -73,7 +73,7 @@ func TestRepoAtWantedCommitHasNoChanges(t *testing.T) {
 
 func TestRepoBranchMovedIsUpdated(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
-		On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
+		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
 		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"})
 
 	changes, err := shopRepo.Plan(context.Background(), fake)
@@ -92,7 +92,7 @@ func TestRepoBranchMovedIsUpdated(t *testing.T) {
 
 func TestRepoChangedURLIsSetBeforeFetching(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
-		On(readShop, ports.Output{Stdout: shaA + "\nhttps://github.com/old/shop.git\n"}).
+		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaA + "\nhttps://github.com/old/shop.git\n"}).
 		On(lsMain, ports.Output{Stdout: shaA + "\trefs/heads/main\n"})
 
 	changes, err := shopRepo.Plan(context.Background(), fake)
@@ -134,7 +134,7 @@ func TestRepoCommitRefNeedsNoNetworkToPlan(t *testing.T) {
 	r := shopRepo
 	r.Ref = shaB
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
-		On(readShop, ports.Output{Stdout: shaB + "\n" + shopURL + "\n"})
+		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaB + "\n" + shopURL + "\n"})
 
 	changes, err := r.Plan(context.Background(), fake)
 
@@ -277,7 +277,7 @@ func TestPrivateRepoUpdateWithOutdatedKeyOnHost(t *testing.T) {
 	g := "runuser -u 'deploy' -- " + privGit()
 	read := `head=$(` + g + ` -C '/srv/shop' rev-parse --verify -q 'HEAD^{commit}') || head=; url=$(` + g + ` -C '/srv/shop' config --get remote.origin.url) || url=; printf '%s\n%s\n' "$head" "$url"`
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
-		On(read, ports.Output{Stdout: shaA + "\n" + privURL + "\n"}).
+		On(read, ports.Output{Stdout: shaA + "\n" + privURL + "\n"}).On(readExclude, ports.Output{ExitCode: 3}).
 		On(keyInspect(shopKeyDir()), ports.Output{Stdout: strings.Replace(keyInstalled().Stdout, hexSum(testKey), hexSum("old"), 1)})
 
 	changes, err := privRepo().Plan(context.Background(), fake)

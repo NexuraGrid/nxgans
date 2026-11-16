@@ -255,6 +255,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		return nil, err
 	}
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
+	generated := make([][]string, len(f.Repos)) // template paths inside each repo
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -269,7 +270,12 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
-		templates = append(templates, modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src})
+		tpl := modules.Template{Path: tp.Path, Owner: tp.Owner, Group: tp.Group, Mode: tp.Mode, Content: content, Source: tp.Src}
+		if i := containingRepo(f, tp.Path); i >= 0 {
+			tpl.Repo, tpl.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
+			generated[i] = append(generated[i], strings.TrimPrefix(tp.Path, tpl.Repo+"/"))
+		}
+		templates = append(templates, tpl)
 	}
 	for _, p := range f.Packages {
 		switch p.Manager {
@@ -305,8 +311,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	for _, u := range f.Users {
 		users = append(users, modules.User{Name: u.Name, State: u.State, Shell: u.Shell, Groups: u.Groups})
 	}
-	for _, r := range f.Repos {
-		repo := modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State}
+	for i, r := range f.Repos {
+		sort.Strings(generated[i])
+		repo := modules.Repo{Path: r.Path, URL: r.URL, Ref: r.Ref, Owner: r.Owner, State: r.State, Generated: generated[i]}
 		key := modules.RepoKey{Repo: r.Path, Owner: r.Owner}
 		if r.DeployKey != "" {
 			var err error
@@ -349,6 +356,18 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		all = append(all, part...)
 	}
 	return all, nil
+}
+
+// containingRepo returns the index of the deepest repo whose working tree
+// contains p, or -1.
+func containingRepo(f stateFile, p string) int {
+	best := -1
+	for i, r := range f.Repos {
+		if r.Path != "" && strings.HasPrefix(p, strings.TrimSuffix(r.Path, "/")+"/") && (best < 0 || len(r.Path) > len(f.Repos[best].Path)) {
+			best = i
+		}
+	}
+	return best
 }
 
 // checkDuplicates rejects two entries for the same resource: they would undo

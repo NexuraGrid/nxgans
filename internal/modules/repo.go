@@ -61,13 +61,20 @@ const (
 // planned right before it): git then runs only over ssh with that key and
 // its known host keys. While the key on the host is missing or outdated,
 // plan cannot ask the remote for the ref, so the ref is fetched by name.
+//
+// Generated lists the files that templates write inside the tree (relative
+// paths). Git ignores them through a block in .git/info/exclude (local to
+// this clone), plan refuses one the checked-out commit tracks, and apply
+// refuses to check out a commit that tracks one: git would overwrite an
+// ignored file without asking.
 type Repo struct {
-	Path  string
-	URL   string
-	Ref   string
-	Owner string
-	State string
-	Key   *RepoKey // nil for a public repository
+	Path      string
+	URL       string
+	Ref       string
+	Owner     string
+	State     string
+	Key       *RepoKey // nil for a public repository
+	Generated []string
 }
 
 func (r Repo) ID() string { return "repo[" + r.Path + "]" }
@@ -134,7 +141,11 @@ func (r Repo) planClone(ctx context.Context, t ports.Transport) ([]domain.Change
 		r.inTree("remote add origin " + q(r.URL)),
 	}
 	cmds = append(cmds, r.checkout(refspec, sha)...)
-	return []domain.Change{{Resource: r.ID(), Summary: summary, Commands: cmds}}, nil
+	changes := []domain.Change{{Resource: r.ID(), Summary: summary, Commands: cmds}}
+	if ch, ok := r.excludeChange(""); ok { // after the clone: it writes into .git
+		changes = append(changes, ch)
+	}
+	return changes, nil
 }
 
 func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
@@ -149,6 +160,15 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		return nil, fmt.Errorf("%s: unexpected git output %q", r.ID(), out.Stdout)
 	}
 	head, url := lines[0], lines[1]
+	if head != "" {
+		if err := r.checkUntracked(ctx, t); err != nil {
+			return nil, err
+		}
+	}
+	exclude, err := r.readExclude(ctx, t)
+	if err != nil {
+		return nil, err
+	}
 	refspec, sha, err := r.resolve(ctx, t)
 	pending := err == errKeyPending
 	if pending {
@@ -169,17 +189,111 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		cmds = append(cmds, r.checkout(refspec, sha)...)
 		summaries = append(summaries, "update "+short(head)+" -> "+short(sha)+" ("+r.Ref+")")
 	}
-	if len(cmds) == 0 {
-		return nil, nil
+	var changes []domain.Change
+	if len(cmds) > 0 {
+		changes = append(changes, domain.Change{Resource: r.ID(), Summary: strings.Join(summaries, ", "), Commands: cmds})
 	}
-	return []domain.Change{{Resource: r.ID(), Summary: strings.Join(summaries, ", "), Commands: cmds}}, nil
+	if ch, ok := r.excludeChange(exclude); ok {
+		changes = append(changes, ch)
+	}
+	return changes, nil
 }
 
 func (r Repo) checkout(refspec, target string) []string {
-	return []string{
-		r.inTree("fetch -q --depth 1 origin " + q(refspec)),
-		r.inTree("checkout -q --detach " + q(target)),
+	cmds := []string{r.inTree("fetch -q --depth 1 origin " + q(refspec))}
+	for _, rel := range r.Generated {
+		msg := rel + " is tracked by the repository at " + r.Ref + "; a template cannot write it"
+		cmds = append(cmds, "if "+r.inTree("cat-file -e "+q(target+":"+rel))+" 2>/dev/null; then echo "+q(msg)+" >&2; exit 1; fi")
 	}
+	return append(cmds, r.inTree("checkout -q --detach "+q(target)))
+}
+
+// checkUntracked fails when the checked-out commit tracks a generated file.
+func (r Repo) checkUntracked(ctx context.Context, t ports.Transport) error {
+	if len(r.Generated) == 0 {
+		return nil
+	}
+	specs := make([]string, len(r.Generated))
+	for i, rel := range r.Generated {
+		specs[i] = q(":(literal)" + rel)
+	}
+	out, err := run(ctx, t, r.inTree("ls-files -- "+strings.Join(specs, " ")))
+	if err != nil {
+		return fmt.Errorf("%s: cannot list tracked files: %w", r.ID(), err)
+	}
+	if tracked := strings.Fields(out.Stdout); len(tracked) > 0 {
+		return fmt.Errorf("%s: %s is tracked by the repository; a template cannot write it (remove it from git or write it elsewhere)", r.ID(), tracked[0])
+	}
+	return nil
+}
+
+const (
+	excludeBegin = "# BEGIN nxgans templates"
+	excludeEnd   = "# END nxgans templates"
+)
+
+func (r Repo) excludePath() string { return r.Path + "/.git/info/exclude" }
+
+// readExclude returns .git/info/exclude, read as Owner ("" when missing).
+func (r Repo) readExclude(ctx context.Context, t ports.Transport) (string, error) {
+	script := "p=" + q(r.excludePath()) + `; if [ -e "$p" ]; then cat -- "$p"; else exit 3; fi`
+	out, err := run(ctx, t, "runuser -u "+q(r.Owner)+" -- sh -c "+q(script), 3)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read .git/info/exclude: %w", r.ID(), err)
+	}
+	return out.Stdout, nil
+}
+
+// excludeChange rewrites the nxgans block of .git/info/exclude when it is not
+// the wanted one, keeping every other line.
+func (r Repo) excludeChange(current string) (domain.Change, bool) {
+	var kept []string
+	inBlock := false
+	for _, line := range strings.SplitAfter(current, "\n") {
+		switch trimmed := strings.TrimRight(line, "\n"); {
+		case trimmed == excludeBegin:
+			inBlock = true
+		case trimmed == excludeEnd:
+			inBlock = false
+		case !inBlock && line != "":
+			kept = append(kept, line)
+		}
+	}
+	want := strings.Join(kept, "")
+	if want != "" && !strings.HasSuffix(want, "\n") {
+		want += "\n"
+	}
+	if len(r.Generated) > 0 {
+		want += excludeBegin + "\n"
+		for _, rel := range r.Generated {
+			want += "/" + excludePattern(rel) + "\n"
+		}
+		want += excludeEnd + "\n"
+	}
+	if want == current {
+		return domain.Change{}, false
+	}
+	return domain.Change{
+		Resource: r.ID(),
+		Summary:  fmt.Sprintf("exclude %d template file(s) from git in .git/info/exclude", len(r.Generated)),
+		Uploads:  []domain.Upload{{Path: r.excludePath(), Content: []byte(want), Mode: 0o644, User: r.Owner}},
+	}, true
+}
+
+// excludePattern escapes the gitignore pattern characters of a path.
+func excludePattern(rel string) string {
+	var b strings.Builder
+	for _, c := range rel {
+		if strings.ContainsRune(`\*?[`, c) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	s := b.String()
+	if strings.HasSuffix(s, " ") { // a trailing space would be dropped by git
+		s = strings.TrimSuffix(s, " ") + `\ `
+	}
+	return s
 }
 
 var (
@@ -275,6 +389,12 @@ func (r Repo) validate() error {
 	}
 	if r.Owner == "" {
 		return fmt.Errorf("%s: owner is required (git runs as this user)", r.ID())
+	}
+	for _, rel := range r.Generated {
+		if rel == "" || path.IsAbs(rel) || path.Clean(rel) != rel || strings.HasPrefix(rel, "../") || rel == ".." ||
+			rel == ".git" || strings.HasPrefix(rel, ".git/") || strings.ContainsAny(rel, "\n\x00") {
+			return fmt.Errorf("%s: invalid generated file %q", r.ID(), rel)
+		}
 	}
 	if err := validName("user", r.Owner); err != nil {
 		return fmt.Errorf("%s: %w", r.ID(), err)

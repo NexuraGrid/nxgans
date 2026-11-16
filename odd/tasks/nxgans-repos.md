@@ -19,7 +19,9 @@ Objective: a `repos` section that clones or updates a git repository on the host
   - S3b (assumption): `plan` resolves the ref with `git ls-remote` (read-only, nothing written to the host).
 - S4: "si los archivos que se podrian generar serian .htaccess, .env , .yaml y otros".
   - Open decision D2 (generated files inside the working tree); see `## Decisions`.
-  - S4a (assumption): a template whose path is a file tracked by the repo is an error in `plan` (the next update would overwrite it or conflict).
+  - S4a (assumption): a template whose path is a file tracked by the repo is an error in `plan` (the next update would overwrite it or conflict). T3 design: `plan` errors when the checked-out commit tracks it; `apply` refuses to check out a target commit that tracks it (checked after fetch, before checkout, because git overwrites ignored files silently).
+  - S4b (assumption, T3 design per D5): a template whose path is inside a `repos` path (deepest repo wins) is written as the repo `owner`: `owner` must be empty or that owner; `group` must be a group the owner belongs to; the read in `plan`, the upload (and the `mkdir -p` of its parents inside the repo), `chgrp` and `chmod` run with `runuser -u <owner>`; the parents above the repo keep the root-owned check; a path inside `.git` is an error. While the repo is not cloned yet, `plan` shows the create. `files` inside a repo are not covered (still refused).
+  - S4c (assumption, T3 design per D2): the repo keeps a block between `# BEGIN nxgans templates` and `# END nxgans templates` in `.git/info/exclude` (written as `owner`, 0644) with each such template path anchored (`/public/.htaccess`, glob characters escaped); other lines are kept; a template removed from the state leaves the block.
 - S5 (assumption, safety): local edits made on the host inside the working tree are never discarded silently: `plan` reports the repo as "modified on the host" and `apply` refuses to update it (open decision D3 for an explicit override).
 - S6 (assumption): `state: absent` — open decision D4.
 
@@ -40,11 +42,16 @@ Objective: a `repos` section that clones or updates a git repository on the host
   - Note: `git status` does not show ignored files (uploads, `storage/`, sqlite, logs), so S5 does not protect them; `rm -rf` deletes them too.
   - Decided 2026-11-13 (user: "ok me parece bien"): `plan` lists ignored files that are not nxgans `templates`, and `apply` refuses to delete the repo while any exist.
 
+- D5 (decided 2026-11-16: (a) write as the repo `owner`) how templates are written inside a repo: today a `templates` entry inside a repo path is refused by the root-owned parent check (`internal/modules/template.go:46`, the repo dir belongs to `owner`), so S4 does not work at all.
+  - (a) Templates inside a repo are written as the repo `owner` (runuser), so a symlink planted by the owner gains nothing; the file belongs to `owner`, `group` must be a group `owner` belongs to, parents inside the repo skip the root-owned check (parents above it keep it).
+  - (b) Keep writing as root and require every directory inside the repo on the way to the file to be root-owned (the app user could not write there).
+  - Recommendation: (a).
+
 ## Tasks
 
 - [x] T1 (S1, S1a-c, S3, S3a-b) `modules.Repo` for public repos: clone, update to tag/commit/branch, owner, parent checks, ordering in the loader, docs — inline; tests `internal/modules/repo_test.go`, loader order/duplicate tests; commit: cbd9281
 - [x] T2 (S2, S2a-d, D1) branch `feat/repos-private` (slice 2, from `feat/repos-module`); private repos per D1, host key verification for the git host — inline, high risk (credentials) → independent verifier (no blockers); commit: f3909f7
-- [ ] T3 (S4, S4a, D2) generated files inside the working tree per D2 — inline
+- [ ] T3 (S4, S4a-c, D2, D5) generated files inside the working tree per D2/D5 — inline
 - [ ] T4 (S5, D3) host edits detection and refusal — inline
 - [ ] T5 (S6, D4) `state: absent`; also remove key dirs of repos no longer in the state (review warning, L13) — inline
 - [ ] T6 E2E: real git server or GitHub public repo in a container, then the user's server — inline
@@ -67,3 +74,5 @@ Route evidence: sequential units, no parallel writers yet → inline.
 - L12 (2026-11-14): T2 commit f3909f7. Native assess (base `feat/repos-module`, committed-only, untracked `.atl/` excluded): medium, `executable_change`, `under_budget` (648 lines), no review yet. Slice 2 = T2 on `feat/repos-private`. Next: user decides whether to escalate to a native review (item 2, credentials), push and open the slice 2 PR; then T3.
 - L13 (2026-11-14, user): "ok arranca" / consent "1". Native review escalated (item 2, credentials), lenses risk, resilience, reliability over `feat/repos-module..ea14a09` (`.atl/` excluded): approved, no blockers, acknowledged (lineage review-5a704895b90225d8). Warnings: leftover key dir when a private repo's `path` changes or its entry is removed (risk + resilience; credential stays readable by the old owner) → T5 must clean key dirs not in the state; key dir creation is done by the upload's `mkdir -p` (`internal/engine/engine.go:46`), so R3-key-dir-creation is not a defect; the others repeat known advisories (dir modes rewritten to 0711, pending update shown, extra probe per plan, loader error paths untested). Next: push `feat/repos-private` and open slice 2 PR (user decision), then T3.
 - L14 (2026-11-14, user): "Si acepto el size y abre un solo pr". Pushed `feat/repos-private`; PR #17 (slice 2, T2, 652 lines, size exception accepted) against `feat/repos-module`, retargets to main after #16 merges. Next: T3 on a new branch from `feat/repos-private`.
+- L15 (2026-11-14, user): "Ok vamops con el t3". Branch `feat/repos-generated` from `feat/repos-private`. Found: templates inside a repo are refused by the parent check (repo dir owned by `owner`) → open decision D5. Also: the engine continues after a failing resource (`internal/engine/engine.go:24-38`) and `git checkout` overwrites ignored files silently, so S4a needs a check on the template itself and on the target commit before checkout.
+- L16 (2026-11-16, user): "si vamos con a" (D5 = (a)). T3 design written as S4a-S4c (assumptions): `domain.Upload` gains `User` (engine runs the upload with `runuser`), `Template` gains its repo, `Repo` gains its generated paths.

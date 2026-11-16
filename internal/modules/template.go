@@ -19,13 +19,20 @@ import (
 // and is written root-owned with Mode (default 0600) before being handed to
 // Owner/Group. The same parent-directory rule as File applies, so the write
 // cannot be redirected through a symlink.
+//
+// A template inside a git working tree (Repo, owned by RepoOwner) is written
+// as RepoOwner instead: that user controls every directory inside the tree,
+// so reading and writing with its permissions is what keeps a planted symlink
+// from reaching anything else. Only the parents above Repo are checked.
 type Template struct {
-	Path    string
-	Owner   string
-	Group   string
-	Mode    string // octal, default "0600"
-	Content []byte
-	Source  string // local template path, shown in summaries
+	Path      string
+	Owner     string
+	Group     string
+	Mode      string // octal, default "0600"
+	Content   []byte
+	Source    string // local template path, shown in summaries
+	Repo      string // working tree that contains Path, if any
+	RepoOwner string // owner of Repo
 }
 
 func (t Template) ID() string { return "template[" + t.Path + "]" }
@@ -42,6 +49,9 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 	f := t.file()
 	if err := f.validateFields(); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.ID(), stripID(err, f.ID()))
+	}
+	if t.Repo != "" {
+		return t.planInRepo(ctx, tr, f)
 	}
 	if err := f.checkParents(ctx, tr); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.ID(), stripID(err, f.ID()))
@@ -93,6 +103,94 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		ch.Commands = append(ch.Commands, fmt.Sprintf("chmod %04o -- %s", mode, p))
 	}
 	return []domain.Change{ch}, nil
+}
+
+func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([]domain.Change, error) {
+	rel, inside := strings.CutPrefix(t.Path, t.Repo+"/")
+	switch {
+	case !inside:
+		return nil, fmt.Errorf("%s: not inside repo %s", t.ID(), t.Repo)
+	case rel == ".git" || strings.HasPrefix(rel, ".git/"):
+		return nil, fmt.Errorf("%s: cannot write inside .git of repo %s", t.ID(), t.Repo)
+	case t.Owner != "" && t.Owner != t.RepoOwner:
+		return nil, fmt.Errorf("%s: owner must be empty or %s (templates inside repo %s are written as its owner)", t.ID(), t.RepoOwner, t.Repo)
+	}
+	if err := checkExistingParentDirs(ctx, tr, t.ID(), t.Repo); err != nil {
+		return nil, err
+	}
+	out, err := run(ctx, tr, "p="+q(t.Repo)+`; if [ -L "$p" ]; then exit 5; fi; if [ ! -d "$p" ]; then exit 4; fi`, 4, 5)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot inspect repo %s: %w", t.ID(), t.Repo, err)
+	}
+	switch out.ExitCode {
+	case 5:
+		return nil, fmt.Errorf("%s: repo %s is a symbolic link", t.ID(), t.Repo)
+	case 4: // cloned earlier in this apply; planned again right before it is written
+		return []domain.Change{t.write(f, "create from template "+t.Source+" (after the repo is cloned)")}, nil
+	}
+	inspect := "p=" + q(t.Path) + `; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%f:%U:%G:%a' -- "$p" && sha256sum < "$p"; else exit 3; fi`
+	out, err = run(ctx, tr, t.asOwner("sh -c "+q(inspect)), 3)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot inspect file: %w", t.ID(), err)
+	}
+	if out.ExitCode == 3 {
+		return []domain.Change{t.write(f, "create from template "+t.Source)}, nil
+	}
+	lines := strings.SplitN(strings.TrimSpace(out.Stdout), "\n", 2)
+	attrs := strings.Split(lines[0], ":")
+	if len(attrs) != 4 {
+		return nil, fmt.Errorf("%s: unexpected stat output %q", t.ID(), out.Stdout)
+	}
+	if kind := fileType(attrs[0]); kind != "regular file" {
+		return nil, fmt.Errorf("%s: refusing to overwrite a %s", t.ID(), kind)
+	}
+	if attrs[1] != t.RepoOwner {
+		return nil, fmt.Errorf("%s: owned by %s, not %s (templates inside repo %s are written as its owner; fix it with chown %s %s)", t.ID(), attrs[1], t.RepoOwner, t.Repo, t.RepoOwner, t.Path)
+	}
+	current := ""
+	if len(lines) == 2 {
+		current, _, _ = strings.Cut(lines[1], " ")
+	}
+	if current != hashHex(t.Content) {
+		return []domain.Change{t.write(f, "update content from template "+t.Source)}, nil
+	}
+	var cmds []string
+	if t.Group != "" && attrs[2] != t.Group {
+		cmds = t.ownerCommands(f) // also sets a setuid/setgid mode again
+	}
+	if normalizeMode(attrs[3]) != normalizeMode(f.Mode) && len(cmds) < 2 {
+		cmds = append(cmds, t.asOwner("chmod "+normalizeMode(f.Mode)+" -- "+q(t.Path)))
+	}
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	return []domain.Change{{Resource: t.ID(), Summary: "set group/mode " + t.Group + " " + normalizeMode(f.Mode), Commands: cmds}}, nil
+}
+
+func (t Template) asOwner(cmd string) string { return "runuser -u " + q(t.RepoOwner) + " -- " + cmd }
+
+// write uploads the content as RepoOwner, then sets the group.
+func (t Template) write(f File, summary string) domain.Change {
+	mode, _ := strconv.ParseUint(f.Mode, 8, 32)
+	return domain.Change{
+		Resource: t.ID(),
+		Summary:  fmt.Sprintf("%s (%d bytes)", summary, len(t.Content)),
+		Uploads:  []domain.Upload{{Path: t.Path, Content: t.Content, Mode: uint32(mode), User: t.RepoOwner}},
+		Commands: t.ownerCommands(f),
+	}
+}
+
+// ownerCommands sets Group as RepoOwner; chgrp clears setuid/setgid, so the
+// mode is set again afterwards when it has them.
+func (t Template) ownerCommands(f File) []string {
+	if t.Group == "" {
+		return nil
+	}
+	cmds := []string{t.asOwner("chgrp -h " + q(t.Group) + " -- " + q(t.Path))}
+	if mode, _ := strconv.ParseUint(f.Mode, 8, 32); mode&0o7000 != 0 {
+		cmds = append(cmds, t.asOwner(fmt.Sprintf("chmod %04o -- %s", mode, q(t.Path))))
+	}
+	return cmds
 }
 
 func hashHex(b []byte) string {
