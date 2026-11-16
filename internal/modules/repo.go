@@ -261,6 +261,11 @@ func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Chang
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot read the working tree status: %w", r.ID(), err)
 	}
+	// git skips a directory the owner cannot read with only a warning: its
+	// files would be deleted without being listed.
+	if warn := strings.TrimSpace(out.Stderr); warn != "" {
+		return nil, fmt.Errorf("%s: git could not read the whole tree (%s); fix it by hand before state: absent", r.ID(), strings.SplitN(warn, "\n", 2)[0])
+	}
 	var edited, outside []string
 	for _, line := range strings.Split(out.Stdout, "\n") {
 		if len(line) <= 3 {
@@ -275,23 +280,69 @@ func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Chang
 		}
 	}
 	if len(edited) > 0 {
-		return nil, fmt.Errorf("%s: modified on the host: %s (commit, stash or discard them by hand; nxgans never discards host edits)", r.ID(), listSome(edited))
+		return nil, fmt.Errorf("%s: modified on the host: %s (copy them elsewhere or discard them by hand first; deleting the tree would lose them)", r.ID(), listSome(edited))
 	}
 	if len(outside) > 0 {
 		return nil, fmt.Errorf("%s: has files that are not in git: %s (move them away or delete them by hand first)", r.ID(), listSome(outside))
+	}
+	// Run as root, so nothing the owner cannot read hides from it.
+	others, err := run(ctx, t, "find "+q(r.Path)+" ! -user "+q(r.Owner)+" -print -quit")
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot check file owners: %w", r.ID(), err)
+	}
+	if f := strings.TrimSpace(others.Stdout); f != "" {
+		return nil, fmt.Errorf("%s: has files owned by another user than %s: %s (move them away or delete them by hand first)", r.ID(), r.Owner, f)
 	}
 	head, err := run(ctx, t, r.inTree("rev-parse --verify -q 'HEAD^{commit}'"), 1)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot read HEAD: %w", r.ID(), err)
 	}
+	sha := strings.TrimSpace(head.Stdout)
+	if err := r.checkSavedWork(ctx, t, sha != ""); err != nil {
+		return nil, err
+	}
 	at := "no commit checked out"
-	if sha := strings.TrimSpace(head.Stdout); sha != "" {
+	if sha != "" {
 		at = "at " + short(sha)
 	}
 	// The parents passed the root-owned check, so the path cannot be swapped;
 	// rm -rf does not follow symlinks inside the tree.
 	del := "p=" + q(r.Path) + `; if [ -L "$p" ] || [ ! -d "$p/.git" ]; then echo 'refusing to delete: not a git working tree' >&2; exit 1; fi; rm -rf -- "$p"`
 	return []domain.Change{{Resource: r.ID(), Summary: "delete working tree (" + at + ")", Commands: []string{del}}}, nil
+}
+
+// checkSavedWork fails when the clone holds work that lives only in .git: a
+// stash, a local branch (nxgans checks out detached) or a commit made on the
+// host (the HEAD reflog keeps it after HEAD moves away).
+func (r Repo) checkSavedWork(ctx context.Context, t ports.Transport, hasHead bool) error {
+	saved := func(what string) error {
+		return fmt.Errorf("%s: has work saved only in git (%s); push it elsewhere, or delete the directory by hand if it is not needed", r.ID(), what)
+	}
+	out, err := run(ctx, t, r.inTree("stash list"))
+	if err != nil {
+		return fmt.Errorf("%s: cannot list stashes: %w", r.ID(), err)
+	}
+	if strings.TrimSpace(out.Stdout) != "" {
+		return saved("a stash")
+	}
+	if out, err = run(ctx, t, r.inTree("for-each-ref --format='%(refname)' refs/heads")); err != nil {
+		return fmt.Errorf("%s: cannot list branches: %w", r.ID(), err)
+	}
+	if b := strings.Fields(out.Stdout); len(b) > 0 {
+		return saved("branch " + strings.TrimPrefix(b[0], "refs/heads/"))
+	}
+	if !hasHead {
+		return nil
+	}
+	if out, err = run(ctx, t, r.inTree("log -g --format=%gs HEAD")); err != nil {
+		return fmt.Errorf("%s: cannot read the HEAD reflog: %w", r.ID(), err)
+	}
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if strings.HasPrefix(line, "commit") || strings.HasPrefix(line, "merge") || strings.HasPrefix(line, "cherry-pick") || strings.HasPrefix(line, "rebase") {
+			return saved("a local commit")
+		}
+	}
+	return nil
 }
 
 // listSome joins up to ten names.

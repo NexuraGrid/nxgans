@@ -677,7 +677,7 @@ func TestLoadStateAbsentRepoErrors(t *testing.T) {
 	state := filepath.Join(dir, "state.yaml")
 	os.WriteFile(filepath.Join(dir, "env.tmpl"), []byte("A=1\n"), 0o600)
 	cases := map[string]string{
-		"repos:\n  - path: /srv/app\n    owner: deploy\n    state: absent\n    deploy_key: acme.app\n":                                    "deploy_key is not used with state: absent",
+		"repos:\n  - path: /srv/app\n    owner: deploy\n    state: absent\n    deploy_key: acme.app\n":                               "deploy_key is not used with state: absent",
 		"repos:\n  - path: /srv/app\n    owner: deploy\n    state: absent\ntemplates:\n  - path: /srv/app/.env\n    src: env.tmpl\n": "template for /srv/app/.env is inside repo /srv/app, which has state: absent",
 	}
 	for yaml, want := range cases {

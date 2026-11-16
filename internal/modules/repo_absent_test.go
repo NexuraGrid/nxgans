@@ -14,6 +14,10 @@ import (
 const (
 	statusAllShop = deployGit + " -C '/srv/shop' status --porcelain --untracked-files=all --ignored=matching"
 	deleteShop    = `p='/srv/shop'; if [ -L "$p" ] || [ ! -d "$p/.git" ]; then echo 'refusing to delete: not a git working tree' >&2; exit 1; fi; rm -rf -- "$p"`
+	othersShop    = `find '/srv/shop' ! -user 'deploy' -print -quit`
+	stashShop     = deployGit + " -C '/srv/shop' stash list"
+	branchesShop  = deployGit + " -C '/srv/shop' for-each-ref --format='%(refname)' refs/heads"
+	reflogShop    = deployGit + " -C '/srv/shop' log -g --format=%gs HEAD"
 	headShop      = deployGit + " -C '/srv/shop' rev-parse --verify -q 'HEAD^{commit}'"
 )
 
@@ -22,7 +26,9 @@ var goneShop = modules.Repo{Path: "/srv/shop", Owner: "deploy", State: "absent"}
 func absentHost(status string) *porttest.FakeTransport {
 	return porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(readExclude, ports.Output{Stdout: excludeBlock}).On(statusAllShop, ports.Output{Stdout: status}).
-		On(headShop, ports.Output{Stdout: shaA + "\n"})
+		On(headShop, ports.Output{Stdout: shaA + "\n"}).On(othersShop, ports.Output{}).
+		On(stashShop, ports.Output{}).On(branchesShop, ports.Output{}).
+		On(reflogShop, ports.Output{Stdout: "checkout: moving from master to FETCH_HEAD\n"})
 }
 
 func TestRepoAbsentDeletesACleanTree(t *testing.T) {
@@ -49,7 +55,12 @@ func TestRepoAbsentRefusals(t *testing.T) {
 		host *porttest.FakeTransport
 		want string
 	}{
-		"host edits":       {absentHost(" M config/app.php\n!! .env\n"), "repo[/srv/shop]: modified on the host: config/app.php (commit, stash or discard them by hand; nxgans never discards host edits)"},
+		"host edits":       {absentHost(" M config/app.php\n!! .env\n"), "repo[/srv/shop]: modified on the host: config/app.php (copy them elsewhere or discard them by hand first; deleting the tree would lose them)"},
+		"unreadable dir":   {absentHost("").On(statusAllShop, ports.Output{Stderr: "warning: could not open directory 'secret/': Permission denied\n"}), "git could not read the whole tree (warning: could not open directory 'secret/': Permission denied)"},
+		"other user files": {absentHost("").On(othersShop, ports.Output{Stdout: "/srv/shop/storage/up.jpg\n"}), "has files owned by another user than deploy: /srv/shop/storage/up.jpg"},
+		"stash":            {absentHost("").On(stashShop, ports.Output{Stdout: "stash@{0}: WIP on (no branch)\n"}), "has work saved only in git (a stash)"},
+		"branch":           {absentHost("").On(branchesShop, ports.Output{Stdout: "refs/heads/hotfix\n"}), "has work saved only in git (branch hotfix)"},
+		"local commit":     {absentHost("").On(reflogShop, ports.Output{Stdout: "checkout: moving from x to FETCH_HEAD\ncommit: hotfix\n"}), "has work saved only in git (a local commit)"},
 		"files not in git": {absentHost("?? notes.txt\n!! .env\n!! storage/\n"), "repo[/srv/shop]: has files that are not in git: notes.txt, storage/ (move them away or delete them by hand first)"},
 		"not a git repo":   {porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 7}), "repo[/srv/shop]: exists and is not a git repository (move it away or choose another path)"},
 		"other owner":      {porttest.NewFake().On(inspectShop, ports.Output{Stdout: "root\n"}).On(shopParents, safeParent), "owned by root, not deploy"},
