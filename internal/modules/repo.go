@@ -142,7 +142,7 @@ func (r Repo) planClone(ctx context.Context, t ports.Transport) ([]domain.Change
 	}
 	cmds = append(cmds, r.checkout(refspec, sha)...)
 	changes := []domain.Change{{Resource: r.ID(), Summary: summary, Commands: cmds}}
-	if ch, ok := r.excludeChange(""); ok { // after the clone: it writes into .git
+	if ch, ok, _ := r.excludeChange(""); ok { // after the clone: it writes into .git
 		changes = append(changes, ch)
 	}
 	return changes, nil
@@ -166,6 +166,10 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		}
 	}
 	exclude, err := r.readExclude(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	excludeCh, excludeChanged, err := r.excludeChange(exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -193,8 +197,8 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 	if len(cmds) > 0 {
 		changes = append(changes, domain.Change{Resource: r.ID(), Summary: strings.Join(summaries, ", "), Commands: cmds})
 	}
-	if ch, ok := r.excludeChange(exclude); ok {
-		changes = append(changes, ch)
+	if excludeChanged {
+		changes = append(changes, excludeCh)
 	}
 	return changes, nil
 }
@@ -245,19 +249,26 @@ func (r Repo) readExclude(ctx context.Context, t ports.Transport) (string, error
 }
 
 // excludeChange rewrites the nxgans block of .git/info/exclude when it is not
-// the wanted one, keeping every other line.
-func (r Repo) excludeChange(current string) (domain.Change, bool) {
+// the wanted one, keeping every other line. A file without the block is left
+// alone while there is nothing to exclude.
+func (r Repo) excludeChange(current string) (domain.Change, bool, error) {
 	var kept []string
-	inBlock := false
+	inBlock, found := false, false
 	for _, line := range strings.SplitAfter(current, "\n") {
 		switch trimmed := strings.TrimRight(line, "\n"); {
 		case trimmed == excludeBegin:
-			inBlock = true
+			inBlock, found = true, true
 		case trimmed == excludeEnd:
 			inBlock = false
 		case !inBlock && line != "":
 			kept = append(kept, line)
 		}
+	}
+	if inBlock {
+		return domain.Change{}, false, fmt.Errorf("%s: .git/info/exclude has %q without %q (fix it by hand)", r.ID(), excludeBegin, excludeEnd)
+	}
+	if !found && len(r.Generated) == 0 {
+		return domain.Change{}, false, nil
 	}
 	want := strings.Join(kept, "")
 	if want != "" && !strings.HasSuffix(want, "\n") {
@@ -271,13 +282,17 @@ func (r Repo) excludeChange(current string) (domain.Change, bool) {
 		want += excludeEnd + "\n"
 	}
 	if want == current {
-		return domain.Change{}, false
+		return domain.Change{}, false, nil
+	}
+	summary := fmt.Sprintf("exclude %d template file(s) from git in .git/info/exclude", len(r.Generated))
+	if len(r.Generated) == 0 {
+		summary = "remove the nxgans block from .git/info/exclude"
 	}
 	return domain.Change{
 		Resource: r.ID(),
-		Summary:  fmt.Sprintf("exclude %d template file(s) from git in .git/info/exclude", len(r.Generated)),
+		Summary:  summary,
 		Uploads:  []domain.Upload{{Path: r.excludePath(), Content: []byte(want), Mode: 0o644, User: r.Owner}},
-	}, true
+	}, true, nil
 }
 
 // excludePattern escapes the gitignore pattern characters of a path.

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -127,6 +128,24 @@ func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([
 		return nil, fmt.Errorf("%s: repo %s is a symbolic link", t.ID(), t.Repo)
 	case 4: // cloned earlier in this apply; planned again right before it is written
 		return []domain.Change{t.write(f, "create from template "+t.Source+" (after the repo is cloned)")}, nil
+	}
+	if t.Group != "" {
+		out, err := run(ctx, tr, "id -Gn -- "+q(t.RepoOwner))
+		if err != nil {
+			return nil, fmt.Errorf("%s: cannot read the groups of %s: %w", t.ID(), t.RepoOwner, err)
+		}
+		if !slices.Contains(strings.Fields(out.Stdout), t.Group) {
+			return nil, fmt.Errorf("%s: %s is not in group %s (templates inside repo %s are written as its owner, who can only give them its own groups)", t.ID(), t.RepoOwner, t.Group, t.Repo)
+		}
+	}
+	// The repo resource refuses this too, but a failed resource does not stop
+	// the next one: without this check the template would overwrite the file.
+	out, err = run(ctx, tr, t.asOwner("git -C "+q(t.Repo)+" ls-files -- "+q(":(literal)"+strings.TrimPrefix(t.Path, t.Repo+"/"))))
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot list the files tracked by repo %s: %w", t.ID(), t.Repo, err)
+	}
+	if strings.TrimSpace(out.Stdout) != "" {
+		return nil, fmt.Errorf("%s: %s is tracked by repo %s; a template cannot write it (remove it from git or write it elsewhere)", t.ID(), strings.TrimSpace(out.Stdout), t.Repo)
 	}
 	inspect := "p=" + q(t.Path) + `; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%f:%U:%G:%a' -- "$p" && sha256sum < "$p"; else exit 3; fi`
 	out, err = run(ctx, tr, t.asOwner("sh -c "+q(inspect)), 3)

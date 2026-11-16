@@ -83,3 +83,20 @@ func TestRepoRefusesTemplateTrackedAtHead(t *testing.T) {
 		t.Fatalf("expected tracked refusal, got %v", err)
 	}
 }
+
+func TestRepoWithoutTemplatesLeavesExcludeUntouched(t *testing.T) {
+	for _, current := range []string{"*.log", "*.log\n", ""} {
+		changes, err := shopRepo.Plan(context.Background(), genAtShaA(porttest.NewFake()).On(readExclude, ports.Output{Stdout: current}))
+		if err != nil || len(changes) != 0 {
+			t.Fatalf("%q: expected no changes, got %+v err=%v", current, changes, err)
+		}
+	}
+}
+
+func TestRepoRefusesExcludeBlockWithoutEnd(t *testing.T) {
+	broken := "a\n# BEGIN nxgans templates\n/x\nb\n"
+	_, err := genRepo.Plan(context.Background(), genAtShaA(porttest.NewFake()).On(readExclude, ports.Output{Stdout: broken}))
+	if err == nil || !strings.Contains(err.Error(), "without \"# END nxgans templates\"") {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+}

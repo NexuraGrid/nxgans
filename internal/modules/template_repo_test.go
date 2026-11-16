@@ -20,11 +20,14 @@ const (
 
 var (
 	inspectShopEnv = "runuser -u 'deploy' -- sh -c " + shq(shopEnv)
+	lsShopEnv      = "runuser -u 'deploy' -- git -C '/srv/shop' ls-files -- ':(literal).env'"
+	shopGroups     = "id -Gn -- 'deploy'"
 	shopTpl        = modules.Template{Path: "/srv/shop/.env", Group: "www-data", Mode: "0640", Content: []byte("DB_PASSWORD=s3cret\n"), Source: "shop.env.tmpl", Repo: "/srv/shop", RepoOwner: "deploy"}
 )
 
 func shopTplHost(inspect ports.Output) *porttest.FakeTransport {
-	return porttest.NewFake().On(shopParents, safeParent).On(shopTree, ports.Output{}).On(inspectShopEnv, inspect)
+	return porttest.NewFake().On(shopParents, safeParent).On(shopTree, ports.Output{}).On(inspectShopEnv, inspect).
+		On(lsShopEnv, ports.Output{}).On(shopGroups, ports.Output{Stdout: "deploy www-data\n"})
 }
 
 func TestTemplateInRepoIsWrittenAsTheRepoOwner(t *testing.T) {
@@ -86,6 +89,8 @@ func TestTemplateInRepoErrors(t *testing.T) {
 		{"file of another user", nil, shopTplHost(ports.Output{Stdout: "81a4:root:root:600\n" + sum(nil) + "  -\n"}), "owned by root, not deploy"},
 		{"symlink", nil, shopTplHost(ports.Output{Stdout: "a1ff:deploy:deploy:777\n"}), "symbolic link"},
 		{"repo is a symlink", nil, porttest.NewFake().On(shopParents, safeParent).On(shopTree, ports.Output{ExitCode: 5}), "symbolic link"},
+		{"tracked by the repo", nil, shopTplHost(ports.Output{ExitCode: 3}).On(lsShopEnv, ports.Output{Stdout: ".env\n"}), ".env is tracked by repo /srv/shop"},
+		{"group of another user", nil, shopTplHost(ports.Output{ExitCode: 3}).On(shopGroups, ports.Output{Stdout: "deploy\n"}), "deploy is not in group www-data"},
 		{"unsafe parents above the repo", nil, porttest.NewFake().On(shopParents, ports.Output{Stdout: "root:root:755:/\njuan:juan:755:/srv\n"}), "writable by user juan"},
 	}
 	for _, c := range cases {
