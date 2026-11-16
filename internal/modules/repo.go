@@ -160,11 +160,6 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		return nil, fmt.Errorf("%s: unexpected git output %q", r.ID(), out.Stdout)
 	}
 	head, url := lines[0], lines[1]
-	if head != "" {
-		if err := r.checkUntracked(ctx, t); err != nil {
-			return nil, err
-		}
-	}
 	exclude, err := r.readExclude(ctx, t)
 	if err != nil {
 		return nil, err
@@ -179,6 +174,14 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		sha = "FETCH_HEAD"
 	} else if err != nil {
 		return nil, err
+	}
+	// Only a tree that stays where it is must not track a generated file: a
+	// checkout is guarded against the target commit instead, so an upstream
+	// fix that stops tracking the file can still be checked out.
+	if head != "" && !pending && head == sha {
+		if err := r.checkUntracked(ctx, t); err != nil {
+			return nil, err
+		}
 	}
 	var cmds, summaries []string
 	if url != r.URL {

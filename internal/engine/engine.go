@@ -47,6 +47,10 @@ func upload(ctx context.Context, t ports.Transport, u domain.Upload) error {
 	cmd := fmt.Sprintf("umask 077 && mkdir -p -- %s && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
 		q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
 	if u.User != "" {
+		// Directories the user creates get the usual 0755, so a group given
+		// to the file can reach it; only the file itself is restricted.
+		cmd = fmt.Sprintf("(umask 022 && mkdir -p -- %s) && umask 077 && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
+			q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
 		cmd = "runuser -u " + q(u.User) + " -- sh -c " + q(cmd)
 	}
 	out, err := t.RunInput(ctx, cmd, u.Content)

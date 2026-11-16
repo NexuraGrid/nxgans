@@ -106,7 +106,7 @@ func TestApplyUploadsFilesOverStdinBeforeCommands(t *testing.T) {
 }
 
 func TestApplyUploadsAsUserWithRunuser(t *testing.T) {
-	inner := "umask 077 && mkdir -p -- '/srv/shop' && cat > '/srv/shop/.env.nxgans-tmp' && chmod 0640 -- '/srv/shop/.env.nxgans-tmp' && mv -f -- '/srv/shop/.env.nxgans-tmp' '/srv/shop/.env'"
+	inner := "(umask 022 && mkdir -p -- '/srv/shop') && umask 077 && cat > '/srv/shop/.env.nxgans-tmp' && chmod 0640 -- '/srv/shop/.env.nxgans-tmp' && mv -f -- '/srv/shop/.env.nxgans-tmp' '/srv/shop/.env'"
 	up := "runuser -u 'deploy' -- sh -c '" + strings.ReplaceAll(inner, "'", `'\''`) + "'"
 	fake := porttest.NewFake().On(up, ports.Output{})
 	res := stubResource{id: "r", changes: []domain.Change{{

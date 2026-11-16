@@ -100,3 +100,21 @@ func TestRepoRefusesExcludeBlockWithoutEnd(t *testing.T) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
 }
+
+func TestRepoTrackedAtHeadCanMoveToACommitThatDoesNotTrackIt(t *testing.T) {
+	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
+		On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
+		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"}).
+		On(lsGenerated, ports.Output{Stdout: ".env\n"}).On(readExclude, ports.Output{Stdout: excludeBlock})
+
+	changes, err := genRepo.Plan(context.Background(), fake)
+
+	want := []string{
+		deployGit + " -C '/srv/shop' fetch -q --depth 1 origin 'refs/heads/main'",
+		guard(shaB, ".env"), guard(shaB, "public/*.htaccess"),
+		deployGit + " -C '/srv/shop' checkout -q --detach '" + shaB + "'",
+	}
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, want) {
+		t.Fatalf("got %q err=%v", commands(changes), err)
+	}
+}
