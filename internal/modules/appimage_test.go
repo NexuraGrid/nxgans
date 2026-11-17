@@ -14,7 +14,7 @@ import (
 const (
 	appHash  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	appURL   = "https://example.com/Tool-1.0-x86_64.AppImage"
-	appQuery = `p='/opt/appimages/tool.AppImage'; if [ -L "$p" ] || [ ! -f "$p" ]; then exit 4; fi; sha256sum -- "$p" | cut -d ' ' -f 1; stat -c %a -- "$p"`
+	appQuery = `p='/opt/appimages/tool.AppImage'; if [ -L "$p" ] || [ ! -f "$p" ]; then exit 4; fi; sha256sum -- "$p" | cut -d ' ' -f 1; stat -c '%u:%g %a' -- "$p"`
 )
 
 const appDir = "[ -d /opt/appimages ] || exit 4; stat -c '%u %a' -- /opt/appimages"
@@ -40,7 +40,9 @@ func TestAppImageMissingIsDownloadedAndVerified(t *testing.T) {
 	for _, want := range []string{
 		"mkdir -p -m 0755 /opt/appimages",
 		"mktemp /opt/appimages/.nxgans.XXXXXX",
-		"curl -fsSL --proto '=https' -o \"$tmp\" -- '" + appURL + "'",
+		"curl -fsSL --proto '=https' --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o \"$tmp\" -- '" + appURL + "'",
+		"wget -q -T 60 -O \"$tmp\" -- '" + appURL + "'",
+		`trap 'rm -f -- "$tmp"; exit 129' HUP INT TERM`,
 		"echo '" + appHash + `  '"$tmp" | sha256sum -c - >/dev/null`,
 		"chmod 0755 \"$tmp\"",
 		"mv -f -- \"$tmp\" '/opt/appimages/tool.AppImage'",
@@ -53,7 +55,7 @@ func TestAppImageMissingIsDownloadedAndVerified(t *testing.T) {
 }
 
 func TestAppImageSameHashAndModeHasNoChanges(t *testing.T) {
-	fake := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n755\n"})
+	fake := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n0:0 755\n"})
 	changes, err := appImage().Plan(context.Background(), fake)
 	if err != nil || len(changes) != 0 {
 		t.Fatalf("expected no changes, got %v err=%v", commands(changes), err)
@@ -61,7 +63,7 @@ func TestAppImageSameHashAndModeHasNoChanges(t *testing.T) {
 }
 
 func TestAppImageDifferentHashIsReplaced(t *testing.T) {
-	fake := appHost().On(appQuery, ports.Output{Stdout: strings.Repeat("f", 64) + "\n755\n"})
+	fake := appHost().On(appQuery, ports.Output{Stdout: strings.Repeat("f", 64) + "\n0:0 755\n"})
 	changes, _ := appImage().Plan(context.Background(), fake)
 	if len(changes) != 1 || !strings.Contains(changes[0].Summary, "replace") || !strings.Contains(changes[0].Commands[0], "sha256sum -c") {
 		t.Fatalf("got %+v", changes)
@@ -69,7 +71,7 @@ func TestAppImageDifferentHashIsReplaced(t *testing.T) {
 }
 
 func TestAppImageWrongModeIsFixed(t *testing.T) {
-	fake := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n644\n"})
+	fake := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n0:0 644\n"})
 	changes, _ := appImage().Plan(context.Background(), fake)
 	if !reflect.DeepEqual(commands(changes), []string{"chmod 0755 -- '/opt/appimages/tool.AppImage'"}) {
 		t.Fatalf("got %v", commands(changes))
@@ -77,7 +79,7 @@ func TestAppImageWrongModeIsFixed(t *testing.T) {
 }
 
 func TestAppImageAbsentIsRemovedOnlyWhenPresent(t *testing.T) {
-	present := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n755\n"})
+	present := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n0:0 755\n"})
 	changes, _ := modules.AppImage{Name: "tool", State: "absent"}.Plan(context.Background(), present)
 	if !reflect.DeepEqual(commands(changes), []string{"rm -f -- '/opt/appimages/tool.AppImage'"}) {
 		t.Fatalf("got %v", commands(changes))
@@ -121,6 +123,26 @@ func TestAppImageRefusesUnsafeDir(t *testing.T) {
 		_, err := appImage().Plan(context.Background(), fake)
 		if err == nil || !strings.Contains(err.Error(), "must be owned by root") {
 			t.Errorf("%q: got %v", stat, err)
+		}
+	}
+}
+
+func TestAppImageNotOwnedByRootIsGivenBackToRoot(t *testing.T) {
+	cases := []struct {
+		stat, summary string
+		want          []string
+	}{
+		{"1000:1000 755", "set owner root:root", []string{"chown 0:0 -- '/opt/appimages/tool.AppImage'"}},
+		{"0:1000 755", "set owner root:root", []string{"chown 0:0 -- '/opt/appimages/tool.AppImage'"}},
+		{"1000:0 644", "set owner root:root, mode 644 -> 0755", []string{"chown 0:0 -- '/opt/appimages/tool.AppImage'", "chmod 0755 -- '/opt/appimages/tool.AppImage'"}},
+	}
+	for _, c := range cases {
+		fake := appHost().On(appQuery, ports.Output{Stdout: appHash + "\n" + c.stat + "\n"})
+
+		changes, err := appImage().Plan(context.Background(), fake)
+
+		if err != nil || len(changes) != 1 || changes[0].Summary != c.summary || !reflect.DeepEqual(changes[0].Commands, c.want) {
+			t.Fatalf("%s: got %+v err=%v", c.stat, changes, err)
 		}
 	}
 }

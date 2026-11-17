@@ -45,7 +45,7 @@ func (a AppImage) Plan(ctx context.Context, t ports.Transport) ([]domain.Change,
 	if err != nil {
 		return nil, err
 	}
-	query := "p=" + q(a.Path()) + `; if [ -L "$p" ] || [ ! -f "$p" ]; then exit 4; fi; sha256sum -- "$p" | cut -d ' ' -f 1; stat -c %a -- "$p"`
+	query := "p=" + q(a.Path()) + `; if [ -L "$p" ] || [ ! -f "$p" ]; then exit 4; fi; sha256sum -- "$p" | cut -d ' ' -f 1; stat -c '%u:%g %a' -- "$p"`
 	out, err := run(ctx, t, query, appImageMissing)
 	if err != nil {
 		return nil, err
@@ -64,22 +64,37 @@ func (a AppImage) Plan(ctx context.Context, t ports.Transport) ([]domain.Change,
 		return []domain.Change{a.change("download AppImage", a.downloadCmd())}, nil
 	}
 	fields := strings.Fields(out.Stdout)
-	if len(fields) != 2 || fields[0] != a.SHA256 {
+	if len(fields) != 3 || fields[0] != a.SHA256 {
 		return []domain.Change{a.change("replace AppImage (sha256 differs)", a.downloadCmd())}, nil
 	}
-	if fields[1] != appImageMode {
-		return []domain.Change{a.change("set mode "+fields[1]+" -> 0"+appImageMode, "chmod 0"+appImageMode+" -- "+q(a.Path()))}, nil
+	// Only root can write into the directory, but a file could still have
+	// been given to another user, who could then rewrite the program.
+	var summary []string
+	var cmds []string
+	if fields[1] != "0:0" {
+		summary = append(summary, "owner root:root")
+		cmds = append(cmds, "chown 0:0 -- "+q(a.Path()))
 	}
-	return nil, nil
+	if fields[2] != appImageMode {
+		summary = append(summary, "mode "+fields[2]+" -> 0"+appImageMode)
+		cmds = append(cmds, "chmod 0"+appImageMode+" -- "+q(a.Path()))
+	}
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	return []domain.Change{{Resource: a.ID(), Summary: "set " + strings.Join(summary, ", "), Commands: cmds}}, nil
 }
 
 // downloadCmd downloads into a temporary file in the same directory, checks
 // the sha256, and renames it into place; on any failure the temporary file is
-// removed and the installed file is left untouched.
+// removed and the installed file is left untouched, also when the session is
+// cut (hangup) or the run is stopped. A download that stalls fails instead of
+// hanging the apply: curl gives up after 30s without a connection or 60s below
+// 1 KB/s, wget (GNU or BusyBox) after 60s without data.
 func (a AppImage) downloadCmd() string {
-	fetch := `if command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=https' -o "$tmp" -- ` + q(a.URL) +
-		`; else wget -q -O "$tmp" -- ` + q(a.URL) + `; fi`
-	return "mkdir -p -m 0755 " + AppImageDir + " && tmp=$(mktemp " + AppImageDir + "/.nxgans.XXXXXX) && { " +
+	fetch := `if command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=https' --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$tmp" -- ` + q(a.URL) +
+		`; else wget -q -T 60 -O "$tmp" -- ` + q(a.URL) + `; fi`
+	return "mkdir -p -m 0755 " + AppImageDir + " && tmp=$(mktemp " + AppImageDir + "/.nxgans.XXXXXX) && trap 'rm -f -- \"$tmp\"; exit 129' HUP INT TERM && { " +
 		fetch + " && echo '" + a.SHA256 + `  '"$tmp" | sha256sum -c - >/dev/null && chmod 0` + appImageMode + ` "$tmp" && mv -f -- "$tmp" ` + q(a.Path()) +
 		`; } || { rc=$?; [ -n "$tmp" ] && rm -f -- "$tmp"; exit "$rc"; }`
 }
