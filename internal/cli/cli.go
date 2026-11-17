@@ -150,7 +150,8 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 		fs.Usage()
 		return ExitUsage
 	}
-	session, err := app.Open(app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)})
+	opts := app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)}
+	session, err := app.Open(opts)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
@@ -161,11 +162,45 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 	if code := setBecomePassword(session.Hosts, *askBecomePass, stderr); code != ExitOK {
 		return code
 	}
-	if err := startTUI(ctx, session, dial); err != nil {
+	// After an inventory edit the TUI reloads the session; passwords entered
+	// once are given to the reloaded hosts instead of prompting again.
+	sshPass, becomePass := passwordsOf(session.Hosts)
+	first := true
+	load := func() (*app.Session, error) {
+		if first {
+			first = false
+			return session, nil
+		}
+		s, err := app.Open(opts)
+		if err != nil {
+			return nil, err
+		}
+		for i := range s.Hosts {
+			s.Hosts[i].SSHPassword = sshPass
+			if s.Hosts[i].Become {
+				s.Hosts[i].BecomePassword = becomePass
+			}
+		}
+		return s, nil
+	}
+	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial}); err != nil {
 		fmt.Fprintln(stderr, "error:", err) // ErrApplyFailed included: exit 1 like plan/apply
 		return ExitFailed
 	}
 	return ExitOK
+}
+
+// passwordsOf returns the SSH and sudo passwords already set on hosts.
+func passwordsOf(hosts []nxyaml.Host) (ssh, become string) {
+	for _, h := range hosts {
+		if h.SSHPassword != "" {
+			ssh = h.SSHPassword
+		}
+		if h.Become && h.BecomePassword != "" {
+			become = h.BecomePassword
+		}
+	}
+	return ssh, become
 }
 
 // stdinReader is shared by every prompt: a new bufio.Reader per prompt would
