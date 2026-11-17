@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -41,12 +42,16 @@ type Config struct {
 	// "keyboard-interactive" auth, also to the jump host. It lets a host log
 	// in before its key is installed; it is never logged or written anywhere.
 	Password string
+	// OS is "windows" for a Windows host: commands are PowerShell scripts,
+	// run with powershell -EncodedCommand. Anything else runs POSIX sh.
+	OS string
 }
 
 // Transport is an SSH connection to one host. Each Run opens a new session.
 type Transport struct {
-	client *ssh.Client
-	jump   *ssh.Client // bastion, closed with the transport
+	client  *ssh.Client
+	jump    *ssh.Client // bastion, closed with the transport
+	windows bool        // commands are PowerShell scripts
 }
 
 var _ ports.Transport = (*Transport)(nil)
@@ -93,7 +98,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake %s via proxy_command: %w%s", addr, err, conn.stderrNote())
 		}
-		return &Transport{client: client}, nil
+		return &Transport{client: client, windows: cfg.OS == "windows"}, nil
 
 	case cfg.Jump != "":
 		jumpUser, jumpAddr, err := parseJump(cfg.Jump, cfg.User)
@@ -120,7 +125,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 			bastion.Close()
 			return nil, fmt.Errorf("ssh handshake %s through jump host %s: %w", addr, jumpAddr, err)
 		}
-		return &Transport{client: client, jump: bastion}, nil
+		return &Transport{client: client, jump: bastion, windows: cfg.OS == "windows"}, nil
 	}
 
 	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
@@ -131,7 +136,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
-	return &Transport{client: client}, nil
+	return &Transport{client: client, windows: cfg.OS == "windows"}, nil
 }
 
 // errPasswordRejected stops the login after the server rejected the password
@@ -271,7 +276,14 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- sess.Run(portable(cmd)) }()
+	line := portable(cmd)
+	if t.windows {
+		line = powershell(cmd)
+		if len(line) > maxCmdLine {
+			return ports.Output{}, fmt.Errorf("run command: the PowerShell script is too long for cmd.exe (%d characters encoded, limit %d); send large content through stdin", len(line), maxCmdLine)
+		}
+	}
+	go func() { done <- sess.Run(line) }()
 
 	select {
 	case <-ctx.Done():
@@ -306,6 +318,24 @@ func (t *Transport) Close() error {
 // passes the payload untouched and sh decodes and evaluates it. stdin is left
 // free for RunInput. LC_ALL=C keeps tool output in English whatever the
 // server language is, because modules parse it.
+// powershell wraps a PowerShell script for a Windows host. OpenSSH on Windows
+// starts commands with cmd.exe by default (or PowerShell when configured), so
+// the line holds only the program, its flags and the script encoded as base64
+// UTF-16LE: neither shell interprets anything in it. Progress bars are turned
+// off (they would end up on stderr) and output is UTF-8.
+// maxCmdLine is the longest line cmd.exe accepts (8191 characters).
+const maxCmdLine = 8191
+
+func powershell(cmd string) string {
+	script := "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" + cmd
+	units := utf16.Encode([]rune(script))
+	raw := make([]byte, 2*len(units))
+	for i, u := range units {
+		raw[2*i], raw[2*i+1] = byte(u), byte(u>>8)
+	}
+	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
+}
+
 func portable(cmd string) string {
 	payload := "LC_ALL=C; export LC_ALL\n" + cmd
 	return `sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(payload)) + ` | base64 -d)"'`

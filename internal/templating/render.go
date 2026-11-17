@@ -17,6 +17,7 @@ type Host struct {
 	Address string
 	Vars    map[string]string // inventory vars (defaults, then groups, then the host's own)
 	Groups  []string          // inventory groups of the host
+	OS      string            // "linux" or "windows"
 }
 
 // Data is what a template sees: {{ .Vars.name }} (template vars) and

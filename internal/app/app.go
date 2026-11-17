@@ -72,7 +72,7 @@ func (s *Session) Render(hosts []nxyaml.Host) ([][]ports.Resource, error) {
 	states := make([][]ports.Resource, len(hosts))
 	for i, h := range hosts {
 		var err error
-		states[i], err = nxyaml.LoadState(s.state, s.secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups})
+		states[i], err = nxyaml.LoadState(s.state, s.secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups, OS: h.OS})
 		if err != nil {
 			return nil, fmt.Errorf("host %s: %w", h.Name, err)
 		}
