@@ -49,7 +49,11 @@ Running `apply` twice is safe: the second run reports `no changes`.
   loads and changed replaces the file (keeping its mode). If it does not load, the error is shown and the file
   stays untouched; press `e` to fix it or `esc` to discard your changes. If the editor fails while you fix it, your
   changes are kept.
-- Saving replaces the file: its owner, hard links and a symlink to it are not kept.
+- Saving writes the new content next to the file and renames it over it, so the file is never left half-written.
+  It keeps the file's mode, owner and group. If the inventory is a symlink, its target is updated and the link
+  stays. Before the editor opens, `e` is refused when the owner could not be kept (for example a file owned by
+  another user while you are not root: `cannot keep the owner (uid …, gid …) of <file>`) or when the file has hard
+  links, because the other names would keep the old content.
 - Passwords are asked once, before the interface starts, and reused after an inventory edit. With
   `--ask-become-pass` the sudo password is asked even if no host uses `become` yet, so hosts added by an edit get it.
 - `q` quits. During an apply, `ctrl+c` first warns and a second `ctrl+c` stops it (changes in progress may be left
