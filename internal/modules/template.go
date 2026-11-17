@@ -24,7 +24,9 @@ import (
 // A template inside a git working tree (Repo, owned by RepoOwner) is written
 // as RepoOwner instead: that user controls every directory inside the tree,
 // so reading and writing with its permissions is what keeps a planted symlink
-// from reaching anything else. Only the parents above Repo are checked.
+// from reaching anything else. Only the parents above Repo are checked, with
+// the Repo rule: root-owned or owned by RepoOwner (then the repo inspection
+// runs as RepoOwner too).
 type Template struct {
 	Path      string
 	Owner     string
@@ -116,10 +118,15 @@ func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([
 	case t.Owner != "" && t.Owner != t.RepoOwner:
 		return nil, fmt.Errorf("%s: owner must be empty or %s (templates inside repo %s are written as its owner)", t.ID(), t.RepoOwner, t.Repo)
 	}
-	if err := checkExistingParentDirs(ctx, tr, t.ID(), t.Repo); err != nil {
+	owned, err := checkOwnedParentDirs(ctx, tr, t.ID(), t.Repo, t.RepoOwner)
+	if err != nil {
 		return nil, err
 	}
-	out, err := run(ctx, tr, "p="+q(t.Repo)+`; if [ -L "$p" ]; then exit 5; fi; if [ ! -d "$p" ]; then exit 4; fi`, 4, 5)
+	tree := "p=" + q(t.Repo) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -d "$p" ]; then exit 4; fi`
+	if owned {
+		tree = t.asOwner("sh -c " + q(tree))
+	}
+	out, err := run(ctx, tr, tree, 4, 5)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot inspect repo %s: %w", t.ID(), t.Repo, err)
 	}

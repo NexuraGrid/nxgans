@@ -65,7 +65,7 @@ func TestRepoAbsentRefusals(t *testing.T) {
 		"am":               {absentHost("").On(reflogShop, ports.Output{Stdout: "am: c2\ncheckout: moving from master to FETCH_HEAD\n"}), "has work saved only in git (a local commit)"},
 		"reset":            {absentHost("").On(reflogShop, ports.Output{Stdout: "reset: moving to HEAD~1\ncheckout: moving from master to FETCH_HEAD\n"}), "has work saved only in git (a local commit)"},
 		"files not in git": {absentHost("?? notes.txt\n!! .env\n!! storage/\n"), "repo[/srv/shop]: has files that are not in git: notes.txt, storage/ (move them away or delete them by hand first)"},
-		"not a git repo":   {porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 7}), "repo[/srv/shop]: exists and is not a git repository (move it away or choose another path)"},
+		"not a git repo":   {porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 7}).On(shopParents, safeParent), "repo[/srv/shop]: exists and is not a git repository (move it away or choose another path)"},
 		"other owner":      {porttest.NewFake().On(inspectShop, ports.Output{Stdout: "root\n"}).On(shopParents, safeParent), "owned by root, not deploy"},
 	}
 	for name, c := range cases {
