@@ -104,3 +104,18 @@ func TestApplyUploadsFilesOverStdinBeforeCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyUploadsAsUserWithRunuser(t *testing.T) {
+	inner := "(umask 022 && mkdir -p -- '/srv/shop') && umask 077 && cat > '/srv/shop/.env.nxgans-tmp' && chmod 0640 -- '/srv/shop/.env.nxgans-tmp' && mv -f -- '/srv/shop/.env.nxgans-tmp' '/srv/shop/.env'"
+	up := "runuser -u 'deploy' -- sh -c '" + strings.ReplaceAll(inner, "'", `'\''`) + "'"
+	fake := porttest.NewFake().On(up, ports.Output{})
+	res := stubResource{id: "r", changes: []domain.Change{{
+		Uploads: []domain.Upload{{Path: "/srv/shop/.env", Content: []byte("SECRET=1\n"), Mode: 0o640, User: "deploy"}},
+	}}}
+
+	rep := engine.Apply(context.Background(), "web1", fake, []ports.Resource{res})
+
+	if rep.Failed() || len(fake.Ran) != 1 || fake.Ran[0] != up || fake.Stdin[0] != "SECRET=1\n" {
+		t.Fatalf("ran %v rep=%+v", fake.Ran, rep)
+	}
+}

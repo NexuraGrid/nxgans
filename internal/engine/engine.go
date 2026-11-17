@@ -40,11 +40,19 @@ func Apply(ctx context.Context, host string, t ports.Transport, resources []port
 }
 
 // upload writes u atomically: a temporary file next to the target, created
-// with a restrictive umask, then renamed into place.
+// with a restrictive umask, then renamed into place. With u.User the whole
+// write runs as that user, so a path it controls cannot redirect it.
 func upload(ctx context.Context, t ports.Transport, u domain.Upload) error {
 	tmp := q(u.Path + ".nxgans-tmp")
 	cmd := fmt.Sprintf("umask 077 && mkdir -p -- %s && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
 		q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
+	if u.User != "" {
+		// Directories the user creates get the usual 0755, so a group given
+		// to the file can reach it; only the file itself is restricted.
+		cmd = fmt.Sprintf("(umask 022 && mkdir -p -- %s) && umask 077 && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
+			q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
+		cmd = "runuser -u " + q(u.User) + " -- sh -c " + q(cmd)
+	}
 	out, err := t.RunInput(ctx, cmd, u.Content)
 	if err != nil {
 		return err

@@ -17,6 +17,7 @@ type Upload struct {
 	Path    string
 	Content []byte
 	Mode    uint32 // e.g. 0o600
+	User    string // when set, the file is written as this user (runuser), not as root
 }
 
 // ResourceReport is the outcome of planning (and optionally applying) one resource.

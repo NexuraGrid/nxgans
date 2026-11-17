@@ -597,3 +597,53 @@ func TestCheckStateAcceptsDeployKeyWithoutSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadStateTemplateInsideRepoIsWrittenAsItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(filepath.Join(dir, "env.tmpl"), []byte("A=1\n"), 0o600)
+	os.WriteFile(state, []byte(`repos:
+  - path: /srv/app
+    url: https://github.com/acme/app.git
+    ref: main
+    owner: deploy
+  - path: /srv/app/vendor/lib
+    url: https://github.com/acme/lib.git
+    ref: v1
+    owner: lib
+templates:
+  - path: /srv/app/public/.htaccess
+    src: env.tmpl
+  - path: /srv/app/.env
+    src: env.tmpl
+  - path: /srv/app/vendor/lib/.env
+    src: env.tmpl
+  - path: /srv/application/.env
+    src: env.tmpl
+`), 0o600)
+
+	res, err := nxyaml.LoadState(state, nil, templating.Host{})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ports.Resource{}
+	for _, r := range res {
+		byID[r.ID()] = r
+	}
+	if r := byID["repo[/srv/app]"].(modules.Repo); !reflect.DeepEqual(r.Generated, []string{".env", "public/.htaccess"}) {
+		t.Fatalf("got %q", r.Generated)
+	}
+	if r := byID["repo[/srv/app/vendor/lib]"].(modules.Repo); !reflect.DeepEqual(r.Generated, []string{".env"}) {
+		t.Fatalf("deepest repo must own the template, got %q", r.Generated)
+	}
+	if tp := byID["template[/srv/app/.env]"].(modules.Template); tp.Repo != "/srv/app" || tp.RepoOwner != "deploy" {
+		t.Fatalf("got %+v", tp)
+	}
+	if tp := byID["template[/srv/app/vendor/lib/.env]"].(modules.Template); tp.Repo != "/srv/app/vendor/lib" || tp.RepoOwner != "lib" {
+		t.Fatalf("got %+v", tp)
+	}
+	if tp := byID["template[/srv/application/.env]"].(modules.Template); tp.Repo != "" {
+		t.Fatalf("a sibling path is not inside the repo, got %+v", tp)
+	}
+}
