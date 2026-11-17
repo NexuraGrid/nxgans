@@ -688,7 +688,7 @@ it was solved.
 | `the sudo password was rejected` | wrong password | stop and check it (see the faillock warning in step 4) |
 | `no supported package manager found on host` | the distribution has no `apt-get`, `dnf`, `yum`, `zypper`, `pacman` or `apk` | [real problem 4](#4-the-first-plan-no-supported-package-manager) |
 | `flag provided but not defined: -i inventory.yaml ...` | arguments passed as one word | write them out in full (step 9) |
-| `refusing: parent directory ... is writable by ...` | the folder is not owned by root | `sudo chown root:root` and `sudo chmod 755` that folder |
+| `refusing: parent directory ... is writable by ...` | the folder is not owned by root (for a `repos` path: not owned by root or by the repo `owner`), or another group or everyone can write it | `sudo chown root:root` and `sudo chmod 755` that folder (for a repo, owning it by the repo `owner` is fine too) |
 | `map has no entry for key` | a template variable is missing | check the names in the inventory and `vars` |
 | `secret not found` | the key is not in the secrets file | check the dotted name, for example `db.password` |
 | `template uses secrets but no secrets file was given` | forgot `--secrets` | add `--secrets <file>.age` |

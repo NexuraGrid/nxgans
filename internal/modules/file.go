@@ -136,7 +136,8 @@ func (f File) checkParents(ctx context.Context, t ports.Transport) error {
 	if err != nil {
 		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
 	}
-	return checkParentStat(f.ID(), out.Stdout)
+	_, err = checkParentStat(f.ID(), out.Stdout, "")
+	return err
 }
 
 // checkExistingParents is checkParents for a path whose parents may not all
@@ -147,6 +148,15 @@ func (f File) checkExistingParents(ctx context.Context, t ports.Transport) error
 
 // checkExistingParentDirs checks the parents of p that exist; id prefixes errors.
 func checkExistingParentDirs(ctx context.Context, t ports.Transport, id, p string) error {
+	_, err := checkOwnedParentDirs(ctx, t, id, p, "")
+	return err
+}
+
+// checkOwnedParentDirs is checkExistingParentDirs that also accepts parents
+// owned by user (when not empty). It reports whether any parent is owned by
+// user: that user can then rename or swap everything below it, so every
+// command under such a path must run as that user, never as root.
+func checkOwnedParentDirs(ctx context.Context, t ports.Transport, id, p, user string) (bool, error) {
 	parents := parentDirs(p)
 	args := make([]string, len(parents))
 	for i, d := range parents {
@@ -155,26 +165,29 @@ func checkExistingParentDirs(ctx context.Context, t ports.Transport, id, p strin
 	cmd := "for d in " + strings.Join(args, " ") + `; do if [ -e "$d" ] || [ -L "$d" ]; then stat -c '%U:%G:%a:%n' -- "$d" || exit 1; fi; done`
 	out, err := run(ctx, t, cmd)
 	if err != nil {
-		return fmt.Errorf("%s: cannot inspect parent directories: %w", id, err)
+		return false, fmt.Errorf("%s: cannot inspect parent directories: %w", id, err)
 	}
-	return checkParentStat(id, out.Stdout)
+	return checkParentStat(id, out.Stdout, user)
 }
 
-// checkParentStat checks "owner:group:mode:name" lines from stat.
-func checkParentStat(id, stdout string) error {
+// checkParentStat checks "owner:group:mode:name" lines from stat. A parent
+// owned by user (when not empty) passes too; the result says whether one did.
+func checkParentStat(id, stdout, user string) (bool, error) {
+	owned := false
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		fields := strings.SplitN(line, ":", 4) // the name is last and may contain ':'
 		if len(fields) != 4 {
-			return fmt.Errorf("%s: unexpected stat output %q", id, line)
+			return false, fmt.Errorf("%s: unexpected stat output %q", id, line)
 		}
 		owner, group, name := fields[0], fields[1], fields[3]
 		mode, err := strconv.ParseUint(fields[2], 8, 32)
 		if err != nil {
-			return fmt.Errorf("%s: unexpected mode %q for %s", id, fields[2], name)
+			return false, fmt.Errorf("%s: unexpected mode %q for %s", id, fields[2], name)
 		}
+		byUser := user != "" && owner == user
 		var who string
 		switch {
-		case owner != "root":
+		case owner != "root" && !byUser:
 			who = "user " + owner
 		case mode&0o020 != 0 && group != "root":
 			who = "group " + group
@@ -182,10 +195,14 @@ func checkParentStat(id, stdout string) error {
 			who = "everyone"
 		}
 		if who != "" {
-			return fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the file could be swapped for a symlink; make it owned by root and not writable by others (a files entry listed before this one can do it)", id, name, who)
+			if user != "" {
+				return false, fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the path could be swapped for a symlink; make it owned by root or %s and not writable by others", id, name, who, user)
+			}
+			return false, fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the file could be swapped for a symlink; make it owned by root and not writable by others (a files entry listed before this one can do it)", id, name, who)
 		}
+		owned = owned || byUser
 	}
-	return nil
+	return owned, nil
 }
 
 // parentDirs returns every ancestor of p, from "/" down to its direct parent.

@@ -53,9 +53,12 @@ const (
 //
 // Every git command that touches the working tree runs as Owner (runuser), so
 // the files belong to the application user and git never runs as root inside
-// a directory that user controls (its .git/config could run commands). The
-// parents of Path get the same root-owned check as files. Only https URLs are
-// accepted for public repositories.
+// a directory that user controls (its .git/config could run commands). Each
+// parent of Path must be root-owned or owned by Owner, and not writable by
+// anyone else. When one is owned by Owner (a home directory), Owner can swap
+// anything below it, so every command for the repo runs as Owner, root
+// included ones like the mkdir of the clone and the rm -rf of state absent.
+// Only https URLs are accepted for public repositories.
 //
 // A private repository has a Key (kept on the host by its RepoKey resource,
 // planned right before it): git then runs only over ssh with that key and
@@ -75,6 +78,8 @@ type Repo struct {
 	State     string
 	Key       *RepoKey // nil for a public repository
 	Generated []string
+
+	ownerPath bool // a parent is owned by Owner: run everything as Owner
 }
 
 func (r Repo) ID() string { return "repo[" + r.Path + "]" }
@@ -93,12 +98,34 @@ func (r Repo) ownerGit(args string) string {
 
 func (r Repo) inTree(args string) string { return r.ownerGit("-C " + q(r.Path) + " " + args) }
 
+// sh runs a command as root, or as Owner when the path is owner-controlled.
+func (r Repo) sh(cmd string) string {
+	if r.ownerPath {
+		return "runuser -u " + q(r.Owner) + " -- " + cmd
+	}
+	return cmd
+}
+
+// script is sh for a shell script.
+func (r Repo) script(s string) string {
+	if r.ownerPath {
+		return r.sh("sh -c " + q(s))
+	}
+	return s
+}
+
 func (r Repo) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
+	// The parents first: they decide who may run the inspection below.
+	owned, err := checkOwnedParentDirs(ctx, t, r.ID(), r.Path, r.Owner)
+	if err != nil {
+		return nil, err
+	}
+	r.ownerPath = owned
 	inspect := "p=" + q(r.Path) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 4; fi; if [ ! -d "$p" ]; then exit 6; fi; if [ ! -d "$p/.git" ]; then exit 7; fi; stat -c %U -- "$p"`
-	out, err := run(ctx, t, inspect, repoMissing, repoSymlink, repoNotDir, repoNotGitRepo)
+	out, err := run(ctx, t, r.script(inspect), repoMissing, repoSymlink, repoNotDir, repoNotGitRepo)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot inspect path: %w", r.ID(), err)
 	}
@@ -109,9 +136,6 @@ func (r Repo) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 		return nil, fmt.Errorf("%s: exists and is not a directory", r.ID())
 	case repoNotGitRepo:
 		return nil, fmt.Errorf("%s: exists and is not a git repository (move it away or choose another path)", r.ID())
-	}
-	if err := checkExistingParentDirs(ctx, t, r.ID(), r.Path); err != nil {
-		return nil, err
 	}
 	absent := r.State == StateAbsent
 	if out.ExitCode == repoMissing {
@@ -141,12 +165,16 @@ func (r Repo) planClone(ctx context.Context, t ports.Transport) ([]domain.Change
 		return nil, err
 	}
 	cmds := []string{
-		"mkdir -p -- " + q(path.Dir(r.Path)),
-		"mkdir -m 0755 -- " + q(r.Path),
-		"chown -h " + q(r.Owner) + " -- " + q(r.Path),
-		r.ownerGit("init -q -- " + q(r.Path)),
-		r.inTree("remote add origin " + q(r.URL)),
+		r.sh("mkdir -p -- " + q(path.Dir(r.Path))),
+		r.sh("mkdir -m 0755 -- " + q(r.Path)),
 	}
+	if !r.ownerPath { // created as Owner, it already belongs to Owner
+		cmds = append(cmds, "chown -h "+q(r.Owner)+" -- "+q(r.Path))
+	}
+	cmds = append(cmds,
+		r.ownerGit("init -q -- "+q(r.Path)),
+		r.inTree("remote add origin "+q(r.URL)),
+	)
 	cmds = append(cmds, r.checkout(refspec, sha)...)
 	changes := []domain.Change{{Resource: r.ID(), Summary: summary, Commands: cmds}}
 	if ch, ok, _ := r.excludeChange(""); ok { // after the clone: it writes into .git
@@ -285,8 +313,10 @@ func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Chang
 	if len(outside) > 0 {
 		return nil, fmt.Errorf("%s: has files that are not in git: %s (move them away or delete them by hand first)", r.ID(), listSome(outside))
 	}
-	// Run as root, so nothing the owner cannot read hides from it.
-	others, err := run(ctx, t, "find "+q(r.Path)+" ! -user "+q(r.Owner)+" -print -quit")
+	// As root, nothing the owner cannot read hides from it. Under an
+	// owner-controlled path it runs as Owner: a directory Owner cannot read
+	// makes find fail, which refuses the delete too.
+	others, err := run(ctx, t, r.sh("find "+q(r.Path)+" ! -user "+q(r.Owner)+" -print -quit"))
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot check file owners: %w", r.ID(), err)
 	}
@@ -305,10 +335,12 @@ func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Chang
 	if sha != "" {
 		at = "at " + short(sha)
 	}
-	// The parents passed the root-owned check, so the path cannot be swapped;
-	// rm -rf does not follow symlinks inside the tree.
+	// With root-owned parents the path cannot be swapped; under an
+	// owner-controlled one the delete runs as Owner, so a swapped path can
+	// only reach what Owner could delete anyway. rm -rf does not follow
+	// symlinks inside the tree.
 	del := "p=" + q(r.Path) + `; if [ -L "$p" ] || [ ! -d "$p/.git" ]; then echo 'refusing to delete: not a git working tree' >&2; exit 1; fi; rm -rf -- "$p"`
-	return []domain.Change{{Resource: r.ID(), Summary: "delete working tree (" + at + ")", Commands: []string{del}}}, nil
+	return []domain.Change{{Resource: r.ID(), Summary: "delete working tree (" + at + ")", Commands: []string{r.script(del)}}}, nil
 }
 
 // checkSavedWork fails when the clone holds work that lives only in .git: a

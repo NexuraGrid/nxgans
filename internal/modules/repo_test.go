@@ -180,7 +180,7 @@ func TestRepoPlanErrors(t *testing.T) {
 		{"not a git repository", ports.Output{ExitCode: 7}, ports.Output{}, safeParent, "exists and is not a git repository"},
 		{"not a directory", ports.Output{ExitCode: 6}, ports.Output{}, safeParent, "exists and is not a directory"},
 		{"symlink", ports.Output{ExitCode: 5}, ports.Output{}, safeParent, "refusing to manage a symbolic link"},
-		{"writable parent", ports.Output{ExitCode: 4}, ports.Output{}, ports.Output{Stdout: "root:root:755:/\ndeploy:deploy:755:/srv\n"}, "parent directory /srv is writable by user deploy"},
+		{"writable parent", ports.Output{ExitCode: 4}, ports.Output{}, ports.Output{Stdout: "root:root:755:/\nwww-data:www-data:755:/srv\n"}, "parent directory /srv is writable by user www-data"},
 		{"ls-remote fails", ports.Output{ExitCode: 4}, ports.Output{ExitCode: 128, Stderr: "fatal: repository not found"}, safeParent, "repository not found"},
 	}
 	for _, c := range cases {
