@@ -423,7 +423,7 @@ func windowsState(path string, f stateFile) ([]ports.Resource, error) {
 	for _, p := range f.Packages {
 		switch p.Manager {
 		case "", "system":
-			res = append(res, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+			res = append(res, modules.WinPackage{Name: p.Name, State: p.State, Version: p.Version})
 		default:
 			return nil, fmt.Errorf("%s: package %q: manager %s is not available on windows hosts (packages there are installed with winget)", path, p.Name, p.Manager)
 		}
