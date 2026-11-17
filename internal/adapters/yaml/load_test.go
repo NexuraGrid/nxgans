@@ -706,3 +706,43 @@ func TestLoadStateTemplateInsideGitDirIsNotGenerated(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadStateLinksTemplatesToDirectoriesCreatedEarlier(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(filepath.Join(dir, "index.tmpl"), []byte("hi\n"), 0o600)
+	os.WriteFile(state, []byte(`files:
+  - path: /srv/demo/www/
+    state: directory
+    owner: root
+    mode: "0755"
+  - path: /etc/hosts
+    owner: root
+templates:
+  - path: /srv/demo/www/index.html
+    src: index.tmpl
+  - path: /srv/demo/www/sub/page.html
+    src: index.tmpl
+  - path: /etc/hosts.d/x
+    src: index.tmpl
+`), 0o600)
+
+	res, err := nxyaml.LoadState(state, nil, templating.Host{})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ports.Resource{}
+	for _, r := range res {
+		byID[r.ID()] = r
+	}
+	if tp := byID["template[/srv/demo/www/index.html]"].(modules.Template); tp.Dir != "/srv/demo/www" {
+		t.Fatalf("the template's directory is created by a files entry, got %+v", tp)
+	}
+	if tp := byID["template[/srv/demo/www/sub/page.html]"].(modules.Template); tp.Dir != "" {
+		t.Fatalf("only the template's own directory counts (sub is created by nobody), got %+v", tp)
+	}
+	if tp := byID["template[/etc/hosts.d/x]"].(modules.Template); tp.Dir != "" {
+		t.Fatalf("a files entry without state: directory creates nothing, got %+v", tp)
+	}
+}
