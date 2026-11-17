@@ -19,6 +19,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **`repos` module**: clone or update public and private (deploy key) git repositories at a tag, branch or commit, templates inside a repo written as its owner, repos under folders owned by the repo owner (`odd/tasks/nxgans-repos.md`).
 - **`plan` on a fresh host**: a template whose directory a `files` entry creates in the same run is shown as pending, not failed.
 - **Package availability in `plan`**: a package no repository has fails in `plan` (apt, dnf, zypper, pacman, apk).
+- **AppImage downloads**: stalled downloads time out, the temporary file is removed on hangup, and the file owner is checked.
 - **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
@@ -26,7 +27,6 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
 - **Follow-ups from the first real trial** (roadmap 5, `odd/tasks/nxgans-roadmap-5.md`):
-  - AppImages: a time limit for downloads, remove the temporary file on hangup, and check the file owner.
   - A wrong SSH password counts twice (`password` and `keyboard-interactive`) for `MaxAuthTries` and fail2ban;
     warn when a key is set but unusable and a password is used instead.
   - The `wget` fallback for AppImages does not pin https on redirects (the sha256 still guards the content);
