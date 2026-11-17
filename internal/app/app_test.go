@@ -10,6 +10,7 @@ import (
 
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
+	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
 )
@@ -136,12 +137,13 @@ func TestExecuteRunsEveryHostAndReportsEvents(t *testing.T) {
 	var events []string
 	ev := app.Events{
 		HostStart: func(h nxyaml.Host) { events = append(events, "start "+h.Name) },
+		Resource:  func(h nxyaml.Host, rr domain.ResourceReport) { events = append(events, h.Name+" "+rr.Resource) },
 		HostDone:  func(r app.HostResult) { events = append(events, "done "+r.Host.Name) },
 	}
 
 	results := app.Execute(context.Background(), app.Apply, s.Hosts, states, dial, ev)
 
-	if got := strings.Join(events, ","); got != "start web1,done web1,start db1,done db1" {
+	if got := strings.Join(events, ","); got != "start web1,web1 file[/var/www/app/.env],done web1,start db1,done db1" {
 		t.Fatalf("events = %s", got)
 	}
 	if len(results) != 2 || results[0].Failed() || !results[0].Report.Resources[0].Applied {

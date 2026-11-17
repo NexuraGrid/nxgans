@@ -1,6 +1,6 @@
 # nxgans TUI
 
-Objective: optional terminal UI to run plan/apply and edit the inventory; the existing CLI keeps working unchanged. Branch: `feat/tui`. Delivery: ask-on-risk. Test runner: `go test ./...`.
+Objective: optional terminal UI to run plan/apply and edit the inventory; the existing CLI keeps working unchanged. Branches: `feat/tui-app-service` (PR1: T1+T2), `feat/tui-command` (PR2: T3), `feat/tui-inventory-edit` (PR3: T4+T5), each based on the previous. Delivery: ask-on-risk, chain `stacked-to-main`. Test runner: `go test ./...`.
 
 ## Specs
 
@@ -12,8 +12,8 @@ Objective: optional terminal UI to run plan/apply and edit the inventory; the ex
 
 ## Tasks
 
-- [ ] T1 (S1, S5) extract `internal/app` service; CLI uses it — inline
-- [ ] T2 (S3, S5) per-resource progress callback in engine/app (optional, CLI unaffected) — inline
+- [x] T1 (S1, S5) extract `internal/app` service; CLI uses it — inline — 602f49b
+- [ ] T2 (S3, S5) per-resource progress callback in engine/app (optional, CLI unaffected) — inline — commit "feat(engine): report each resource as it finishes"
 - [ ] T3 (S2, S3) `nxgans tui` command with Bubble Tea: host selection, plan, review, confirm, apply — inline
 - [ ] T4 (S4) inventory edit from the TUI with `$EDITOR` + validation + reload — inline
 - [ ] T5 (S1-S4) README/help docs — inline
@@ -27,3 +27,6 @@ Route evidence: single sequential feature, no parallel disjoint units, no contex
 - L3 (2026-11-16, user): accepted recommendation "$EDITOR + validación" over forms for inventory editing: "Ok vamos con eso que me recomiendas".
 - L4: Exploration: engine.Plan/Apply already return `domain.HostReport` (no printing); orchestration lives in `cli.Run` (internal/cli/cli.go:45-140). `runEditor` exists in internal/cli/secrets_edit.go:225.
 - L5: Decision: TUI takes the same `-i -s --secrets --age-key --ask-ssh-pass --ask-become-pass` flags; passwords are prompted before the TUI starts. Dependency added: Bubble Tea (Risk item 5).
+- L6: T1: RED (build failure, no internal/app) → GREEN; `go vet ./...` clean; `go test -count=1 ./...` all ok; CLI tests unchanged. Commit 602f49b. Assess (untracked `.atl/` excluded): medium, review_due false (under_budget).
+- L7: T2: RED (PlanNotify/ApplyNotify and Events.Resource undefined) → GREEN; full suite ok. Running count 532 + T2 > 400 → ask-on-risk: chain strategy asked before committing T2.
+- L8 (2026-11-16, user): "vamos con tu recomendacion" → chain strategy `stacked-to-main`. Slices: PR1 T1+T2 (~600 lines; T1 alone is ~530 and cohesive, ~110 of them moved code → `size:exception` recommended), PR2 T3, PR3 T4+T5. Branch `feat/tui` renamed to `feat/tui-app-service`.

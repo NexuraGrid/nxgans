@@ -124,6 +124,7 @@ func (r HostResult) Failed() bool { return r.DialErr != nil || r.Report.Failed()
 // Events are optional callbacks fired while Execute runs, in order.
 type Events struct {
 	HostStart func(h nxyaml.Host)
+	Resource  func(h nxyaml.Host, rr domain.ResourceReport) // each resource as it finishes
 	HostDone  func(r HostResult)
 }
 
@@ -140,10 +141,14 @@ func Execute(ctx context.Context, mode Mode, hosts []nxyaml.Host, states [][]por
 		if err != nil {
 			r.DialErr = err
 		} else {
+			var notify func(domain.ResourceReport)
+			if ev.Resource != nil {
+				notify = func(rr domain.ResourceReport) { ev.Resource(h, rr) }
+			}
 			if mode == Apply {
-				r.Report = engine.Apply(ctx, h.Name, t, states[i])
+				r.Report = engine.ApplyNotify(ctx, h.Name, t, states[i], notify)
 			} else {
-				r.Report = engine.Plan(ctx, h.Name, t, states[i])
+				r.Report = engine.PlanNotify(ctx, h.Name, t, states[i], notify)
 			}
 			t.Close()
 		}
