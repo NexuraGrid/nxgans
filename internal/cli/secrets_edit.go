@@ -15,6 +15,7 @@ import (
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
+	"github.com/NexuraGrid/nxgans/internal/app"
 )
 
 const recipientsFileName = ".age-recipients"
@@ -159,7 +160,7 @@ func readRecipientsFile(path string) ([]string, error) {
 }
 
 func decryptFile(keyFlag, file string, stderr io.Writer) ([]age.Identity, []byte, int) {
-	key := resolveAgeKey(keyFlag)
+	key := app.ResolveAgeKey(keyFlag)
 	if key == "" {
 		fmt.Fprintln(stderr, "error: no age key (use --age-key, NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 		return nil, nil, ExitUsage

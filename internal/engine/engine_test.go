@@ -119,3 +119,32 @@ func TestApplyUploadsAsUserWithRunuser(t *testing.T) {
 		t.Fatalf("ran %v rep=%+v", fake.Ran, rep)
 	}
 }
+
+func TestNotifyReportsEachResourceAsItFinishes(t *testing.T) {
+	fake := porttest.NewFake().On("useradd juan", ports.Output{})
+	a := stubResource{id: "user[juan]", changes: []domain.Change{{Resource: "user[juan]", Summary: "create", Commands: []string{"useradd juan"}}}}
+	b := stubResource{id: "group[docker]", err: errors.New("boom")}
+
+	for _, tt := range []struct {
+		name string
+		run  func(func(domain.ResourceReport)) domain.HostReport
+	}{
+		{"plan", func(n func(domain.ResourceReport)) domain.HostReport {
+			return engine.PlanNotify(context.Background(), "web1", fake, []ports.Resource{a, b}, n)
+		}},
+		{"apply", func(n func(domain.ResourceReport)) domain.HostReport {
+			return engine.ApplyNotify(context.Background(), "web1", fake, []ports.Resource{a, b}, n)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen []domain.ResourceReport
+			rep := tt.run(func(rr domain.ResourceReport) { seen = append(seen, rr) })
+			if len(seen) != 2 || seen[0].Resource != "user[juan]" || seen[1].Err == nil {
+				t.Fatalf("seen = %+v", seen)
+			}
+			if seen[0].Applied != rep.Resources[0].Applied || len(rep.Resources) != 2 {
+				t.Fatalf("notified %+v, reported %+v", seen, rep.Resources)
+			}
+		})
+	}
+}

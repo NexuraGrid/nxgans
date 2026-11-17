@@ -13,10 +13,20 @@ import (
 
 // Plan computes the pending changes of every resource without modifying the host.
 func Plan(ctx context.Context, host string, t ports.Transport, resources []ports.Resource) domain.HostReport {
+	return PlanNotify(ctx, host, t, resources, nil)
+}
+
+// PlanNotify is Plan that also passes each resource report to notify, when
+// not nil, as soon as that resource is done.
+func PlanNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
 	for _, r := range resources {
 		changes, err := r.Plan(ctx, t)
-		rep.Resources = append(rep.Resources, domain.ResourceReport{Resource: r.ID(), Changes: changes, Err: err})
+		rr := domain.ResourceReport{Resource: r.ID(), Changes: changes, Err: err}
+		rep.Resources = append(rep.Resources, rr)
+		if notify != nil {
+			notify(rr)
+		}
 	}
 	return rep
 }
@@ -26,6 +36,12 @@ func Plan(ctx context.Context, host string, t ports.Transport, resources []ports
 // (e.g. a group created earlier in the run). A failing resource is reported
 // and the run continues with the next one.
 func Apply(ctx context.Context, host string, t ports.Transport, resources []ports.Resource) domain.HostReport {
+	return ApplyNotify(ctx, host, t, resources, nil)
+}
+
+// ApplyNotify is Apply that also passes each resource report to notify, when
+// not nil, as soon as that resource is done.
+func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
 	for _, r := range resources {
 		rr := domain.ResourceReport{Resource: r.ID()}
@@ -35,6 +51,9 @@ func Apply(ctx context.Context, host string, t ports.Transport, resources []port
 			rr.Applied = rr.Err == nil
 		}
 		rep.Resources = append(rep.Resources, rr)
+		if notify != nil {
+			notify(rr)
+		}
 	}
 	return rep
 }

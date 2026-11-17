@@ -9,17 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/term"
 
-	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/domain"
-	"github.com/NexuraGrid/nxgans/internal/engine"
-	"github.com/NexuraGrid/nxgans/internal/ports"
-	"github.com/NexuraGrid/nxgans/internal/templating"
 )
 
 // Exit codes.
@@ -30,7 +26,7 @@ const (
 )
 
 // Dialer opens a transport to a host.
-type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
+type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
@@ -73,26 +69,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		return ExitUsage
 	}
 
-	hosts, err := nxyaml.LoadInventory(*inv)
+	session, err := app.Open(app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)})
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
-	var secrets ports.Secrets
-	if len(secretFiles) > 0 {
-		store, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: resolveAgeKey(*ageKey)}, secretFiles...)
-		if err != nil {
-			fmt.Fprintln(stderr, "error:", err)
-			return ExitUsage
-		}
-		secrets = store
-	}
-	// Host-independent problems are reported once, before host selection.
-	if err := nxyaml.CheckState(*statePath); err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
-	}
-	hosts, err = selectHosts(hosts, *only, *group)
+	hosts, err := app.SelectHosts(session.Hosts, *only, *group)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
@@ -103,40 +85,39 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if code := setBecomePassword(hosts, *askBecomePass, stderr); code != ExitOK {
 		return code
 	}
-	// Render templates for every host before connecting to any, so a variable
-	// missing on one host leaves all hosts untouched.
-	states := make([][]ports.Resource, len(hosts))
-	for i, h := range hosts {
-		states[i], err = nxyaml.LoadState(*statePath, secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups})
-		if err != nil {
-			fmt.Fprintf(stderr, "error: host %s: %v\n", h.Name, err)
-			return ExitUsage
-		}
+	states, err := session.Render(hosts)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
 	}
 
-	code := ExitOK
-	for i, h := range hosts {
-		resources := states[i]
-		fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address)
-		t, err := dial(ctx, h)
-		if err != nil {
-			fmt.Fprintf(stdout, "  ! connection failed: %v\n", err)
-			code = ExitFailed
-			continue
-		}
-		var rep domain.HostReport
-		if cmd == "apply" {
-			rep = engine.Apply(ctx, h.Name, t, resources)
-		} else {
-			rep = engine.Plan(ctx, h.Name, t, resources)
-		}
-		t.Close()
-		printReport(stdout, rep, cmd, *verbose)
-		if rep.Failed() {
-			code = ExitFailed
-		}
+	mode := app.Plan
+	if cmd == "apply" {
+		mode = app.Apply
 	}
+	code := ExitOK
+	app.Execute(ctx, mode, hosts, states, dial, app.Events{
+		HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
+		HostDone: func(r app.HostResult) {
+			if r.DialErr != nil {
+				fmt.Fprintf(stdout, "  ! connection failed: %v\n", r.DialErr)
+			} else {
+				printReport(stdout, r.Report, cmd, *verbose)
+			}
+			if r.Failed() {
+				code = ExitFailed
+			}
+		},
+	})
 	return code
+}
+
+// resolveAgeKeyIf only looks for an age key when secrets files are given.
+func resolveAgeKeyIf(secretFiles []string, flagValue string) string {
+	if len(secretFiles) == 0 {
+		return ""
+	}
+	return app.ResolveAgeKey(flagValue)
 }
 
 // stdinReader is shared by every prompt: a new bufio.Reader per prompt would
@@ -220,66 +201,11 @@ func setBecomePassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
 	return ExitOK
 }
 
-// resolveAgeKey picks the age key: the flag, then NXGANS_AGE_KEY_FILE, then
-// ~/.config/nxgans/age.key when it exists. Empty means no key.
-func resolveAgeKey(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if env := os.Getenv("NXGANS_AGE_KEY_FILE"); env != "" {
-		return env
-	}
-	if p := defaultAgeKey(); p != "" {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	return ""
-}
-
-func defaultAgeKey() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".config", "nxgans", "age.key")
-}
-
 // stringList is a repeatable string flag.
 type stringList []string
 
 func (s *stringList) String() string     { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
-
-func selectHosts(hosts []nxyaml.Host, only, group string) ([]nxyaml.Host, error) {
-	if only != "" && group != "" {
-		return nil, fmt.Errorf("--host and --group cannot be combined")
-	}
-	if group != "" {
-		var selected []nxyaml.Host
-		for _, h := range hosts {
-			for _, g := range h.Groups {
-				if g == group {
-					selected = append(selected, h)
-					break
-				}
-			}
-		}
-		if len(selected) == 0 {
-			return nil, fmt.Errorf("no host in group %q", group)
-		}
-		return selected, nil
-	}
-	if only == "" {
-		return hosts, nil
-	}
-	for _, h := range hosts {
-		if h.Name == only {
-			return []nxyaml.Host{h}, nil
-		}
-	}
-	return nil, fmt.Errorf("host %q not found in inventory", only)
-}
 
 func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
 	n, failed := 0, 0
