@@ -20,12 +20,12 @@ const (
 
 // aptHost returns a fake Debian host.
 func aptHost() *porttest.FakeTransport {
-	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "apt\n"})
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "apt\n"}).On(availableNginx("apt"), ports.Output{})
 }
 
 // rpmHost returns a fake RHEL-family host using manager (dnf or yum).
 func rpmHost(manager string) *porttest.FakeTransport {
-	return porttest.NewFake().On(detectPM, ports.Output{Stdout: manager + "\n"})
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: manager + "\n"}).On(availableNginx(manager), ports.Output{})
 }
 
 func install(target string) string {
@@ -174,7 +174,7 @@ func TestPackageAptHostRejectsUppercaseName(t *testing.T) {
 
 // pacmanHost returns a fake Arch-family host.
 func pacmanHost() *porttest.FakeTransport {
-	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "pacman\n"})
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "pacman\n"}).On(availableNginx("pacman"), ports.Output{})
 }
 
 func TestPackageOnPacmanHostIsInstalledWithPacman(t *testing.T) {
@@ -275,7 +275,7 @@ func TestPackageZypperAbsentIsRemoved(t *testing.T) {
 const apkNginx = "apk info -e -- 'nginx'"
 
 func apkHost() *porttest.FakeTransport {
-	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "apk\n"})
+	return porttest.NewFake().On(detectPM, ports.Output{Stdout: "apk\n"}).On(availableNginx("apk"), ports.Output{})
 }
 
 func TestPackageOnApkHostIsInstalledWithApk(t *testing.T) {

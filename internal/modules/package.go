@@ -96,6 +96,9 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 	case state == StateAbsent:
 		return nil, nil
 	case !installed:
+		if err := p.checkAvailable(ctx, t, manager); err != nil {
+			return nil, err
+		}
 		summary := "install package"
 		if p.Version != "" {
 			summary += " " + p.Version
@@ -146,6 +149,49 @@ func (p Package) queryApk(ctx context.Context, t ports.Transport) (bool, error) 
 		return false, err
 	}
 	return out.ExitCode == 0, nil
+}
+
+// checkAvailable fails when the package manager is sure that no repository
+// has the package, so a wrong name shows up in plan instead of in apply. Each
+// check only says "no" when the lists, databases or indexes it reads are
+// there; anything it cannot tell (no lists yet, an error, yum) lets the
+// install go ahead as before. Version pins are not checked.
+func (p Package) checkAvailable(ctx context.Context, t ports.Transport, manager string) error {
+	n := q(p.Name)
+	var cmd, why string
+	switch manager {
+	case "apt":
+		// apt-cache policy prints nothing for a name apt does not know, but
+		// also for every name while the lists are empty (never updated).
+		cmd = `if [ -n "$(apt-cache policy -- ` + n + ` 2>/dev/null)" ]; then exit 0; fi; for f in /var/lib/apt/lists/*_Packages*; do if [ -e "$f" ]; then exit 4; fi; done`
+		why = "not found in the apt package lists (check the name; if it was added recently, run apt-get update on the host)"
+	case "dnf":
+		// --whatprovides also finds names other packages provide (vim -> vim-enhanced).
+		// dnf5 refuses "--" here; the name never starts with '-' (validated).
+		cmd = `out=$(dnf -q repoquery --whatprovides ` + n + ` 2>/dev/null) || exit 0; if [ -z "$out" ]; then exit 4; fi`
+		why = "no dnf repository provides it (check the name)"
+	case "zypper":
+		// 104: no package matched (ZYPPER_EXIT_INF_CAP_NOT_FOUND).
+		cmd = `zypper --non-interactive --quiet search --match-exact --provides -- ` + n + ` >/dev/null 2>&1; if [ "$?" -eq 104 ]; then exit 4; fi`
+		why = "no zypper repository provides it (check the name; zypper refresh updates the repositories)"
+	case "pacman":
+		// -Sp resolves names, groups (xorg) and provides (sh -> bash) without installing.
+		cmd = `for f in /var/lib/pacman/sync/*.db; do if [ -e "$f" ]; then err=$(LC_ALL=C pacman -Sp --print-format %n -- ` + n + ` 2>&1 >/dev/null) && exit 0; case "$err" in *"target not found"*) exit 4;; esac; exit 0; fi; done`
+		why = "not found in the pacman sync databases (check the name; a full pacman -Syu updates them)"
+	case "apk":
+		cmd = `for f in /var/cache/apk/APKINDEX.*.tar.gz; do if [ -e "$f" ]; then err=$(LC_ALL=C apk add --simulate --no-progress -- ` + n + ` 2>&1 >/dev/null) && exit 0; case "$err" in *"(no such package)"*) exit 4;; esac; exit 0; fi; done`
+		why = "not found in the apk indexes (check the name; if it was added recently, run apk update on the host)"
+	default: // yum: no reliable read-only check on every version
+		return nil
+	}
+	out, err := run(ctx, t, cmd, 4)
+	if err != nil {
+		return err
+	}
+	if out.ExitCode == 4 {
+		return fmt.Errorf("%s: %s", p.ID(), why)
+	}
+	return nil
 }
 
 // sameVersion compares the desired version with the installed one. For rpm a
