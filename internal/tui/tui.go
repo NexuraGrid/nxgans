@@ -26,9 +26,11 @@ var ErrApplyFailed = errors.New("an apply failed or was interrupted")
 
 // Config wires the interface to its files and transports.
 type Config struct {
-	Inventory string                       // inventory file, edited in place
-	Load      func() (*app.Session, error) // (re)loads the session after an edit
-	Dial      app.Dialer
+	Inventory string // inventory file, edited in place
+	// Load opens a session from the given inventory file and the configured
+	// state and secrets: the inventory at start, an edited copy to check it.
+	Load func(inventory string) (*app.Session, error)
+	Dial app.Dialer
 	// Exec runs the editor; tea.ExecProcess when nil. Replaced in tests.
 	Exec func(*exec.Cmd, tea.ExecCallback) tea.Cmd
 }
@@ -100,7 +102,7 @@ func New(ctx context.Context, cfg Config) (*Model, error) {
 	if cfg.Exec == nil {
 		cfg.Exec = tea.ExecProcess
 	}
-	s, err := cfg.Load()
+	s, err := cfg.Load(cfg.Inventory)
 	if err != nil {
 		return nil, err
 	}

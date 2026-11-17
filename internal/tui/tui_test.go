@@ -40,8 +40,12 @@ func config(t *testing.T, o app.Options, dial app.Dialer) tui.Config {
 	t.Helper()
 	return tui.Config{
 		Inventory: o.Inventory,
-		Load:      func() (*app.Session, error) { return app.Open(o) },
-		Dial:      dial,
+		Load: func(inventory string) (*app.Session, error) {
+			o := o
+			o.Inventory = inventory
+			return app.Open(o)
+		},
+		Dial: dial,
 	}
 }
 

@@ -45,11 +45,16 @@ Running `apply` twice is safe: the second run reports `no changes`.
 - Review each host's changes and errors (`↑`/`↓` to scroll), press `a` and confirm with `y` to apply. Progress is
   shown per resource while it runs.
 - Press `e` to edit the inventory in `$VISUAL`, then `$EDITOR`, then `vi`. You edit a copy next to the file: when you
-  close the editor it is validated, and only a valid, changed inventory replaces the file (keeping its mode) and is
-  reloaded. If it is invalid, the error is shown and the file stays untouched; press `e` to fix it or `esc` to
-  discard your changes.
-- Passwords are asked once, before the interface starts, and reused after an inventory edit.
-- `q` quits (`ctrl+c` at any time). `tui` needs an interactive terminal; scripts and CI keep using `plan`/`apply`.
+  close the editor it is loaded the same way the session is (inventory, state and secrets), and only a copy that
+  loads and changed replaces the file (keeping its mode). If it does not load, the error is shown and the file
+  stays untouched; press `e` to fix it or `esc` to discard your changes. If the editor fails while you fix it, your
+  changes are kept.
+- Saving replaces the file: its owner, hard links and a symlink to it are not kept.
+- Passwords are asked once, before the interface starts, and reused after an inventory edit. With
+  `--ask-become-pass` the sudo password is asked even if no host uses `become` yet, so hosts added by an edit get it.
+- `q` quits. During an apply, `ctrl+c` first warns and a second `ctrl+c` stops it (changes in progress may be left
+  half-done). `nxgans tui` exits `1` if an apply failed or was interrupted, `0` otherwise.
+- `tui` needs an interactive terminal; scripts and CI keep using `plan`/`apply`.
 
 ## Inventory
 

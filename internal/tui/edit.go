@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 )
 
 type editDoneMsg struct{ err error }
@@ -56,10 +54,16 @@ func (m *Model) edit() tea.Cmd {
 	return m.cfg.Exec(EditorCommand(m.editCopy), func(err error) tea.Msg { return editDoneMsg{err} })
 }
 
-// editDone validates the edited copy and, when valid and changed, replaces the
-// inventory with it and reloads the session.
+// editDone loads a session from the edited copy and, when that works and the
+// copy changed, replaces the inventory with it. The check is the same full
+// load the session uses, so a saved inventory always reloads.
 func (m *Model) editDone(editorErr error) {
+	m.notice = ""
 	if editorErr != nil {
+		if m.editErr != "" { // fixing an invalid edit: keep the user's work
+			m.notice = fmt.Sprintf("error: editor: %v; your changes are kept", editorErr)
+			return
+		}
 		m.discardEdit()
 		m.screen, m.notice = targetsScreen, fmt.Sprintf("error: editor: %v; inventory was not changed", editorErr)
 		return
@@ -79,7 +83,8 @@ func (m *Model) editDone(editorErr error) {
 		m.screen, m.notice = targetsScreen, "No changes; inventory left as is."
 		return
 	}
-	if _, err := nxyaml.LoadInventory(m.editCopy); err != nil {
+	s, err := m.cfg.Load(m.editCopy)
+	if err != nil {
 		m.screen, m.editErr = editErrorScreen, strings.ReplaceAll(err.Error(), m.editCopy, m.cfg.Inventory)
 		return
 	}
@@ -88,12 +93,7 @@ func (m *Model) editDone(editorErr error) {
 		m.screen, m.notice = targetsScreen, "error: "+err.Error()+"; inventory was not changed"
 		return
 	}
-	m.screen = targetsScreen
-	s, err := m.cfg.Load()
-	if err != nil {
-		m.notice = "Inventory saved, but reloading failed: " + err.Error()
-		return
-	}
+	m.screen, m.editErr = targetsScreen, ""
 	m.session, m.targets, m.cursor = s, targetsOf(s.Hosts), 0
 	m.notice = "Inventory saved and reloaded."
 }

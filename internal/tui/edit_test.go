@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/tui"
 )
@@ -155,4 +157,65 @@ func assertNoEditCopies(t *testing.T, inv string) {
 			t.Fatalf("edit copy left behind: %s", e.Name())
 		}
 	}
+}
+
+func TestEditRejectedByFullReloadKeepsTheFile(t *testing.T) {
+	o := options(t)
+	cfg := config(t, o, nil)
+	load := cfg.Load
+	cfg.Load = func(inventory string) (*app.Session, error) {
+		if inventory != o.Inventory {
+			return nil, errors.New(inventory + ": state needs a host var")
+		}
+		return load(inventory)
+	}
+	cfg.Exec = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
+		path := c.Args[len(c.Args)-1]
+		return func() tea.Msg {
+			return done(os.WriteFile(path, []byte(inventory+"  - name: cache1\n    address: 10.0.0.7\n"), 0o600))
+		}
+	}
+	m, err := tui.New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mm := press(t, m, "e")
+
+	if got, _ := os.ReadFile(o.Inventory); string(got) != inventory {
+		t.Fatalf("a failed reload must leave the inventory untouched, got %q", got)
+	}
+	if v := view(mm); !strings.Contains(v, o.Inventory+": state needs a host var") || !strings.Contains(v, "e edit again") {
+		t.Fatalf("view:\n%s", v)
+	}
+}
+
+func TestEditorFailureOnReeditKeepsThePendingChanges(t *testing.T) {
+	o := options(t)
+	cfg := config(t, o, nil)
+	var edited []string
+	cfg.Exec = func(c *exec.Cmd, done tea.ExecCallback) tea.Cmd {
+		path := c.Args[len(c.Args)-1]
+		edited = append(edited, path)
+		if len(edited) == 2 {
+			return func() tea.Msg { return done(errors.New("exit status 1")) }
+		}
+		return func() tea.Msg { return done(os.WriteFile(path, []byte("hosts:\n  - name: web1\n"), 0o600)) }
+	}
+	m, err := tui.New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mm := press(t, m, "e", "e")
+
+	if got, err := os.ReadFile(edited[0]); err != nil || string(got) != "hosts:\n  - name: web1\n" {
+		t.Fatalf("pending copy must survive the editor failure: %q %v", got, err)
+	}
+	v := view(mm)
+	if !strings.Contains(v, "error: editor: exit status 1; your changes are kept") || !strings.Contains(v, "e edit again") {
+		t.Fatalf("view:\n%s", v)
+	}
+	mm = press(t, mm, "esc")
+	assertNoEditCopies(t, o.Inventory)
 }

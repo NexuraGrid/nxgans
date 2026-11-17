@@ -38,7 +38,7 @@ func TestTUIGetsEveryHostWithPasswordsAndConnectsToNone(t *testing.T) {
 	var gotInventory string
 	defer cli.SetTUI(func(_ context.Context, cfg tui.Config) error {
 		gotInventory = cfg.Inventory
-		s, err := cfg.Load()
+		s, err := cfg.Load(cfg.Inventory)
 		if err != nil {
 			return err
 		}
@@ -61,11 +61,13 @@ func TestTUIReloadKeepsPasswordsWithoutPromptingAgain(t *testing.T) {
 	defer cli.SetPasswordPrompt(func(string) (string, error) { prompts++; return "pw", nil })()
 	var reloaded []string
 	defer cli.SetTUI(func(_ context.Context, cfg tui.Config) error {
-		if _, err := cfg.Load(); err != nil {
+		if _, err := cfg.Load(cfg.Inventory); err != nil {
 			return err
 		}
-		os.WriteFile(inv, []byte("hosts:\n  - name: web3\n    address: 10.0.0.9\n"), 0o600)
-		s, err := cfg.Load()
+		if err := os.WriteFile(inv, []byte("hosts:\n  - name: web3\n    address: 10.0.0.9\n"), 0o600); err != nil {
+			return err
+		}
+		s, err := cfg.Load(cfg.Inventory)
 		if err != nil {
 			return err
 		}
@@ -101,5 +103,63 @@ func TestTUIFailedApplyExitsWithFailure(t *testing.T) {
 
 	if code != cli.ExitFailed || !strings.Contains(out, "error: an apply failed or was interrupted") {
 		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestTUIReloadGivesTheSudoPasswordToBecomeHostsAddedByAnEdit(t *testing.T) {
+	inv, state := files(t) // no host uses become yet
+	prompts := []string{}
+	defer cli.SetPasswordPrompt(func(p string) (string, error) { prompts = append(prompts, p); return "sudo-pw", nil })()
+	var reloaded []string
+	defer cli.SetTUI(func(_ context.Context, cfg tui.Config) error {
+		if _, err := cfg.Load(cfg.Inventory); err != nil {
+			return err
+		}
+		edit := "hosts:\n  - name: web1\n    address: 10.0.0.5\n  - name: db1\n    address: 10.0.0.7\n    become: true\n"
+		if err := os.WriteFile(inv, []byte(edit), 0o600); err != nil {
+			return err
+		}
+		s, err := cfg.Load(cfg.Inventory)
+		if err != nil {
+			return err
+		}
+		for _, h := range s.Hosts {
+			reloaded = append(reloaded, h.Name+":"+h.BecomePassword)
+		}
+		return nil
+	})()
+
+	code, out, _ := run(t, porttest.NewFake(), "tui", "-i", inv, "-s", state, "--ask-become-pass")
+
+	if code != cli.ExitOK || len(prompts) != 1 || strings.Join(reloaded, ",") != "web1:,db1:sudo-pw" {
+		t.Fatalf("code=%d prompts=%v reloaded=%v out=%s", code, prompts, reloaded, out)
+	}
+}
+
+func TestTUIReloadUsesTheSudoPasswordFromTheEnvironment(t *testing.T) {
+	inv, state := files(t)
+	t.Setenv("NXGANS_BECOME_PASS", "env-pw")
+	var reloaded []string
+	defer cli.SetTUI(func(_ context.Context, cfg tui.Config) error {
+		if _, err := cfg.Load(cfg.Inventory); err != nil { // the TUI's first load
+			return err
+		}
+		if err := os.WriteFile(inv, []byte("hosts:\n  - name: db1\n    address: 10.0.0.7\n    become: true\n"), 0o600); err != nil {
+			return err
+		}
+		s, err := cfg.Load(cfg.Inventory)
+		if err != nil {
+			return err
+		}
+		for _, h := range s.Hosts {
+			reloaded = append(reloaded, h.Name+":"+h.BecomePassword)
+		}
+		return nil
+	})()
+
+	code, out, _ := run(t, porttest.NewFake(), "tui", "-i", inv, "-s", state)
+
+	if code != cli.ExitOK || strings.Join(reloaded, ",") != "db1:env-pw" {
+		t.Fatalf("code=%d reloaded=%v out=%s", code, reloaded, out)
 	}
 }
