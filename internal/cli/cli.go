@@ -162,7 +162,7 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 		return code
 	}
 	if err := startTUI(ctx, session, dial); err != nil {
-		fmt.Fprintln(stderr, "error:", err)
+		fmt.Fprintln(stderr, "error:", err) // ErrApplyFailed included: exit 1 like plan/apply
 		return ExitFailed
 	}
 	return ExitOK

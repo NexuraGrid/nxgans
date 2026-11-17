@@ -5,6 +5,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -18,9 +19,18 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
+// ErrApplyFailed is returned by Run when an apply of the session failed on a
+// host or resource, or was interrupted.
+var ErrApplyFailed = errors.New("an apply failed or was interrupted")
+
 // Run starts the interface on the terminal and returns when the user quits.
 func Run(ctx context.Context, s *app.Session, dial app.Dialer) error {
-	_, err := tea.NewProgram(New(ctx, s, dial), tea.WithContext(ctx)).Run()
+	m := New(ctx, s, dial)
+	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	m.stopRun()
+	if err == nil && m.ApplyFailed() {
+		err = ErrApplyFailed
+	}
 	return err
 }
 
@@ -57,6 +67,10 @@ type Model struct {
 	progress []string // lines shown while a run is in progress
 	results  []app.HostResult
 	events   chan tea.Msg
+	cancel   context.CancelFunc // stops the run in progress
+	stopping bool               // ctrl+c pressed once during an apply
+
+	applyFailed bool
 
 	height int // terminal rows; 0 until the first WindowSizeMsg
 	offset int // first visible line of a long report
@@ -124,8 +138,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.progress = append(m.progress, "  "+progressLine(msg.rr, m.mode))
 		return m, wait(m.events)
 	case runDoneMsg:
-		m.results, m.events, m.offset = msg.results, nil, 0
+		m.stopRun()
+		m.results, m.events, m.offset, m.stopping, m.notice = msg.results, nil, 0, false, ""
 		if m.mode == app.Apply {
+			for _, r := range msg.results {
+				m.applyFailed = m.applyFailed || r.Failed()
+			}
 			m.screen = doneScreen
 		} else {
 			m.screen = reviewScreen
@@ -139,6 +157,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 	if k == "ctrl+c" {
+		// Stopping an apply midway can leave a host half-changed: ask first.
+		if m.screen == runningScreen && m.mode == app.Apply && !m.stopping {
+			m.stopping = true
+			m.notice = "An apply is running. Press ctrl+c again to stop it; changes in progress may be left half-done."
+			return m, nil
+		}
+		if m.screen == runningScreen && m.mode == app.Apply {
+			m.applyFailed = true
+		}
+		m.stopRun()
 		return m, tea.Quit
 	}
 	switch m.screen {
@@ -224,16 +252,37 @@ func (m *Model) run(mode app.Mode) tea.Cmd {
 	m.mode, m.screen, m.progress = mode, runningScreen, nil
 	ch := make(chan tea.Msg, 16)
 	m.events = ch
-	ctx, hosts, states, dial := m.ctx, m.hosts, m.states, m.dial
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.cancel = cancel
+	hosts, states, dial := m.hosts, m.states, m.dial
+	// Sends give up once the run is cancelled, so nothing blocks after quit.
+	send := func(msg tea.Msg) {
+		select {
+		case ch <- msg:
+		case <-ctx.Done():
+		}
+	}
 	go func() {
 		results := app.Execute(ctx, mode, hosts, states, dial, app.Events{
-			HostStart: func(h nxyaml.Host) { ch <- hostStartMsg{h} },
-			Resource:  func(h nxyaml.Host, rr domain.ResourceReport) { ch <- resourceMsg{h, rr} },
+			HostStart: func(h nxyaml.Host) { send(hostStartMsg{h}) },
+			Resource:  func(h nxyaml.Host, rr domain.ResourceReport) { send(resourceMsg{h, rr}) },
 		})
-		ch <- runDoneMsg{results}
+		send(runDoneMsg{results})
 	}()
 	return wait(ch)
 }
+
+// stopRun cancels the run in progress, if any.
+func (m *Model) stopRun() {
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+}
+
+// ApplyFailed reports whether an apply of this session failed or was
+// interrupted.
+func (m *Model) ApplyFailed() bool { return m.applyFailed }
 
 func wait(ch chan tea.Msg) tea.Cmd {
 	return func() tea.Msg { return <-ch }
@@ -296,7 +345,11 @@ func (m *Model) View() tea.View {
 		for _, l := range m.progress {
 			b.WriteString(l + "\n")
 		}
-		m.footer(&b, "ctrl+c quit")
+		help := "ctrl+c quit"
+		if m.mode == app.Apply {
+			help = "ctrl+c stop"
+		}
+		m.footer(&b, help)
 	case reviewScreen:
 		b.WriteString(titleStyle.Render("Plan") + "\n\n")
 		b.WriteString(m.visible(reportLines(m.results, app.Plan)))

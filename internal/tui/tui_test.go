@@ -168,3 +168,78 @@ func TestQuitFromTargetList(t *testing.T) {
 		t.Fatal("q must quit")
 	}
 }
+
+func key(k string) tea.KeyPressMsg {
+	if k == "ctrl+c" {
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	}
+	return tea.KeyPressMsg{Code: rune(k[0]), Text: k}
+}
+
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestCtrlCDuringApplyAsksBeforeStopping(t *testing.T) {
+	stopped := make(chan error, 1)
+	dials := 0
+	dial := func(ctx context.Context, h nxyaml.Host) (ports.Transport, error) {
+		dials++
+		if dials == 1 {
+			return pendingFake("juan"), nil // the plan
+		}
+		<-ctx.Done() // the apply hangs until it is cancelled
+		stopped <- ctx.Err()
+		return nil, ctx.Err()
+	}
+	m := press(t, tui.New(context.Background(), session(t), dial), "down", "down", "enter", "a")
+	m, _ = m.Update(key("y")) // start the apply without waiting for it
+
+	m, cmd := m.Update(key("ctrl+c"))
+	if isQuit(cmd) || !strings.Contains(view(m), "An apply is running. Press ctrl+c again to stop it") {
+		t.Fatalf("first ctrl+c must only warn:\n%s", view(m))
+	}
+	select {
+	case <-stopped:
+		t.Fatal("first ctrl+c must not stop the apply")
+	default:
+	}
+
+	_, cmd = m.Update(key("ctrl+c"))
+	if !isQuit(cmd) {
+		t.Fatal("second ctrl+c must quit")
+	}
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the apply must be cancelled, got %v", err)
+	}
+	if !m.(*tui.Model).ApplyFailed() {
+		t.Fatal("an interrupted apply counts as failed")
+	}
+}
+
+func TestCtrlCDuringPlanQuitsAtOnce(t *testing.T) {
+	m := tui.New(context.Background(), session(t), func(ctx context.Context, _ nxyaml.Host) (ports.Transport, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	mm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if _, cmd := mm.Update(key("ctrl+c")); !isQuit(cmd) {
+		t.Fatal("ctrl+c during a plan must quit")
+	}
+}
+
+func TestApplyFailedReportsFailedApplies(t *testing.T) {
+	ok := press(t, newModel(t, pendingFake("juan")), "down", "down", "enter", "a", "y")
+	if ok.(*tui.Model).ApplyFailed() {
+		t.Fatal("successful apply reported as failed")
+	}
+	failing := pendingFake("juan").On(chown, ports.Output{ExitCode: 1, Stderr: "denied"})
+	bad := press(t, newModel(t, failing), "down", "down", "enter", "a", "y")
+	if !bad.(*tui.Model).ApplyFailed() {
+		t.Fatalf("failed apply not reported:\n%s", view(bad))
+	}
+}
