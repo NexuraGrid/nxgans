@@ -706,6 +706,6 @@ Each item has the command that proves it.
 - [ ] Sudo known: `ssh myserver 'sudo -n true'` tells you whether to use `--ask-become-pass`
 - [ ] Connection proven: the first `plan` prints `== <host> (<address>)`
 - [ ] Distribution supported for `packages` (`ssh myserver 'cat /etc/os-release'`), or `packages` left out
-- [ ] Parent directories of managed files exist and are owned by root
+- [ ] Parent directories of managed files exist and are owned by root (for `repos`: owned by root or by the repo `owner`)
 - [ ] Secrets only in `*.secrets.yaml.age`; no plain copy remains
 - [ ] `plan` reads as expected, `apply` succeeds, the second `plan` prints `no changes`
