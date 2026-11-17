@@ -125,11 +125,14 @@ ssh -t sshhouse sudo rm -r /srv/nxgans-demo
 ## 6. How to configure your own things next
 
 - **Inventory** (`inventory.yaml`): hosts, `defaults`, `groups` and `vars`. Precedence: defaults < groups < host.
-- **State** (`state.yaml`): `packages`, `groups`, `users`, `files`, `templates`, `sudoers`, `containers`, `compose`.
+- **State** (`state.yaml`): `packages`, `groups`, `users`, `repos`, `files`, `templates`, `sudoers`, `containers`, `compose`.
   See the main [README](../README.md) for every field.
 - **Templates**: Go templates with `{{ .Vars.x }}`, `{{ .Host.Vars.x }}`, `{{ .Host.Groups }}`, `{{ has ... }}`
   and `{{ secret "key" }}`.
 - **Secrets**: plain local files (mode 0600) and/or age-encrypted files, layered with repeated `--secrets`.
+- **Your project from git** (`repos`): clone a public or private repo (read-only deploy key) into `/srv/...` or
+  into your own folders such as `~/Documentos/Containers/Proyects/`, with its `.env` as a template. Step by step:
+  [setup guide, step 10](setup-guide.md#10-clone-a-project-from-git).
 
 ## Known limits on this server
 

@@ -481,6 +481,7 @@ containers:
 | `groups`, `users` | OS groups, users and memberships |
 | `files` | owner and permissions of existing files; with `state: directory`, creates the directory |
 | `templates` | files built from a template with variables and secrets |
+| `repos` | clone a project from git and keep it at a tag, branch or commit ([step 10](#10-clone-a-project-from-git)) |
 | `sudoers` | sudo rules |
 | `containers`, `compose` | Docker containers and Compose stacks |
 
@@ -602,6 +603,139 @@ Step 3 is your proof: if the second `plan` says `no changes`, the server matches
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
+## 10. Clone a project from git
+
+**Why:** instead of copying your app by hand, nxgans clones it from git onto the server, keeps it at the
+version you choose, and writes its configuration files (`.env`, `.htaccess`, ...) in the same `apply`.
+
+### 10.1 Choose where the project lives
+
+The project can go wherever the client organizes things:
+
+| How the server is used | Example `path` | Who owns the folders |
+|---|---|---|
+| Managed from root | `/srv/my-app` | root |
+| Used like a normal PC | `/home/inre/Documentos/Containers/Proyects/my-app` | the repo `owner` (`inre`) |
+
+Every folder above `path` must be owned by root or by `owner`, and no other group or user may write to
+it. Under the owner's own folders nxgans runs everything for that repo **as `owner`**, never as root, so
+the user cannot trick root into touching other files.
+
+**Check it:**
+
+```sh
+ssh myserver stat -c '%U:%G %a %n' /home/inre /home/inre/Documentos   # owner, and no 'w' for group/others (755, 750 or 700)
+```
+
+### 10.2 Public repository
+
+```yaml
+repos:
+  - path: /srv/my-app
+    url: https://github.com/acme/my-app.git   # public repos use https
+    ref: v1.2.0                               # a tag, a branch (main) or a full commit hash
+    owner: deploy                             # git runs as this user; it must exist
+```
+
+A tag or commit pins the code. A branch follows its latest commit: each `plan` shows
+`update <old> -> <new>` when it moved.
+
+### 10.3 Private repository: a read-only deploy key
+
+**Why:** the server needs a key that can only **read** this one repository. If the server is ever
+compromised, nothing else of yours is exposed.
+
+1. Create the key pair (no passphrase) in a private folder:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C 'nxgans myserver my-app (read-only)' -f deploy_key
+   ```
+
+2. Add the **public** key to the repository as a read-only deploy key (GitHub: *Settings → Deploy keys*,
+   leave *Allow write access* off), or with the GitHub CLI:
+
+   ```sh
+   gh repo deploy-key add deploy_key.pub -R acme/my-app -t "nxgans myserver"
+   gh repo deploy-key list -R acme/my-app      # must say read-only
+   ```
+
+3. Put the **private** key in your secrets (step 8), encrypt them, and delete the plain copies:
+
+   ```sh
+   { echo "my_app:"; echo "  deploy_key: |"; sed 's/^/    /' deploy_key; } > prod.secrets.yaml
+   chmod 600 prod.secrets.yaml
+   nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
+   rm prod.secrets.yaml deploy_key
+   ```
+
+   (Already have an encrypted file? Use `nxgans secrets edit prod.secrets.yaml.age` and paste the key
+   under a new entry.)
+
+4. Describe the repo with its **ssh** url and the secret name:
+
+   ```yaml
+   repos:
+     - path: /home/inre/Documentos/Containers/Proyects/my-app
+       url: git@github.com:acme/my-app.git
+       ref: main
+       owner: inre
+       deploy_key: my_app.deploy_key
+   ```
+
+   github.com's host keys are built in. For another git server, add `known_hosts: git.known_hosts`
+   (a file next to `state.yaml` with that server's host keys).
+
+### 10.4 Configuration files inside the project
+
+A `templates` entry whose `path` is inside the repo is written as the repo `owner`, and git is told to
+ignore it (in `.git/info/exclude`, the project itself is not changed):
+
+```yaml
+templates:
+  - path: /home/inre/Documentos/Containers/Proyects/my-app/.env
+    src: templates/my-app.env.tmpl
+    mode: "0640"
+```
+
+If the repository already tracks that file, `plan` stops with an error: remove it from git, or write the
+configuration somewhere else.
+
+### 10.5 Run it and check it
+
+Same cycle as step 9:
+
+```sh
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass -v
+nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass   # must print: no changes
+```
+
+The first `plan` of a private repo shows `install deploy key`, then
+`clone ... (deploy key is installed first)` and, for templates, `(after the repo is cloned)`: the key
+must be on the server before git can ask GitHub for the commit.
+
+**Check it on the server:**
+
+```sh
+ssh myserver sh -s <<'EOF'
+R=/home/inre/Documentos/Containers/Proyects/my-app
+stat -c '%U:%G %a %n' "$R" "$R/.env"     # owner's files; .env 640
+git -C "$R" log --oneline -1             # the commit of your ref
+git -C "$R" check-ignore -v .env         # ignored through .git/info/exclude
+EOF
+```
+
+(`sh -s` runs the script with `sh` even when your login shell is fish.)
+
+### 10.6 What nxgans protects, and how to stop
+
+- Edits made by hand on the server to tracked files are **never discarded**: an update stops with
+  `modified on the host: <files>` until you commit, stash or discard them yourself.
+- `state: absent` deletes the project folder and its key, but only when nothing would be lost (no edits,
+  no files outside git except the nxgans templates, no local commits or stashes). Stop the app first.
+- Removing `deploy_key` removes the key from the server. When a server no longer needs the repo, also
+  delete its deploy key on GitHub.
+
 ---
 
 ## Real problems from a first setup
@@ -707,5 +841,6 @@ Each item has the command that proves it.
 - [ ] Connection proven: the first `plan` prints `== <host> (<address>)`
 - [ ] Distribution supported for `packages` (`ssh myserver 'cat /etc/os-release'`), or `packages` left out
 - [ ] Parent directories of managed files exist and are owned by root (for `repos`: owned by root or by the repo `owner`)
+- [ ] Private repos: the deploy key is read-only on GitHub, its private key is only in the encrypted secrets, and a second `plan` prints `no changes`
 - [ ] Secrets only in `*.secrets.yaml.age`; no plain copy remains
 - [ ] `plan` reads as expected, `apply` succeeds, the second `plan` prints `no changes`

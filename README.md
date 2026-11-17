@@ -172,6 +172,38 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 A missing variable or secret fails the run. Rendered content is compared by SHA-256 and never printed.
 See [`examples/templates/`](examples/templates/).
 
+### Git repositories
+
+```yaml
+repos:
+  - path: /srv/shop                          # under root-owned folders...
+    url: https://github.com/acme/shop.git    # public: https
+    ref: v1.2.0                              # tag, branch or full commit hash
+    owner: deploy
+  - path: /home/inre/Documentos/Containers/Proyects/admin   # ...or under the owner's own folders
+    url: git@github.com:acme/admin.git       # private: ssh + a read-only deploy key
+    ref: main
+    owner: inre
+    deploy_key: admin.deploy_key             # secret holding the OpenSSH private key
+templates:
+  - path: /home/inre/Documentos/Containers/Proyects/admin/.env   # inside the repo: written as inre
+    src: templates/admin.env.tmpl
+    mode: "0640"
+```
+
+- The project can live wherever the client keeps things: under root-owned folders (`/srv/...`) or under
+  folders owned by the repo `owner` (a home directory). In the second case every command for that repo
+  (inspection, `mkdir`, git, templates, the delete of `state: absent`) runs as `owner`, never as root, so
+  the user cannot redirect root to other files through a symlink. A folder owned by any other user, or
+  writable by another group or by everyone, is refused.
+- Private repos: create a key pair, add the public key to the repository as a **read-only** deploy key
+  (`gh repo deploy-key add deploy_key.pub -R acme/admin`), put the private key in the encrypted secrets and
+  delete the plain copy. The first `plan` shows `clone ... (deploy key is installed first)`.
+- Templates inside a repo are added to its `.git/info/exclude`, so git ignores them; a file the repo tracks
+  cannot be a template.
+- The full step-by-step guide, with checks, is in [docs/setup-guide.md, step 10](docs/setup-guide.md#10-clone-a-project-from-git).
+  Verified end to end on a real server (a private GitHub repo cloned under `/home/<user>/Documentos/...`).
+
 ### Docker
 
 ```yaml
@@ -212,6 +244,7 @@ a change that `apply` will find already done (for example a membership added by 
 - Granting `sudo` on package managers (`apt`, `dnf`) or editors is also equivalent to root.
 - A user who owns a directory can delete or rename files inside it even when they cannot write them.
   Make application directories owned by root; nxgans refuses to manage files under directories other users can write.
+  The exception is `repos` (and templates inside them) under folders owned by the repo `owner`: there nxgans acts as that user, not as root.
 - `not_members` only sees supplementary members: a user whose *primary* group is `docker` still has access.
 
 ## Architecture
