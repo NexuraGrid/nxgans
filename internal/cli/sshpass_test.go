@@ -3,6 +3,8 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,5 +69,40 @@ func TestNoSSHPassMeansNoPromptAndNoPassword(t *testing.T) {
 
 	if code != 0 || len(pws) != 2 || pws[0] != "" || pws[1] != "" {
 		t.Fatalf("code=%d passwords=%v", code, pws)
+	}
+}
+
+func TestSSHPassWarnsOnceAboutAnUnusableKey(t *testing.T) {
+	_, state := becomeFiles(t, "false")
+	dir := t.TempDir()
+	key := filepath.Join(dir, "id_bad")
+	os.WriteFile(key, []byte("not a key"), 0o600)
+	inv := filepath.Join(dir, "inventory.yaml")
+	os.WriteFile(inv, []byte("defaults: {key: "+key+"}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n  - name: web2\n    address: 10.0.0.6\n"), 0o600)
+	t.Setenv("NXGANS_SSH_PASS", "pw")
+
+	code, out, _ := runSSHPass(t, "plan", "-i", inv, "-s", state)
+
+	want := "warning: ssh key " + key + " cannot be used ("
+	if code != 0 || strings.Count(out, want) != 1 || !strings.Contains(out, "); hosts using it log in with the SSH password") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestNoKeyWarningWithoutPasswordOrWithAMissingKey(t *testing.T) {
+	_, state := becomeFiles(t, "false")
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "id_bad")
+	os.WriteFile(bad, []byte("not a key"), 0o600)
+	for _, c := range []struct{ key, pass string }{{bad, ""}, {filepath.Join(dir, "missing"), "pw"}} {
+		inv := filepath.Join(dir, "inventory.yaml")
+		os.WriteFile(inv, []byte("defaults: {key: "+c.key+"}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+		t.Setenv("NXGANS_SSH_PASS", c.pass)
+
+		_, out, _ := runSSHPass(t, "plan", "-i", inv, "-s", state)
+
+		if strings.Contains(out, "warning: ssh key") {
+			t.Fatalf("key=%s pass=%q: unexpected warning: %s", c.key, c.pass, out)
+		}
 	}
 }

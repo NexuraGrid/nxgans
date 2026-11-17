@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +89,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("proxy_command: %w", err)
 		}
-		client, err := handshake(ctx, conn, addr, cfg.User, auth, hosts, timeout)
+		client, err := handshake(ctx, conn, addr, cfg.User, auth(), hosts, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake %s via proxy_command: %w%s", addr, err, conn.stderrNote())
 		}
@@ -103,7 +104,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("dial jump host %s: %w", jumpAddr, err)
 		}
-		bastion, err := handshake(ctx, conn, jumpAddr, jumpUser, auth, hosts, timeout)
+		bastion, err := handshake(ctx, conn, jumpAddr, jumpUser, auth(), hosts, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake with jump host %s: %w", jumpAddr, err)
 		}
@@ -114,7 +115,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 			bastion.Close()
 			return nil, fmt.Errorf("dial %s through jump host %s: %w", addr, jumpAddr, err)
 		}
-		client, err := handshake(ctx, tunnel, addr, cfg.User, auth, hosts, timeout)
+		client, err := handshake(ctx, tunnel, addr, cfg.User, auth(), hosts, timeout)
 		if err != nil {
 			bastion.Close()
 			return nil, fmt.Errorf("ssh handshake %s through jump host %s: %w", addr, jumpAddr, err)
@@ -126,45 +127,96 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	client, err := handshake(ctx, conn, addr, cfg.User, auth, hosts, timeout)
+	client, err := handshake(ctx, conn, addr, cfg.User, auth(), hosts, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
 	return &Transport{client: client}, nil
 }
 
-// authMethods returns the key first, then the password (when set) through
-// "password" and "keyboard-interactive" auth; many servers only enable the
-// latter. Without a password the key is required and its errors are returned
-// as they always were; with one, an unreadable or unusable key is skipped.
-func authMethods(keyFile, password string) ([]ssh.AuthMethod, error) {
-	var auth []ssh.AuthMethod
-	key, err := os.ReadFile(keyFile)
-	if err != nil {
-		err = fmt.Errorf("read ssh key: %w", err)
-	} else {
-		var signer ssh.Signer
-		if signer, err = ssh.ParsePrivateKey(key); err != nil {
-			err = fmt.Errorf("parse ssh key %s: %w", keyFile, err)
-		} else {
-			auth = append(auth, ssh.PublicKeys(signer))
-		}
+// errPasswordRejected stops the login after the server rejected the password
+// once: offering it again through the other method would count as a second
+// failure for MaxAuthTries and fail2ban.
+var errPasswordRejected = errors.New("the SSH password was rejected (it is sent only once per host, so a wrong one counts as a single failure)")
+
+// authMethods returns a function giving the auth methods for one handshake:
+// the key first, then the password (when set) through "password" and
+// "keyboard-interactive" auth; many servers only enable the latter. The
+// password is sent at most once per handshake: when the server rejects it and
+// offers the other method, the login stops instead. Without a password the key
+// is required and its errors are returned as they always were; with one, an
+// unreadable or unusable key is skipped (see UnusableKey).
+func authMethods(keyFile, password string) (func() []ssh.AuthMethod, error) {
+	var keys []ssh.AuthMethod
+	signer, err := loadKey(keyFile)
+	if err == nil {
+		keys = append(keys, ssh.PublicKeys(signer))
 	}
 	if password == "" {
-		return auth, err
+		if err != nil {
+			return nil, err
+		}
+		return func() []ssh.AuthMethod { return keys }, nil
 	}
-	return append(auth, ssh.Password(password), ssh.KeyboardInteractive(answerWith(password))), nil
+	return func() []ssh.AuthMethod {
+		sent := false
+		send := func() (string, error) {
+			if sent {
+				return "", errPasswordRejected
+			}
+			sent = true
+			return password, nil
+		}
+		return append(slices.Clone(keys), ssh.PasswordCallback(send), ssh.KeyboardInteractive(answerWith(send)))
+	}, nil
+}
+
+// loadKey reads and parses the private key at path.
+func loadKey(path string) (ssh.Signer, error) {
+	key, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read ssh key: %w", err)
+	}
+	signer, err := ssh.ParsePrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("parse ssh key %s: %w", path, err)
+	}
+	return signer, nil
+}
+
+// UnusableKey reports why the private key at path cannot be used: unreadable,
+// passphrase-protected or not a private key. A missing file is not reported,
+// since a host may log in with its password before it has a key.
+func UnusableKey(path string) error {
+	key, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err // the caller already shows the path
+	}
+	if err != nil {
+		return err
+	}
+	_, err = ssh.ParsePrivateKey(key)
+	return err
 }
 
 // answerWith answers every hidden keyboard-interactive prompt with the
-// password. Prompts that echo (not a secret, such as a user name) get an
-// empty answer so the password is never sent where it would be shown.
-func answerWith(password string) ssh.KeyboardInteractiveChallenge {
+// password from send. Prompts that echo (not a secret, such as a user name)
+// get an empty answer so the password is never sent where it would be shown.
+// A round without hidden prompts (a banner) sends nothing.
+func answerWith(send func() (string, error)) ssh.KeyboardInteractiveChallenge {
 	return func(_, _ string, questions []string, echos []bool) ([]string, error) {
 		answers := make([]string, len(questions))
 		for i := range questions {
 			if i < len(echos) && !echos[i] {
-				answers[i] = password
+				pw, err := send()
+				if err != nil {
+					return nil, err
+				}
+				answers[i] = pw
 			}
 		}
 		return answers, nil

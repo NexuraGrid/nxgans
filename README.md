@@ -98,7 +98,11 @@ to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on
 
 SSH login uses the inventory `key`. For a new server where the key is not installed yet, `--ask-ssh-pass` (or
 `NXGANS_SSH_PASS`) adds a password, offered after the key through `password` and `keyboard-interactive` auth, also
-to a `jump` host. When the key file is missing or unusable, only the password is used. Keys remain the preferred
+to a `jump` host. The password is sent once per host: if the server rejects it, nxgans stops instead of trying it
+again through the other method, so a wrong password counts as a single failure for `MaxAuthTries` and fail2ban
+(`the SSH password was rejected`). When the key file is missing or unusable, only the password is used; an unusable
+one (unreadable, passphrase-protected or not a private key) prints
+`warning: ssh key <file> cannot be used (<reason>); hosts using it log in with the SSH password`. Keys remain the preferred
 method: use the password to bootstrap (for example a state that installs your key), then drop it. The password
 never appears on a command line, in output or in files, and host keys are still verified.
 
