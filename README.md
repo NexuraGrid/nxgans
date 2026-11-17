@@ -33,6 +33,24 @@ Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
 Running `apply` twice is safe: the second run reports `no changes`.
 
+## Terminal UI (optional)
+
+`plan` and `apply` work as always; the terminal UI is an extra way to run them interactively.
+
+```sh
+./nxgans tui -i examples/inventory.yaml -s examples/state.yaml [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
+```
+
+- Pick all hosts, a group or one host, and press `enter` to run a plan. Nothing is changed yet.
+- Review each host's changes and errors (`↑`/`↓` to scroll), press `a` and confirm with `y` to apply. Progress is
+  shown per resource while it runs.
+- Press `e` to edit the inventory in `$VISUAL`, then `$EDITOR`, then `vi`. You edit a copy next to the file: when you
+  close the editor it is validated, and only a valid, changed inventory replaces the file (keeping its mode) and is
+  reloaded. If it is invalid, the error is shown and the file stays untouched; press `e` to fix it or `esc` to
+  discard your changes.
+- Passwords are asked once, before the interface starts, and reused after an inventory edit.
+- `q` quits (`ctrl+c` at any time). `tui` needs an interactive terminal; scripts and CI keep using `plan`/`apply`.
+
 ## Inventory
 
 ```yaml
@@ -263,7 +281,9 @@ internal/adapters/yaml/ inventory and state loading
 internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
 internal/adapters/agecrypt/    age encryption
 internal/templating/    template rendering (vars + secrets)
+internal/app/           plan / apply orchestration shared by the CLI and the TUI
 internal/cli/           argument parsing and output
+internal/tui/           optional terminal UI (Bubble Tea)
 ```
 
 A module implements `ports.Resource`: `Plan` inspects the host and returns the changes (with their commands);

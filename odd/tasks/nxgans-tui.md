@@ -16,7 +16,7 @@ Objective: optional terminal UI to run plan/apply and edit the inventory; the ex
 - [ ] T2 (S3, S5) per-resource progress callback in engine/app (optional, CLI unaffected) — inline — commit "feat(engine): report each resource as it finishes"
 - [x] T3 (S2, S3) `nxgans tui` command with Bubble Tea: host selection, plan, review, confirm, apply — inline — commit "feat(tui): add optional terminal UI for plan and apply"
 - [x] T4 (S4) inventory edit from the TUI with `$EDITOR` + validation + reload — inline — commit "feat(tui): edit the inventory from the terminal UI"
-- [ ] T5 (S1-S4) README/help docs — inline
+- [x] T5 (S1-S4) README/help docs — inline — commit "docs(tui): document the optional terminal UI"
 
 Route evidence: single sequential feature, no parallel disjoint units, no context backstop → no Writer trigger; parent works inline. Forecast ~900 authored lines → over 400; chain strategy to be asked before the slice that crosses it.
 
@@ -32,3 +32,4 @@ Route evidence: single sequential feature, no parallel disjoint units, no contex
 - L8 (2026-11-16, user): "vamos con tu recomendacion" → chain strategy `stacked-to-main`. Slices: PR1 T1+T2 (~600 lines; T1 alone is ~530 and cohesive, ~110 of them moved code → `size:exception` recommended), PR2 T3, PR3 T4+T5. Branch `feat/tui` renamed to `feat/tui-app-service`.
 - L9: T3 on `feat/tui-command`: Bubble Tea v2.1.1 + Lip Gloss v2.1.1 (`charm.land/...`). internal/tui model tested through `Update()`/`View()`: targets list, plan without applying, connection failure, confirm decline/accept, nothing to apply, quit, esc back. CLI `tui` tests: flags required, hosts+passwords handed over without dialing, TUI error → exit 1. RED exception: TUI tests and model were written in one step, so no separate RED run was observed. `go vet ./...` clean; `go test -count=1 -race ./...` all ok. PTY smoke run of the binary with examples: list rendered, `j` moves, `q` exits 0.
 - L10: T4 on `feat/tui-inventory-edit`: RED observed (tui.New signature, EditorCommand undefined) → GREEN. Edit runs on a copy next to the inventory (relative paths resolve the same), validated with LoadInventory; valid+changed → renamed over the inventory keeping its mode, session reloaded; invalid → error screen (inventory untouched), `e` reopens the same copy, `esc` discards; no changes / editor failure leave the file. CLI loader reuses passwords on reload (prompted once). `go test -count=1 -race ./...` all ok; PTY smoke with a fake $VISUAL: cache1 added, "Inventory saved and reloaded.", no copies left. Advisory: a symlinked inventory is replaced by a regular file on save.
+- L11: T5: README "Terminal UI (optional)" section and architecture entries; `nxgans` usage already lists `tui` (T3).
