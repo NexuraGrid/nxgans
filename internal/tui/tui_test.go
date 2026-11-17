@@ -1,0 +1,170 @@
+package tui_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/app"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
+	"github.com/NexuraGrid/nxgans/internal/tui"
+)
+
+const (
+	statEnv     = "stat -c '%f:%U:%G:%a' -- '/var/www/app/.env'"
+	statParents = "stat -c '%U:%G:%a:%n' -- '/' '/var' '/var/www' '/var/www/app'"
+	safeParents = "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\nroot:root:755:/var/www/app\n"
+	chown       = "chown -h 'root' -- '/var/www/app/.env'"
+)
+
+func session(t *testing.T) *app.Session {
+	t.Helper()
+	dir := t.TempDir()
+	inv := filepath.Join(dir, "inventory.yaml")
+	st := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("groups:\n  web: {}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n    groups: [web]\n  - name: db1\n    address: 10.0.0.6\n"), 0o600)
+	os.WriteFile(st, []byte("files:\n  - path: /var/www/app/.env\n    owner: root\n    mode: \"0640\"\n"), 0o600)
+	s, err := app.Open(app.Options{Inventory: inv, State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func pendingFake(owner string) *porttest.FakeTransport {
+	return porttest.NewFake().On(statEnv, ports.Output{Stdout: "81a4:" + owner + ":" + owner + ":664\n"}).On(statParents, ports.Output{Stdout: safeParents}).
+		On(chown, ports.Output{}).
+		On("chmod 0640 -- '/var/www/app/.env'", ports.Output{})
+}
+
+func newModel(t *testing.T, fake *porttest.FakeTransport) tea.Model {
+	dial := func(_ context.Context, h nxyaml.Host) (ports.Transport, error) {
+		if h.Name == "db1" {
+			return nil, errors.New("refused")
+		}
+		return fake, nil
+	}
+	return tui.New(context.Background(), session(t), dial)
+}
+
+// press sends a key and runs every resulting command to completion, the way
+// the Bubble Tea runtime would.
+func press(t *testing.T, m tea.Model, keys ...string) tea.Model {
+	t.Helper()
+	for _, k := range keys {
+		var msg tea.KeyPressMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		default:
+			msg = tea.KeyPressMsg{Code: rune(k[0]), Text: k}
+		}
+		var cmd tea.Cmd
+		m, cmd = m.Update(msg)
+		for cmd != nil {
+			next := cmd()
+			if next == nil {
+				break
+			}
+			if _, quit := next.(tea.QuitMsg); quit {
+				break
+			}
+			m, cmd = m.Update(next)
+		}
+	}
+	return m
+}
+
+func view(m tea.Model) string { return m.View().Content }
+
+func TestTargetsListAllHostsGroupsAndHosts(t *testing.T) {
+	v := view(newModel(t, pendingFake("juan")))
+	for _, want := range []string{"All hosts (2)", "Group web (1 host)", "Host web1 (10.0.0.5)", "Host db1 (10.0.0.6)"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("missing %q in:\n%s", want, v)
+		}
+	}
+}
+
+func TestPlanShowsChangesWithoutApplying(t *testing.T) {
+	fake := pendingFake("juan")
+	// targets: all, group web, host web1, host db1
+	m := press(t, newModel(t, fake), "down", "down", "enter")
+
+	v := view(m)
+	if !strings.Contains(v, "~ file[/var/www/app/.env]: owner juan -> root") || !strings.Contains(v, "web1: 2 change(s) pending") {
+		t.Fatalf("view:\n%s", v)
+	}
+	if len(fake.Ran) != 2 {
+		t.Fatalf("plan must only inspect, ran %v", fake.Ran)
+	}
+}
+
+func TestPlanReportsConnectionFailures(t *testing.T) {
+	m := press(t, newModel(t, pendingFake("juan")), "enter") // all hosts
+
+	v := view(m)
+	if !strings.Contains(v, "web1: 2 change(s) pending") || !strings.Contains(v, "! connection failed: refused") {
+		t.Fatalf("view:\n%s", v)
+	}
+}
+
+func TestApplyAsksForConfirmation(t *testing.T) {
+	fake := pendingFake("juan")
+	m := press(t, newModel(t, fake), "down", "down", "enter", "a")
+
+	if v := view(m); !strings.Contains(v, "Apply 2 change(s) to 1 host(s)? [y/N]") {
+		t.Fatalf("view:\n%s", v)
+	}
+	m = press(t, m, "n")
+	if v := view(m); !strings.Contains(v, "web1: 2 change(s) pending") || len(fake.Ran) != 2 {
+		t.Fatalf("declining must go back without applying; ran %v view:\n%s", fake.Ran, v)
+	}
+}
+
+func TestApplyRunsAfterConfirmation(t *testing.T) {
+	fake := pendingFake("juan")
+	m := press(t, newModel(t, fake), "down", "down", "enter", "a", "y")
+
+	if v := view(m); !strings.Contains(v, "web1: 2 change(s) applied") {
+		t.Fatalf("view:\n%s", v)
+	}
+	ran := strings.Join(fake.Ran, "\n")
+	if !strings.Contains(ran, chown) {
+		t.Fatalf("apply did not run the changes: %v", fake.Ran)
+	}
+	m = press(t, m, "esc")
+	if v := view(m); !strings.Contains(v, "All hosts (2)") {
+		t.Fatalf("esc must return to the target list:\n%s", v)
+	}
+}
+
+func TestApplyWithNothingPendingDoesNotAsk(t *testing.T) {
+	fake := porttest.NewFake().On(statEnv, ports.Output{Stdout: "81a0:root:root:640\n"}).On(statParents, ports.Output{Stdout: safeParents})
+	m := press(t, newModel(t, fake), "down", "down", "enter", "a")
+
+	if v := view(m); !strings.Contains(v, "web1: no changes") || !strings.Contains(v, "Nothing to apply") {
+		t.Fatalf("view:\n%s", v)
+	}
+}
+
+func TestQuitFromTargetList(t *testing.T) {
+	_, cmd := newModel(t, pendingFake("juan")).Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	if cmd == nil {
+		t.Fatal("q must quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("q must quit")
+	}
+}

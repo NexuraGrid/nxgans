@@ -16,6 +16,7 @@ import (
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/tui"
 )
 
 // Exit codes.
@@ -29,11 +30,13 @@ const (
 type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
+       nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 
 Commands:
   plan     show what would change on each host, without modifying anything
   apply    apply the changes needed to reach the desired state
+  tui      optional terminal UI: pick hosts, review the plan and apply it
   secrets  manage age-encrypted secrets files (run "nxgans secrets" for help)
 `
 
@@ -41,6 +44,9 @@ Commands:
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dialer) int {
 	if len(args) > 0 && args[0] == "secrets" {
 		return runSecrets(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "tui" {
+		return runTUI(ctx, args[1:], stderr, dial)
 	}
 	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
 		fmt.Fprint(stderr, usage)
@@ -118,6 +124,48 @@ func resolveAgeKeyIf(secretFiles []string, flagValue string) string {
 		return ""
 	}
 	return app.ResolveAgeKey(flagValue)
+}
+
+// startTUI runs the terminal UI; replaced in tests.
+var startTUI = tui.Run
+
+// runTUI loads the files like plan and apply, asks for passwords before the
+// interface takes the terminal, and hands every inventory host to the TUI.
+func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) int {
+	fs := flag.NewFlagSet("nxgans tui", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, usage, "\nFlags:\n"); fs.PrintDefaults() }
+	inv := fs.String("i", "", "inventory file (required)")
+	statePath := fs.String("s", "", "desired state file (required)")
+	askSSHPass := fs.Bool("ask-ssh-pass", false, "prompt once for the SSH login password used for every host (or set NXGANS_SSH_PASS)")
+	askBecomePass := fs.Bool("ask-become-pass", false, "prompt once for the sudo password used by hosts with become (or set NXGANS_BECOME_PASS)")
+	var secretFiles stringList
+	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
+	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if *inv == "" || *statePath == "" {
+		fmt.Fprintln(stderr, "error: -i and -s are required")
+		fs.Usage()
+		return ExitUsage
+	}
+	session, err := app.Open(app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)})
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
+	if code := setSSHPassword(session.Hosts, *askSSHPass, stderr); code != ExitOK {
+		return code
+	}
+	if code := setBecomePassword(session.Hosts, *askBecomePass, stderr); code != ExitOK {
+		return code
+	}
+	if err := startTUI(ctx, session, dial); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitFailed
+	}
+	return ExitOK
 }
 
 // stdinReader is shared by every prompt: a new bufio.Reader per prompt would
