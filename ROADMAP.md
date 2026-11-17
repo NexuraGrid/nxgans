@@ -16,13 +16,12 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Password SSH login**: `--ask-ssh-pass` / `NXGANS_SSH_PASS`, a fallback offered after the key while it is not installed.
 - **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
 - **Directory creation** in `files` (`state: directory`).
+- **`repos` module**: clone or update public and private (deploy key) git repositories at a tag, branch or commit, templates inside a repo written as its owner, repos under folders owned by the repo owner (`odd/tasks/nxgans-repos.md`).
+- **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
-- **`repos` module**: clone or update a git repository on the host at a tag, commit or branch (public and
-  private repos), so templates and containers configure the project in the same apply. Plan and open decisions:
-  `odd/tasks/nxgans-repos.md`.
 - **Windows hosts**: a PowerShell transport so Windows servers can be managed, then `winget` in `packages`.
 - **Follow-ups from the first real trial** (roadmap 5, `odd/tasks/nxgans-roadmap-5.md`):
   - `plan` on a fresh host reports templates as failed when their directory is created by a `files` entry in the
