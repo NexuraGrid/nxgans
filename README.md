@@ -33,6 +33,29 @@ Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
 Running `apply` twice is safe: the second run reports `no changes`.
 
+## Terminal UI (optional)
+
+`plan` and `apply` work as always; the terminal UI is an extra way to run them interactively.
+
+```sh
+./nxgans tui -i examples/inventory.yaml -s examples/state.yaml [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
+```
+
+- Pick all hosts, a group or one host, and press `enter` to run a plan. Nothing is changed yet.
+- Review each host's changes and errors (`↑`/`↓` to scroll), press `a` and confirm with `y` to apply. Progress is
+  shown per resource while it runs.
+- Press `e` to edit the inventory in `$VISUAL`, then `$EDITOR`, then `vi`. You edit a copy next to the file: when you
+  close the editor it is loaded the same way the session is (inventory, state and secrets), and only a copy that
+  loads and changed replaces the file (keeping its mode). If it does not load, the error is shown and the file
+  stays untouched; press `e` to fix it or `esc` to discard your changes. If the editor fails while you fix it, your
+  changes are kept.
+- Saving replaces the file: its owner, hard links and a symlink to it are not kept.
+- Passwords are asked once, before the interface starts, and reused after an inventory edit. With
+  `--ask-become-pass` the sudo password is asked even if no host uses `become` yet, so hosts added by an edit get it.
+- `q` quits. During an apply, `ctrl+c` first warns and a second `ctrl+c` stops it (changes in progress may be left
+  half-done). `nxgans tui` exits `1` if an apply failed or was interrupted, `0` otherwise.
+- `tui` needs an interactive terminal; scripts and CI keep using `plan`/`apply`.
+
 ## Inventory
 
 ```yaml
@@ -263,7 +286,9 @@ internal/adapters/yaml/ inventory and state loading
 internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
 internal/adapters/agecrypt/    age encryption
 internal/templating/    template rendering (vars + secrets)
+internal/app/           plan / apply orchestration shared by the CLI and the TUI
 internal/cli/           argument parsing and output
+internal/tui/           optional terminal UI (Bubble Tea)
 ```
 
 A module implements `ports.Resource`: `Plan` inspects the host and returns the changes (with their commands);

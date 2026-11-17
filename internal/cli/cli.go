@@ -118,6 +118,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	return code
 }
 
+// becomePassword reads NXGANS_BECOME_PASS or, with ask, prompts once.
+func becomePassword(ask bool, stderr io.Writer) (string, int) {
+	password := os.Getenv("NXGANS_BECOME_PASS")
+	if password == "" && ask {
+		var err error
+		if password, err = promptPassword("BECOME password (sudo): "); err != nil {
+			fmt.Fprintln(stderr, "error: reading password:", err)
+			return "", ExitUsage
+		}
+		if password == "" {
+			fmt.Fprintln(stderr, "error: empty sudo password")
+			return "", ExitUsage
+		}
+	}
+	return password, ExitOK
+}
+
 // resolveAgeKeyIf only looks for an age key when secrets files are given.
 func resolveAgeKeyIf(secretFiles []string, flagValue string) string {
 	if len(secretFiles) == 0 {
@@ -150,7 +167,8 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 		fs.Usage()
 		return ExitUsage
 	}
-	session, err := app.Open(app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)})
+	opts := app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)}
+	session, err := app.Open(opts)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
@@ -158,14 +176,50 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 	if code := setSSHPassword(session.Hosts, *askSSHPass, stderr); code != ExitOK {
 		return code
 	}
-	if code := setBecomePassword(session.Hosts, *askBecomePass, stderr); code != ExitOK {
+	sshPass := os.Getenv("NXGANS_SSH_PASS")
+	if len(session.Hosts) > 0 {
+		sshPass = session.Hosts[0].SSHPassword
+	}
+	// An inventory edit may add hosts with become, so the sudo password is
+	// read (and, with --ask-become-pass, asked) even when no host uses it yet.
+	becomePass, code := becomePassword(*askBecomePass, stderr)
+	if code != ExitOK {
 		return code
 	}
-	if err := startTUI(ctx, session, dial); err != nil {
+	setPasswords(session.Hosts, sshPass, becomePass)
+	// The TUI loads the session again from an edited copy of the inventory;
+	// passwords entered once are given to those hosts without prompting.
+	load := func(inventory string) (*app.Session, error) {
+		if inventory == *inv && session != nil {
+			s := session
+			session = nil // already loaded at start; reopen from now on
+			return s, nil
+		}
+		o := opts
+		o.Inventory = inventory
+		s, err := app.Open(o)
+		if err != nil {
+			return nil, err
+		}
+		setPasswords(s.Hosts, sshPass, becomePass)
+		return s, nil
+	}
+	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial}); err != nil {
 		fmt.Fprintln(stderr, "error:", err) // ErrApplyFailed included: exit 1 like plan/apply
 		return ExitFailed
 	}
 	return ExitOK
+}
+
+// setPasswords gives every host the SSH password and hosts with become the
+// sudo password.
+func setPasswords(hosts []nxyaml.Host, ssh, become string) {
+	for i := range hosts {
+		hosts[i].SSHPassword = ssh
+		if hosts[i].Become {
+			hosts[i].BecomePassword = become
+		}
+	}
 }
 
 // stdinReader is shared by every prompt: a new bufio.Reader per prompt would
@@ -229,17 +283,9 @@ func setBecomePassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
 	if !needs {
 		return ExitOK
 	}
-	password := os.Getenv("NXGANS_BECOME_PASS")
-	if password == "" && ask {
-		var err error
-		if password, err = promptPassword("BECOME password (sudo): "); err != nil {
-			fmt.Fprintln(stderr, "error: reading password:", err)
-			return ExitUsage
-		}
-		if password == "" {
-			fmt.Fprintln(stderr, "error: empty sudo password")
-			return ExitUsage
-		}
+	password, code := becomePassword(ask, stderr)
+	if code != ExitOK {
+		return code
 	}
 	for i := range hosts {
 		if hosts[i].Become {

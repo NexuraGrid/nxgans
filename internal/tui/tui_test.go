@@ -24,18 +24,29 @@ const (
 	chown       = "chown -h 'root' -- '/var/www/app/.env'"
 )
 
-func session(t *testing.T) *app.Session {
+const inventory = "groups:\n  web: {}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n    groups: [web]\n  - name: db1\n    address: 10.0.0.6\n"
+
+func options(t *testing.T) app.Options {
 	t.Helper()
 	dir := t.TempDir()
 	inv := filepath.Join(dir, "inventory.yaml")
 	st := filepath.Join(dir, "state.yaml")
-	os.WriteFile(inv, []byte("groups:\n  web: {}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n    groups: [web]\n  - name: db1\n    address: 10.0.0.6\n"), 0o600)
+	os.WriteFile(inv, []byte(inventory), 0o640)
 	os.WriteFile(st, []byte("files:\n  - path: /var/www/app/.env\n    owner: root\n    mode: \"0640\"\n"), 0o600)
-	s, err := app.Open(app.Options{Inventory: inv, State: st})
-	if err != nil {
-		t.Fatal(err)
+	return app.Options{Inventory: inv, State: st}
+}
+
+func config(t *testing.T, o app.Options, dial app.Dialer) tui.Config {
+	t.Helper()
+	return tui.Config{
+		Inventory: o.Inventory,
+		Load: func(inventory string) (*app.Session, error) {
+			o := o
+			o.Inventory = inventory
+			return app.Open(o)
+		},
+		Dial: dial,
 	}
-	return s
 }
 
 func pendingFake(owner string) *porttest.FakeTransport {
@@ -51,7 +62,11 @@ func newModel(t *testing.T, fake *porttest.FakeTransport) tea.Model {
 		}
 		return fake, nil
 	}
-	return tui.New(context.Background(), session(t), dial)
+	m, err := tui.New(context.Background(), config(t, options(t), dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 // press sends a key and runs every resulting command to completion, the way
@@ -196,7 +211,7 @@ func TestCtrlCDuringApplyAsksBeforeStopping(t *testing.T) {
 		stopped <- ctx.Err()
 		return nil, ctx.Err()
 	}
-	m := press(t, tui.New(context.Background(), session(t), dial), "down", "down", "enter", "a")
+	m := press(t, modelWithDial(t, dial), "down", "down", "enter", "a")
 	m, _ = m.Update(key("y")) // start the apply without waiting for it
 
 	m, cmd := m.Update(key("ctrl+c"))
@@ -222,7 +237,7 @@ func TestCtrlCDuringApplyAsksBeforeStopping(t *testing.T) {
 }
 
 func TestCtrlCDuringPlanQuitsAtOnce(t *testing.T) {
-	m := tui.New(context.Background(), session(t), func(ctx context.Context, _ nxyaml.Host) (ports.Transport, error) {
+	m := modelWithDial(t, func(ctx context.Context, _ nxyaml.Host) (ports.Transport, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
@@ -242,4 +257,13 @@ func TestApplyFailedReportsFailedApplies(t *testing.T) {
 	if !bad.(*tui.Model).ApplyFailed() {
 		t.Fatalf("failed apply not reported:\n%s", view(bad))
 	}
+}
+
+func modelWithDial(t *testing.T, dial app.Dialer) tea.Model {
+	t.Helper()
+	m, err := tui.New(context.Background(), config(t, options(t), dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }

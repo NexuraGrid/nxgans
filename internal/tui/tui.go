@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 
@@ -23,10 +24,25 @@ import (
 // host or resource, or was interrupted.
 var ErrApplyFailed = errors.New("an apply failed or was interrupted")
 
+// Config wires the interface to its files and transports.
+type Config struct {
+	Inventory string // inventory file, edited in place
+	// Load opens a session from the given inventory file and the configured
+	// state and secrets: the inventory at start, an edited copy to check it.
+	Load func(inventory string) (*app.Session, error)
+	Dial app.Dialer
+	// Exec runs the editor; tea.ExecProcess when nil. Replaced in tests.
+	Exec func(*exec.Cmd, tea.ExecCallback) tea.Cmd
+}
+
 // Run starts the interface on the terminal and returns when the user quits.
-func Run(ctx context.Context, s *app.Session, dial app.Dialer) error {
-	m := New(ctx, s, dial)
-	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+func Run(ctx context.Context, cfg Config) error {
+	m, err := New(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer m.discardEdit()
+	_, err = tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	m.stopRun()
 	if err == nil && m.ApplyFailed() {
 		err = ErrApplyFailed
@@ -38,6 +54,7 @@ type screen int
 
 const (
 	targetsScreen screen = iota
+	editErrorScreen
 	runningScreen
 	reviewScreen
 	confirmScreen
@@ -53,8 +70,12 @@ type target struct {
 // Model is the Bubble Tea model of the interface.
 type Model struct {
 	ctx     context.Context
+	cfg     Config
 	session *app.Session
 	dial    app.Dialer
+
+	editCopy string // pending edit of the inventory, kept while it is invalid
+	editErr  string
 
 	screen  screen
 	targets []target
@@ -76,11 +97,18 @@ type Model struct {
 	offset int // first visible line of a long report
 }
 
-// New builds the model for a loaded session.
-func New(ctx context.Context, s *app.Session, dial app.Dialer) *Model {
-	m := &Model{ctx: ctx, session: s, dial: dial}
+// New loads the session and builds the model.
+func New(ctx context.Context, cfg Config) (*Model, error) {
+	if cfg.Exec == nil {
+		cfg.Exec = tea.ExecProcess
+	}
+	s, err := cfg.Load(cfg.Inventory)
+	if err != nil {
+		return nil, err
+	}
+	m := &Model{ctx: ctx, cfg: cfg, session: s, dial: cfg.Dial}
 	m.targets = targetsOf(s.Hosts)
-	return m
+	return m, nil
 }
 
 func targetsOf(hosts []nxyaml.Host) []target {
@@ -137,6 +165,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case resourceMsg:
 		m.progress = append(m.progress, "  "+progressLine(msg.rr, m.mode))
 		return m, wait(m.events)
+	case editDoneMsg:
+		m.editDone(msg.err)
+		return m, nil
 	case runDoneMsg:
 		m.stopRun()
 		m.results, m.events, m.offset, m.stopping, m.notice = msg.results, nil, 0, false, ""
@@ -184,6 +215,18 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			return m, m.plan()
+		case "e":
+			return m, m.edit()
+		}
+	case editErrorScreen:
+		switch k {
+		case "e":
+			return m, m.edit()
+		case "esc", "d":
+			m.discardEdit()
+			m.screen, m.notice = targetsScreen, "Changes discarded."
+		case "q":
+			return m, tea.Quit
 		}
 	case reviewScreen:
 		switch k {
@@ -335,7 +378,12 @@ func (m *Model) View() tea.View {
 				b.WriteString("  " + t.label + "\n")
 			}
 		}
-		m.footer(&b, "↑/↓ move · enter plan · q quit")
+		m.footer(&b, "↑/↓ move · enter plan · e edit inventory · q quit")
+	case editErrorScreen:
+		b.WriteString(titleStyle.Render("The edited inventory is not valid") + "\n\n")
+		b.WriteString(errStyle.Render(m.editErr) + "\n\n")
+		b.WriteString("Your inventory file was not changed.\n")
+		m.footer(&b, "e edit again · esc discard changes · q quit")
 	case runningScreen:
 		verb := "Planning"
 		if m.mode == app.Apply {
