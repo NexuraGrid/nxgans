@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/term"
 
+	nxssh "github.com/NexuraGrid/nxgans/internal/adapters/ssh"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -270,7 +271,27 @@ func setSSHPassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
 	for i := range hosts {
 		hosts[i].SSHPassword = password
 	}
+	if password != "" {
+		warnUnusableKeys(hosts, stderr)
+	}
 	return ExitOK
+}
+
+// warnUnusableKeys tells, once per key file, when a key cannot be used: with a
+// password the login silently falls back to it, which can hide a wrong key
+// path or a passphrase-protected key. A missing key is normal before it is
+// installed and is not reported.
+func warnUnusableKeys(hosts []nxyaml.Host, stderr io.Writer) {
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		if seen[h.KeyFile] {
+			continue
+		}
+		seen[h.KeyFile] = true
+		if err := nxssh.UnusableKey(h.KeyFile); err != nil {
+			fmt.Fprintf(stderr, "warning: ssh key %s cannot be used (%v); hosts using it log in with the SSH password\n", h.KeyFile, err)
+		}
+	}
 }
 
 // setBecomePassword gives hosts with become the sudo password from

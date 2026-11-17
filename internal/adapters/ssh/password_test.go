@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,8 +25,9 @@ import (
 // disables that auth method on the server.
 type accepts struct {
 	key      gossh.PublicKey
-	password string // "password" auth
-	kbd      string // "keyboard-interactive" auth
+	password string        // "password" auth
+	kbd      string        // "keyboard-interactive" auth
+	tries    *atomic.Int32 // counts password and keyboard-interactive answers received, if set
 }
 
 // authServer is fakeServer with configurable auth methods.
@@ -44,6 +46,9 @@ func authServer(t *testing.T, a accepts) (addr string, hostKey gossh.PublicKey) 
 	}
 	if a.password != "" {
 		cfg.PasswordCallback = func(_ gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
+			if a.tries != nil {
+				a.tries.Add(1)
+			}
 			if string(pw) == a.password {
 				return nil, nil
 			}
@@ -55,6 +60,9 @@ func authServer(t *testing.T, a accepts) (addr string, hostKey gossh.PublicKey) 
 			ans, err := ask("", "", []string{"Password: "}, []bool{false})
 			if err != nil {
 				return nil, err
+			}
+			if a.tries != nil {
+				a.tries.Add(1)
 			}
 			if len(ans) == 1 && ans[0] == a.kbd {
 				return nil, nil
@@ -165,7 +173,7 @@ func TestDialWrongPasswordIsAnAuthError(t *testing.T) {
 
 	start := time.Now()
 	_, err := nxssh.Dial(context.Background(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+	if err == nil || !strings.Contains(err.Error(), "the SSH password was rejected") {
 		t.Fatalf("expected an authentication error, got %v", err)
 	}
 	if time.Since(start) > 3*time.Second {
@@ -192,4 +200,81 @@ func TestDialWithPasswordThroughJumpHost(t *testing.T) {
 	cfg.Password = "s3cret"
 
 	mustRun(t, cfg)
+}
+
+func TestDialWrongPasswordIsSentOnlyOnce(t *testing.T) {
+	var tries atomic.Int32
+	addr, hostKey := authServer(t, accepts{password: "s3cret", kbd: "s3cret", tries: &tries})
+	cfg := configFor(t, addr, hostKey, filepath.Join(t.TempDir(), "no-such-key"))
+	cfg.Password = "wrong"
+
+	_, err := nxssh.Dial(context.Background(), cfg)
+
+	if err == nil || !strings.Contains(err.Error(), "the SSH password was rejected") {
+		t.Fatalf("expected the rejected password error, got %v", err)
+	}
+	if n := tries.Load(); n != 1 {
+		t.Fatalf("the server received the password %d times, want 1 (each try counts for MaxAuthTries and fail2ban)", n)
+	}
+}
+
+func TestDialRightPasswordWithBothMethodsLogsInOnce(t *testing.T) {
+	var tries atomic.Int32
+	addr, hostKey := authServer(t, accepts{password: "s3cret", kbd: "s3cret", tries: &tries})
+	cfg := configFor(t, addr, hostKey, filepath.Join(t.TempDir(), "no-such-key"))
+	cfg.Password = "s3cret"
+
+	mustRun(t, cfg)
+
+	if n := tries.Load(); n != 1 {
+		t.Fatalf("password sent %d times", n)
+	}
+}
+
+func TestDialWrongPasswordWithOnlyOneMethodIsAnAuthError(t *testing.T) {
+	var tries atomic.Int32
+	addr, hostKey := authServer(t, accepts{password: "s3cret", tries: &tries})
+	cfg := configFor(t, addr, hostKey, filepath.Join(t.TempDir(), "no-such-key"))
+	cfg.Password = "wrong"
+
+	_, err := nxssh.Dial(context.Background(), cfg)
+
+	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") || tries.Load() != 1 {
+		t.Fatalf("tries=%d err=%v", tries.Load(), err)
+	}
+}
+
+func TestDialPasswordThroughJumpHostThenKeyboardInteractiveTarget(t *testing.T) {
+	target, targetKey := authServer(t, accepts{kbd: "s3cret"})
+	bastion, bastionKey := authServer(t, accepts{password: "s3cret"})
+	cfg := configFor(t, target, targetKey, filepath.Join(t.TempDir(), "no-such-key"))
+	trust(t, cfg.KnownHostsFile, bastion, bastionKey)
+	cfg.Jump = "ops@" + bastion
+	cfg.Password = "s3cret"
+
+	mustRun(t, cfg) // each host gets its own single try
+}
+
+func TestUnusableKey(t *testing.T) {
+	dir := t.TempDir()
+	good, _ := clientKey(t, dir)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, _ := gossh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("secret"))
+	locked := filepath.Join(dir, "locked")
+	os.WriteFile(locked, pem.EncodeToMemory(block), 0o600)
+	garbage := filepath.Join(dir, "garbage")
+	os.WriteFile(garbage, []byte("not a key"), 0o600)
+
+	if err := nxssh.UnusableKey(good); err != nil {
+		t.Fatalf("good key: %v", err)
+	}
+	if err := nxssh.UnusableKey(filepath.Join(dir, "missing")); err != nil {
+		t.Fatalf("a missing key is not reported (a host may log in with the password before it has one): %v", err)
+	}
+	if err := nxssh.UnusableKey(locked); err == nil || !strings.Contains(err.Error(), "passphrase") {
+		t.Fatalf("locked key: %v", err)
+	}
+	if err := nxssh.UnusableKey(garbage); err == nil {
+		t.Fatal("garbage key must be reported")
+	}
 }
