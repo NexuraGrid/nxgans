@@ -33,6 +33,11 @@ groups:
 users:
   - name: juan
     groups: [developers]
+repos:
+  - path: /var/www/app
+    url: https://github.com/acme/app.git
+    ref: v1.0.0
+    owner: juan
 files:
   - path: /var/www/app/.env
     owner: root
@@ -52,7 +57,7 @@ sudoers:
 	for _, r := range res {
 		ids = append(ids, r.ID())
 	}
-	want := []string{"group[docker]", "user[juan]", "membership[docker]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
+	want := []string{"group[docker]", "user[juan]", "membership[docker]", "repo[/var/www/app]", "file[/var/www/app/.env]", "sudoers[restart-nginx]", "group[old]"}
 	if len(ids) != len(want) {
 		t.Fatalf("got %v, want %v", ids, want)
 	}
@@ -61,7 +66,10 @@ sudoers:
 			t.Fatalf("got %v, want %v", ids, want)
 		}
 	}
-	if f := res[3].(modules.File); f.Mode != "0640" {
+	if r := res[3].(modules.Repo); r.URL != "https://github.com/acme/app.git" || r.Ref != "v1.0.0" || r.Owner != "juan" {
+		t.Fatalf("got %+v", r)
+	}
+	if f := res[4].(modules.File); f.Mode != "0640" {
 		t.Fatalf("unquoted octal mode must be kept as written, got %q", f.Mode)
 	}
 }
@@ -110,6 +118,7 @@ func TestLoadStateRejectsDuplicateEntries(t *testing.T) {
 		"users:\n  - name: juan\n  - name: juan\n    shell: /bin/sh\n",
 		"groups:\n  - name: docker\n  - name: docker\n    state: absent\n",
 		"files:\n  - path: /a\n    mode: \"0640\"\n  - path: /a\n    mode: \"0600\"\n",
+		"repos:\n  - path: /srv/a\n    ref: main\n  - path: /srv/a\n    ref: v1\n",
 		"sudoers:\n  - name: x\n    user: a\n    commands: [/bin/a]\n  - name: x\n    user: b\n    commands: [/bin/b]\n",
 	}
 	for _, body := range cases {

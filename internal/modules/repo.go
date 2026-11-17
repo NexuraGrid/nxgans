@@ -1,0 +1,222 @@
+package modules
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+)
+
+var (
+	commitHash = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	gitRefName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+-]*$`)
+)
+
+// gitEnv runs git without prompting for credentials and only over https, so a
+// URL cannot select a transport that runs commands (ext::, file helpers).
+const gitEnv = "env GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https git"
+
+// Exit codes of the inspect query.
+const (
+	repoMissing    = 4
+	repoSymlink    = 5
+	repoNotDir     = 6
+	repoNotGitRepo = 7
+)
+
+// Repo keeps a git working tree at Path checked out at Ref (a tag, a branch or
+// a full commit hash), detached at the commit the ref points to. A tag or a
+// commit pins the code; a branch is resolved with "git ls-remote" on every
+// plan, so a moved branch shows up as an update.
+//
+// Every git command that touches the working tree runs as Owner (runuser), so
+// the files belong to the application user and git never runs as root inside
+// a directory that user controls (its .git/config could run commands). The
+// parents of Path get the same root-owned check as files. Only https URLs are
+// accepted.
+type Repo struct {
+	Path  string
+	URL   string
+	Ref   string
+	Owner string
+	State string
+}
+
+func (r Repo) ID() string { return "repo[" + r.Path + "]" }
+
+// ownerGit runs git as the owner of the working tree.
+func (r Repo) ownerGit(args string) string {
+	return "runuser -u " + q(r.Owner) + " -- " + gitEnv + " " + args
+}
+
+func (r Repo) inTree(args string) string { return r.ownerGit("-C " + q(r.Path) + " " + args) }
+
+func (r Repo) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	inspect := "p=" + q(r.Path) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 4; fi; if [ ! -d "$p" ]; then exit 6; fi; if [ ! -d "$p/.git" ]; then exit 7; fi; stat -c %U -- "$p"`
+	out, err := run(ctx, t, inspect, repoMissing, repoSymlink, repoNotDir, repoNotGitRepo)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot inspect path: %w", r.ID(), err)
+	}
+	switch out.ExitCode {
+	case repoSymlink:
+		return nil, fmt.Errorf("%s: refusing to manage a symbolic link", r.ID())
+	case repoNotDir:
+		return nil, fmt.Errorf("%s: exists and is not a directory", r.ID())
+	case repoNotGitRepo:
+		return nil, fmt.Errorf("%s: exists and is not a git repository (move it away or choose another path)", r.ID())
+	}
+	if err := checkExistingParentDirs(ctx, t, r.ID(), r.Path); err != nil {
+		return nil, err
+	}
+	if out.ExitCode == repoMissing {
+		return r.planClone(ctx, t)
+	}
+	if owner := strings.TrimSpace(out.Stdout); owner != r.Owner {
+		return nil, fmt.Errorf("%s: owned by %s, not %s (fix it with chown -R %s %s)", r.ID(), owner, r.Owner, r.Owner, r.Path)
+	}
+	return r.planUpdate(ctx, t)
+}
+
+func (r Repo) planClone(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	refspec, sha, err := r.resolve(ctx, t)
+	summary := "clone " + r.URL + " at " + r.Ref + " (" + short(sha) + ")"
+	if err == errGitMissing { // git may be installed by packages in this same apply
+		summary, sha = "clone "+r.URL+" at "+r.Ref+" (git is not installed yet)", "FETCH_HEAD"
+	} else if err != nil {
+		return nil, err
+	}
+	cmds := []string{
+		"mkdir -p -- " + q(path.Dir(r.Path)),
+		"mkdir -m 0755 -- " + q(r.Path),
+		"chown -h " + q(r.Owner) + " -- " + q(r.Path),
+		r.ownerGit("init -q -- " + q(r.Path)),
+		r.inTree("remote add origin " + q(r.URL)),
+	}
+	cmds = append(cmds, r.checkout(refspec, sha)...)
+	return []domain.Change{{Resource: r.ID(), Summary: summary, Commands: cmds}}, nil
+}
+
+func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	read := "head=$(" + r.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ") || head=; url=$(" +
+		r.inTree("config --get remote.origin.url") + `) || url=; printf '%s\n%s\n' "$head" "$url"`
+	out, err := run(ctx, t, read)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read the working tree: %w", r.ID(), err)
+	}
+	lines := strings.Split(strings.TrimRight(out.Stdout, "\n"), "\n")
+	if len(lines) != 2 {
+		return nil, fmt.Errorf("%s: unexpected git output %q", r.ID(), out.Stdout)
+	}
+	head, url := lines[0], lines[1]
+	refspec, sha, err := r.resolve(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	var cmds, summaries []string
+	if url != r.URL {
+		cmds = append(cmds, r.inTree("remote set-url origin "+q(r.URL)))
+		summaries = append(summaries, "set origin "+url+" -> "+r.URL)
+	}
+	if head != sha {
+		cmds = append(cmds, r.checkout(refspec, sha)...)
+		summaries = append(summaries, "update "+short(head)+" -> "+short(sha)+" ("+r.Ref+")")
+	}
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	return []domain.Change{{Resource: r.ID(), Summary: strings.Join(summaries, ", "), Commands: cmds}}, nil
+}
+
+func (r Repo) checkout(refspec, target string) []string {
+	return []string{
+		r.inTree("fetch -q --depth 1 origin " + q(refspec)),
+		r.inTree("checkout -q --detach " + q(target)),
+	}
+}
+
+var errGitMissing = errors.New("git is not installed")
+
+// resolve returns what to fetch and the commit it points to. A commit hash
+// needs no network; a tag (peeled to its commit) wins over a branch with the
+// same name, as in git. ls-remote runs outside any working tree, so it is
+// safe as the connecting user and works before Owner exists.
+func (r Repo) resolve(ctx context.Context, t ports.Transport) (refspec, sha string, err error) {
+	if commitHash.MatchString(r.Ref) {
+		return r.Ref, r.Ref, nil
+	}
+	tag, peeled, branch := "refs/tags/"+r.Ref, "refs/tags/"+r.Ref+"^{}", "refs/heads/"+r.Ref
+	cmd := gitEnv + " ls-remote -- " + q(r.URL) + " " + q(tag) + " " + q(peeled) + " " + q(branch)
+	out, err := run(ctx, t, cmd, 127)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: cannot resolve ref %q: %w", r.ID(), r.Ref, err)
+	}
+	if out.ExitCode == 127 {
+		return r.Ref, "", errGitMissing
+	}
+	refs := map[string]string{}
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			refs[f[1]] = f[0]
+		}
+	}
+	switch {
+	case refs[peeled] != "":
+		return tag, refs[peeled], nil
+	case refs[tag] != "":
+		return tag, refs[tag], nil
+	case refs[branch] != "":
+		return branch, refs[branch], nil
+	}
+	return "", "", fmt.Errorf("%s: ref %q not found in %s (want a tag, a branch or a full commit hash)", r.ID(), r.Ref, r.URL)
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+func (r Repo) validate() error {
+	if !path.IsAbs(r.Path) || strings.ContainsAny(r.Path, "\n\x00") {
+		return fmt.Errorf("%s: path must be absolute", r.ID())
+	}
+	if path.Clean(r.Path) != r.Path {
+		return fmt.Errorf("%s: path must be canonical (use %s)", r.ID(), path.Clean(r.Path))
+	}
+	if r.Path == "/" {
+		return fmt.Errorf("%s: path cannot be the root directory", r.ID())
+	}
+	state, err := validState(r.State)
+	if err != nil {
+		return fmt.Errorf("%s: %w", r.ID(), err)
+	}
+	if state == StateAbsent {
+		return fmt.Errorf("%s: state absent is not supported yet", r.ID())
+	}
+	if !httpsURL.MatchString(r.URL) {
+		return fmt.Errorf("%s: url must be an https:// URL without spaces or quotes", r.ID())
+	}
+	if r.Ref == "" {
+		return fmt.Errorf("%s: ref is required (a tag, a branch or a full commit hash)", r.ID())
+	}
+	if !gitRefName.MatchString(r.Ref) || strings.Contains(r.Ref, "..") || strings.Contains(r.Ref, "//") ||
+		strings.HasSuffix(r.Ref, "/") || strings.HasSuffix(r.Ref, ".") || strings.HasSuffix(r.Ref, ".lock") {
+		return fmt.Errorf("%s: invalid ref %q", r.ID(), r.Ref)
+	}
+	if r.Owner == "" {
+		return fmt.Errorf("%s: owner is required (git runs as this user)", r.ID())
+	}
+	if err := validName("user", r.Owner); err != nil {
+		return fmt.Errorf("%s: %w", r.ID(), err)
+	}
+	return nil
+}
