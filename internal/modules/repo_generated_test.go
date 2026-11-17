@@ -24,9 +24,22 @@ var (
 	}
 )
 
+func lsTree(target, p string) string {
+	return deployGit + " -C '/srv/shop' ls-tree " + shq(target) + " -- " + shq(p)
+}
+
 func guard(target, rel string) string {
-	return "if " + deployGit + " -C '/srv/shop' cat-file -e " + shq(target+":"+rel) + " 2>/dev/null; then echo " +
-		shq(rel+" is tracked by the repository at main; a template cannot write it") + " >&2; exit 1; fi"
+	parts := strings.Split(rel, "/")
+	parents := "p="
+	if len(parts) > 1 {
+		var ls []string
+		for i := 1; i < len(parts); i++ {
+			ls = append(ls, lsTree(target, strings.Join(parts[:i], "/")))
+		}
+		parents = "p=$(" + strings.Join(ls, " && ") + ")"
+	}
+	msg := rel + " (or a parent directory) is tracked by the repository at main; a template cannot write it"
+	return parents + " && f=$(" + lsTree(target, rel) + ") || exit 1; if [ -n \"$f\" ] || printf '%s\\n' \"$p\" | grep -qv -e '^$' -e '^040000 tree '; then echo " + shq(msg) + " >&2; exit 1; fi"
 }
 
 func TestRepoCloneExcludesTemplatesAndGuardsCheckout(t *testing.T) {
@@ -105,7 +118,7 @@ func TestRepoTrackedAtHeadCanMoveToACommitThatDoesNotTrackIt(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
 		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"}).
-		On(lsGenerated, ports.Output{Stdout: ".env\n"}).On(readExclude, ports.Output{Stdout: excludeBlock})
+		On(lsGenerated, ports.Output{Stdout: ".env\n"}).On(readExclude, ports.Output{Stdout: excludeBlock}).On(statusShop, ports.Output{})
 
 	changes, err := genRepo.Plan(context.Background(), fake)
 
@@ -115,6 +128,18 @@ func TestRepoTrackedAtHeadCanMoveToACommitThatDoesNotTrackIt(t *testing.T) {
 		deployGit + " -C '/srv/shop' checkout -q --detach '" + shaB + "'",
 	}
 	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, want) {
+		t.Fatalf("got %q err=%v", commands(changes), err)
+	}
+}
+
+func TestRepoGuardChecksEachParent(t *testing.T) {
+	want := "p=$(" + lsTree(shaA, "a") + " && " + lsTree(shaA, "a/b") + ") && f=$(" + lsTree(shaA, "a/b/c.env") + ") || exit 1"
+	r := shopRepo
+	r.Generated = []string{"a/b/c.env"}
+	fake := porttest.NewFake().On(inspectShop, ports.Output{ExitCode: 4}).On(shopParents, safeParent).
+		On(lsMain, ports.Output{Stdout: shaA + "\trefs/heads/main\n"})
+	changes, err := r.Plan(context.Background(), fake)
+	if err != nil || !strings.HasPrefix(changes[0].Commands[5+1], want) {
 		t.Fatalf("got %q err=%v", commands(changes), err)
 	}
 }

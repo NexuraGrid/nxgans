@@ -113,11 +113,18 @@ func (r Repo) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 	if err := checkExistingParentDirs(ctx, t, r.ID(), r.Path); err != nil {
 		return nil, err
 	}
+	absent := r.State == StateAbsent
 	if out.ExitCode == repoMissing {
+		if absent {
+			return nil, nil
+		}
 		return r.planClone(ctx, t)
 	}
 	if owner := strings.TrimSpace(out.Stdout); owner != r.Owner {
 		return nil, fmt.Errorf("%s: owned by %s, not %s (fix it with chown -R %s %s)", r.ID(), owner, r.Owner, r.Owner, r.Path)
+	}
+	if absent {
+		return r.planDelete(ctx, t)
 	}
 	return r.planUpdate(ctx, t)
 }
@@ -188,6 +195,11 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 		cmds = append(cmds, r.inTree("remote set-url origin "+q(r.URL)))
 		summaries = append(summaries, "set origin "+url+" -> "+r.URL)
 	}
+	if pending || head != sha {
+		if err := r.checkHostEdits(ctx, t); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case pending:
 		cmds = append(cmds, r.checkout(refspec, sha)...)
@@ -209,10 +221,189 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 func (r Repo) checkout(refspec, target string) []string {
 	cmds := []string{r.inTree("fetch -q --depth 1 origin " + q(refspec))}
 	for _, rel := range r.Generated {
-		msg := rel + " is tracked by the repository at " + r.Ref + "; a template cannot write it"
-		cmds = append(cmds, "if "+r.inTree("cat-file -e "+q(target+":"+rel))+" 2>/dev/null; then echo "+q(msg)+" >&2; exit 1; fi")
+		cmds = append(cmds, r.guard(target, rel))
 	}
 	return append(cmds, r.inTree("checkout -q --detach "+q(target)))
+}
+
+// guard fails when the target commit tracks rel, or tracks one of its parent
+// directories as a file or symlink: git would overwrite or remove the
+// generated file. Each path is listed on its own (ls-tree hides a parent
+// listed together with its children), and a git error fails the guard.
+func (r Repo) guard(target, rel string) string {
+	ls := func(p string) string { return r.inTree("ls-tree " + q(target) + " -- " + q(p)) }
+	parts := strings.Split(rel, "/")
+	parents := "p="
+	if len(parts) > 1 {
+		var cmds []string
+		for i := 1; i < len(parts); i++ {
+			cmds = append(cmds, ls(strings.Join(parts[:i], "/")))
+		}
+		parents = "p=$(" + strings.Join(cmds, " && ") + ")"
+	}
+	msg := rel + " (or a parent directory) is tracked by the repository at " + r.Ref + "; a template cannot write it"
+	return parents + " && f=$(" + ls(rel) + `) || exit 1; if [ -n "$f" ] || printf '%s\n' "$p" | grep -qv -e '^$' -e '^040000 tree '; then echo ` + q(msg) + " >&2; exit 1; fi"
+}
+
+// planDelete removes the working tree for state absent, only when nothing on
+// the host would be lost: no tracked file edited, and no file outside git
+// except the ones nxgans templates wrote (listed in .git/info/exclude).
+func (r Repo) planDelete(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	exclude, err := r.readExclude(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	generated := map[string]bool{}
+	for _, p := range excludedTemplates(exclude) {
+		generated[p] = true
+	}
+	out, err := run(ctx, t, r.inTree("status --porcelain --untracked-files=all --ignored=matching"))
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read the working tree status: %w", r.ID(), err)
+	}
+	// git skips a directory the owner cannot read with only a warning: its
+	// files would be deleted without being listed.
+	if warn := strings.TrimSpace(out.Stderr); warn != "" {
+		return nil, fmt.Errorf("%s: git could not read the whole tree (%s); fix it by hand before state: absent", r.ID(), strings.SplitN(warn, "\n", 2)[0])
+	}
+	var edited, outside []string
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if len(line) <= 3 {
+			continue
+		}
+		switch code, name := line[:2], line[3:]; {
+		case code == "!!" && generated[name]:
+		case code == "!!" || code == "??":
+			outside = append(outside, name)
+		default:
+			edited = append(edited, name)
+		}
+	}
+	if len(edited) > 0 {
+		return nil, fmt.Errorf("%s: modified on the host: %s (copy them elsewhere or discard them by hand first; deleting the tree would lose them)", r.ID(), listSome(edited))
+	}
+	if len(outside) > 0 {
+		return nil, fmt.Errorf("%s: has files that are not in git: %s (move them away or delete them by hand first)", r.ID(), listSome(outside))
+	}
+	// Run as root, so nothing the owner cannot read hides from it.
+	others, err := run(ctx, t, "find "+q(r.Path)+" ! -user "+q(r.Owner)+" -print -quit")
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot check file owners: %w", r.ID(), err)
+	}
+	if f := strings.TrimSpace(others.Stdout); f != "" {
+		return nil, fmt.Errorf("%s: has files owned by another user than %s: %s (move them away or delete them by hand first)", r.ID(), r.Owner, f)
+	}
+	head, err := run(ctx, t, r.inTree("rev-parse --verify -q 'HEAD^{commit}'"), 1)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read HEAD: %w", r.ID(), err)
+	}
+	sha := strings.TrimSpace(head.Stdout)
+	if err := r.checkSavedWork(ctx, t, sha != ""); err != nil {
+		return nil, err
+	}
+	at := "no commit checked out"
+	if sha != "" {
+		at = "at " + short(sha)
+	}
+	// The parents passed the root-owned check, so the path cannot be swapped;
+	// rm -rf does not follow symlinks inside the tree.
+	del := "p=" + q(r.Path) + `; if [ -L "$p" ] || [ ! -d "$p/.git" ]; then echo 'refusing to delete: not a git working tree' >&2; exit 1; fi; rm -rf -- "$p"`
+	return []domain.Change{{Resource: r.ID(), Summary: "delete working tree (" + at + ")", Commands: []string{del}}}, nil
+}
+
+// checkSavedWork fails when the clone holds work that lives only in .git: a
+// stash, a local branch (nxgans checks out detached) or a commit made on the
+// host (the HEAD reflog keeps it after HEAD moves away; any entry nxgans
+// does not write counts).
+func (r Repo) checkSavedWork(ctx context.Context, t ports.Transport, hasHead bool) error {
+	saved := func(what string) error {
+		return fmt.Errorf("%s: has work saved only in git (%s); push it elsewhere, or delete the directory by hand if it is not needed", r.ID(), what)
+	}
+	out, err := run(ctx, t, r.inTree("stash list"))
+	if err != nil {
+		return fmt.Errorf("%s: cannot list stashes: %w", r.ID(), err)
+	}
+	if strings.TrimSpace(out.Stdout) != "" {
+		return saved("a stash")
+	}
+	if out, err = run(ctx, t, r.inTree("for-each-ref --format='%(refname)' refs/heads")); err != nil {
+		return fmt.Errorf("%s: cannot list branches: %w", r.ID(), err)
+	}
+	if b := strings.Fields(out.Stdout); len(b) > 0 {
+		return saved("branch " + strings.TrimPrefix(b[0], "refs/heads/"))
+	}
+	if !hasHead {
+		return nil
+	}
+	if out, err = run(ctx, t, r.inTree("log -g --format=%gs HEAD")); err != nil {
+		return fmt.Errorf("%s: cannot read the HEAD reflog: %w", r.ID(), err)
+	}
+	// nxgans only writes "checkout:" entries; anything else (commit, revert,
+	// am, merge, pull, rebase, reset, ...) may point at a commit made here.
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if line != "" && !strings.HasPrefix(line, "checkout: ") {
+			return saved("a local commit")
+		}
+	}
+	return nil
+}
+
+// listSome joins up to ten names.
+func listSome(names []string) string {
+	if len(names) <= 10 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:10], ", "), len(names)-10)
+}
+
+// excludedTemplates returns the paths in the nxgans block of an exclude file.
+func excludedTemplates(exclude string) []string {
+	var paths []string
+	inBlock := false
+	for _, line := range strings.Split(exclude, "\n") {
+		switch {
+		case line == excludeBegin:
+			inBlock = true
+		case line == excludeEnd:
+			inBlock = false
+		case inBlock && strings.HasPrefix(line, "/"):
+			paths = append(paths, unescapePattern(line[1:]))
+		}
+	}
+	return paths
+}
+
+// unescapePattern reverses excludePattern.
+func unescapePattern(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+// checkHostEdits fails when a tracked file was changed on the host: a
+// checkout would carry the edit along or stop half-way, and nxgans never
+// discards it. Untracked files are left to git, which refuses a checkout
+// that would overwrite one.
+func (r Repo) checkHostEdits(ctx context.Context, t ports.Transport) error {
+	out, err := run(ctx, t, r.inTree("status --porcelain --untracked-files=no"))
+	if err != nil {
+		return fmt.Errorf("%s: cannot read the working tree status: %w", r.ID(), err)
+	}
+	var edited []string
+	for _, line := range strings.Split(out.Stdout, "\n") {
+		if len(line) > 3 {
+			edited = append(edited, line[3:])
+		}
+	}
+	if len(edited) > 0 {
+		return fmt.Errorf("%s: modified on the host: %s (commit, stash or discard them by hand; nxgans never discards host edits)", r.ID(), listSome(edited))
+	}
+	return nil
 }
 
 // checkUntracked fails when the checked-out commit tracks a generated file.
@@ -384,7 +575,16 @@ func (r Repo) validate() error {
 		return fmt.Errorf("%s: %w", r.ID(), err)
 	}
 	if state == StateAbsent {
-		return fmt.Errorf("%s: state absent is not supported yet", r.ID())
+		if r.Key != nil || len(r.Generated) > 0 {
+			return fmt.Errorf("%s: state absent takes no deploy key or templates", r.ID())
+		}
+		if r.Owner == "" {
+			return fmt.Errorf("%s: owner is required (git runs as this user)", r.ID())
+		}
+		if err := validName("user", r.Owner); err != nil {
+			return fmt.Errorf("%s: %w", r.ID(), err)
+		}
+		return nil
 	}
 	_, isSSH := RepoSSHHost(r.URL)
 	switch {

@@ -74,7 +74,7 @@ func TestRepoAtWantedCommitHasNoChanges(t *testing.T) {
 func TestRepoBranchMovedIsUpdated(t *testing.T) {
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(readExclude, ports.Output{ExitCode: 3}).On(readShop, ports.Output{Stdout: shaA + "\n" + shopURL + "\n"}).
-		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"})
+		On(lsMain, ports.Output{Stdout: shaB + "\trefs/heads/main\n"}).On(statusShop, ports.Output{})
 
 	changes, err := shopRepo.Plan(context.Background(), fake)
 
@@ -196,19 +196,20 @@ func TestRepoPlanErrors(t *testing.T) {
 
 func TestRepoInvalidFieldsAreRejected(t *testing.T) {
 	cases := map[string]modules.Repo{
-		"path must be absolute":         {Path: "srv/shop", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"path must be canonical":        {Path: "/srv/../shop", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"url must be an https:// URL":   {Path: "/srv/shop", URL: "ext::sh -c touch% /tmp/x", Ref: "main", Owner: "deploy"},
-		"invalid ref":                   {Path: "/srv/shop", URL: shopURL, Ref: "../main", Owner: "deploy"},
-		"ref is required":               {Path: "/srv/shop", URL: shopURL, Owner: "deploy"},
-		"owner is required":             {Path: "/srv/shop", URL: shopURL, Ref: "main"},
-		"invalid user name":             {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "-rf"},
-		"state absent is not supported": {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "deploy", State: "absent"},
-		"cannot be the root directory":  {Path: "/", URL: shopURL, Ref: "main", Owner: "deploy"},
-		"invalid ref \"-x\"":            {Path: "/srv/shop", URL: shopURL, Ref: "-x", Owner: "deploy"},
-		"invalid ref \"main.lock\"":     {Path: "/srv/shop", URL: shopURL, Ref: "main.lock", Owner: "deploy"},
-		"invalid ref \"feature//x\"":    {Path: "/srv/shop", URL: shopURL, Ref: "feature//x", Owner: "deploy"},
-		"invalid ref \"HEAD@{1}\"":      {Path: "/srv/shop", URL: shopURL, Ref: "HEAD@{1}", Owner: "deploy"},
+		"path must be absolute":            {Path: "srv/shop", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"path must be canonical":           {Path: "/srv/../shop", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"url must be an https:// URL":      {Path: "/srv/shop", URL: "ext::sh -c touch% /tmp/x", Ref: "main", Owner: "deploy"},
+		"invalid ref":                      {Path: "/srv/shop", URL: shopURL, Ref: "../main", Owner: "deploy"},
+		"ref is required":                  {Path: "/srv/shop", URL: shopURL, Owner: "deploy"},
+		"owner is required":                {Path: "/srv/shop", URL: shopURL, Ref: "main"},
+		"invalid user name":                {Path: "/srv/shop", URL: shopURL, Ref: "main", Owner: "-rf"},
+		"state absent takes no deploy key": {Path: "/srv/shop", Owner: "deploy", State: "absent", Generated: []string{".env"}},
+		"owner is required (git":           {Path: "/srv/shop", State: "absent"},
+		"cannot be the root directory":     {Path: "/", URL: shopURL, Ref: "main", Owner: "deploy"},
+		"invalid ref \"-x\"":               {Path: "/srv/shop", URL: shopURL, Ref: "-x", Owner: "deploy"},
+		"invalid ref \"main.lock\"":        {Path: "/srv/shop", URL: shopURL, Ref: "main.lock", Owner: "deploy"},
+		"invalid ref \"feature//x\"":       {Path: "/srv/shop", URL: shopURL, Ref: "feature//x", Owner: "deploy"},
+		"invalid ref \"HEAD@{1}\"":         {Path: "/srv/shop", URL: shopURL, Ref: "HEAD@{1}", Owner: "deploy"},
 	}
 	for want, r := range cases {
 		fake := porttest.NewFake()
@@ -278,6 +279,7 @@ func TestPrivateRepoUpdateWithOutdatedKeyOnHost(t *testing.T) {
 	read := `head=$(` + g + ` -C '/srv/shop' rev-parse --verify -q 'HEAD^{commit}') || head=; url=$(` + g + ` -C '/srv/shop' config --get remote.origin.url) || url=; printf '%s\n%s\n' "$head" "$url"`
 	fake := porttest.NewFake().On(inspectShop, ports.Output{Stdout: "deploy\n"}).On(shopParents, safeParent).
 		On(read, ports.Output{Stdout: shaA + "\n" + privURL + "\n"}).On(readExclude, ports.Output{ExitCode: 3}).
+		On(g+" -C '/srv/shop' status --porcelain --untracked-files=no", ports.Output{}).
 		On(keyInspect(shopKeyDir()), ports.Output{Stdout: strings.Replace(keyInstalled().Stdout, hexSum(testKey), hexSum("old"), 1)})
 
 	changes, err := privRepo().Plan(context.Background(), fake)
