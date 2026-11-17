@@ -196,7 +196,7 @@ func checkParentStat(id, stdout, user string) (bool, error) {
 		}
 		if who != "" {
 			if user != "" {
-				return false, fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the path could be swapped for a symlink; make it owned by root or %s and not writable by others", id, name, who, user)
+				return false, fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the path could be swapped for a symlink; make it owned by root or %s and not writable by others (a files entry listed before this one can do it)", id, name, who, user)
 			}
 			return false, fmt.Errorf("%s: refusing: parent directory %s is writable by %s, so the file could be swapped for a symlink; make it owned by root and not writable by others (a files entry listed before this one can do it)", id, name, who)
 		}
