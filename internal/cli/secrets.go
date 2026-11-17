@@ -9,6 +9,7 @@ import (
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
+	"github.com/NexuraGrid/nxgans/internal/app"
 )
 
 const secretsUsage = `Usage:
@@ -58,7 +59,7 @@ func newFlags(name string, stderr io.Writer) *flag.FlagSet {
 
 func secretsKeygen(args []string, stdout, stderr io.Writer) int {
 	fs := newFlags("keygen", stderr)
-	out := fs.String("o", defaultAgeKey(), "key file to create")
+	out := fs.String("o", app.DefaultAgeKey(), "key file to create")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *out == "" {
 		fmt.Fprint(stderr, secretsUsage)
 		return ExitUsage
@@ -144,7 +145,7 @@ func secretsDecrypt(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, secretsUsage)
 		return ExitUsage
 	}
-	key := resolveAgeKey(*keyFlag)
+	key := app.ResolveAgeKey(*keyFlag)
 	if key == "" {
 		fmt.Fprintln(stderr, "error: no age key (use --age-key, NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 		return ExitUsage

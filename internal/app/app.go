@@ -1,0 +1,182 @@
+// Package app runs plan and apply for any front end (the CLI, the TUI): it
+// loads the inventory, secrets and desired state, selects hosts, renders each
+// host's resources, connects and reconciles. It never prints; front ends
+// render the returned reports and the events they subscribe to.
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
+	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/engine"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+	"github.com/NexuraGrid/nxgans/internal/templating"
+)
+
+// Mode selects between computing changes and applying them.
+type Mode int
+
+const (
+	Plan Mode = iota
+	Apply
+)
+
+// Dialer opens a transport to a host.
+type Dialer func(ctx context.Context, h nxyaml.Host) (ports.Transport, error)
+
+// Options names the files a session is built from.
+type Options struct {
+	Inventory   string
+	State       string
+	SecretFiles []string // later files override earlier ones
+	AgeKeyFile  string   // already resolved; see ResolveAgeKey
+}
+
+// Session holds a loaded inventory and the inputs needed to render each host's
+// desired state.
+type Session struct {
+	Hosts   []nxyaml.Host // every inventory host, in file order
+	state   string
+	secrets ports.Secrets
+}
+
+// Open loads the inventory and secrets and checks the host-independent parts
+// of the state file.
+func Open(o Options) (*Session, error) {
+	hosts, err := nxyaml.LoadInventory(o.Inventory)
+	if err != nil {
+		return nil, err
+	}
+	s := &Session{Hosts: hosts, state: o.State}
+	if len(o.SecretFiles) > 0 {
+		store, err := secretsfile.LoadWith(secretsfile.Options{AgeKeyFile: o.AgeKeyFile}, o.SecretFiles...)
+		if err != nil {
+			return nil, err
+		}
+		s.secrets = store
+	}
+	if err := nxyaml.CheckState(o.State); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Render builds the resources of every host before any connection, so a
+// variable missing on one host leaves all hosts untouched.
+func (s *Session) Render(hosts []nxyaml.Host) ([][]ports.Resource, error) {
+	states := make([][]ports.Resource, len(hosts))
+	for i, h := range hosts {
+		var err error
+		states[i], err = nxyaml.LoadState(s.state, s.secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups})
+		if err != nil {
+			return nil, fmt.Errorf("host %s: %w", h.Name, err)
+		}
+	}
+	return states, nil
+}
+
+// SelectHosts keeps all hosts, the one named only, or the members of group.
+func SelectHosts(hosts []nxyaml.Host, only, group string) ([]nxyaml.Host, error) {
+	if only != "" && group != "" {
+		return nil, fmt.Errorf("--host and --group cannot be combined")
+	}
+	if group != "" {
+		var selected []nxyaml.Host
+		for _, h := range hosts {
+			for _, g := range h.Groups {
+				if g == group {
+					selected = append(selected, h)
+					break
+				}
+			}
+		}
+		if len(selected) == 0 {
+			return nil, fmt.Errorf("no host in group %q", group)
+		}
+		return selected, nil
+	}
+	if only == "" {
+		return hosts, nil
+	}
+	for _, h := range hosts {
+		if h.Name == only {
+			return []nxyaml.Host{h}, nil
+		}
+	}
+	return nil, fmt.Errorf("host %q not found in inventory", only)
+}
+
+// HostResult is the outcome of one host: a connection error or its report.
+type HostResult struct {
+	Host    nxyaml.Host
+	DialErr error
+	Report  domain.HostReport
+}
+
+// Failed reports whether the host could not be reached or a resource failed.
+func (r HostResult) Failed() bool { return r.DialErr != nil || r.Report.Failed() }
+
+// Events are optional callbacks fired while Execute runs, in order.
+type Events struct {
+	HostStart func(h nxyaml.Host)
+	HostDone  func(r HostResult)
+}
+
+// Execute plans or applies states[i] on hosts[i], one host after another. A
+// host that cannot be reached is reported and the run continues.
+func Execute(ctx context.Context, mode Mode, hosts []nxyaml.Host, states [][]ports.Resource, dial Dialer, ev Events) []HostResult {
+	results := make([]HostResult, 0, len(hosts))
+	for i, h := range hosts {
+		if ev.HostStart != nil {
+			ev.HostStart(h)
+		}
+		r := HostResult{Host: h}
+		t, err := dial(ctx, h)
+		if err != nil {
+			r.DialErr = err
+		} else {
+			if mode == Apply {
+				r.Report = engine.Apply(ctx, h.Name, t, states[i])
+			} else {
+				r.Report = engine.Plan(ctx, h.Name, t, states[i])
+			}
+			t.Close()
+		}
+		results = append(results, r)
+		if ev.HostDone != nil {
+			ev.HostDone(r)
+		}
+	}
+	return results
+}
+
+// ResolveAgeKey picks the age key: the flag, then NXGANS_AGE_KEY_FILE, then
+// ~/.config/nxgans/age.key when it exists. Empty means no key.
+func ResolveAgeKey(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if env := os.Getenv("NXGANS_AGE_KEY_FILE"); env != "" {
+		return env
+	}
+	if p := DefaultAgeKey(); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// DefaultAgeKey is ~/.config/nxgans/age.key, or empty without a home directory.
+func DefaultAgeKey() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "nxgans", "age.key")
+}
