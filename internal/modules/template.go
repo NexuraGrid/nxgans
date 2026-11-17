@@ -36,6 +36,7 @@ type Template struct {
 	Source    string // local template path, shown in summaries
 	Repo      string // working tree that contains Path, if any
 	RepoOwner string // owner of Repo
+	Dir       string // parent directory a files entry (state: directory) creates earlier in the run, if any
 }
 
 func (t Template) ID() string { return "template[" + t.Path + "]" }
@@ -55,6 +56,15 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 	}
 	if t.Repo != "" {
 		return t.planInRepo(ctx, tr, f)
+	}
+	if t.Dir != "" {
+		pending, err := t.dirPending(ctx, tr)
+		if err != nil {
+			return nil, err
+		}
+		if pending {
+			return []domain.Change{t.upload(f, "create from template "+t.Source+" (after its directory is created)")}, nil
+		}
 	}
 	if err := f.checkParents(ctx, tr); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.ID(), stripID(err, f.ID()))
@@ -83,11 +93,33 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		}
 	}
 
-	mode, _ := strconv.ParseUint(f.Mode, 8, 32)
 	summary := "create from template " + t.Source
 	if exists {
 		summary = "update content from template " + t.Source
 	}
+	return []domain.Change{t.upload(f, summary)}, nil
+}
+
+// dirPending reports whether Dir is still missing: the files entry that
+// creates it runs earlier in the same apply, and the template is planned again
+// right before it is written. Parents of Dir that already exist get the usual
+// safety check.
+func (t Template) dirPending(ctx context.Context, tr ports.Transport) (bool, error) {
+	out, err := run(ctx, tr, "p="+q(t.Dir)+`; if [ -e "$p" ] || [ -L "$p" ]; then exit 0; else exit 4; fi`, 4)
+	if err != nil {
+		return false, fmt.Errorf("%s: cannot inspect directory %s: %w", t.ID(), t.Dir, err)
+	}
+	if out.ExitCode != 4 {
+		return false, nil
+	}
+	return true, checkExistingParentDirs(ctx, tr, t.ID(), t.Path)
+}
+
+// upload writes the content root-owned with the mode, then hands it to
+// Owner/Group.
+func (t Template) upload(f File, summary string) domain.Change {
+	p := q(t.Path)
+	mode, _ := strconv.ParseUint(f.Mode, 8, 32)
 	ch := domain.Change{
 		Resource: t.ID(),
 		Summary:  fmt.Sprintf("%s (%d bytes)", summary, len(t.Content)),
@@ -105,7 +137,7 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		// chown clears setuid/setgid: set the mode again afterwards.
 		ch.Commands = append(ch.Commands, fmt.Sprintf("chmod %04o -- %s", mode, p))
 	}
-	return []domain.Change{ch}, nil
+	return ch
 }
 
 func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([]domain.Change, error) {

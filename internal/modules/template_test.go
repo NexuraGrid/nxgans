@@ -119,3 +119,57 @@ func TestTemplateRefusesDirectory(t *testing.T) {
 		t.Fatalf("expected directory refusal, got %v", err)
 	}
 }
+
+// A files entry with state: directory creates /var/www/app earlier in the run.
+var envTplInNewDir = func() modules.Template { t := envTpl; t.Dir = "/var/www/app"; return t }()
+
+const (
+	checkEnvDir        = `p='/var/www/app'; if [ -e "$p" ] || [ -L "$p" ]; then exit 0; else exit 4; fi`
+	existingEnvParents = `for d in '/' '/var' '/var/www' '/var/www/app'; do if [ -e "$d" ] || [ -L "$d" ]; then stat -c '%U:%G:%a:%n' -- "$d" || exit 1; fi; done`
+)
+
+func TestTemplateInDirectoryCreatedInTheSameRunIsPending(t *testing.T) {
+	fake := porttest.NewFake().
+		On(checkEnvDir, ports.Output{ExitCode: 4}).
+		On(existingEnvParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\n"})
+
+	changes, err := envTplInNewDir.Plan(context.Background(), fake)
+
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+	c := changes[0]
+	if c.Summary != "create from template app.env.tmpl (after its directory is created) (19 bytes)" {
+		t.Fatalf("summary %q", c.Summary)
+	}
+	if len(c.Uploads) != 1 || c.Uploads[0].Path != "/var/www/app/.env" || c.Uploads[0].Mode != 0o640 {
+		t.Fatalf("unexpected upload %+v", c.Uploads)
+	}
+	if !reflect.DeepEqual(c.Commands, []string{"chown -h 'root':'www-data' -- '/var/www/app/.env'"}) {
+		t.Fatalf("got %v", c.Commands)
+	}
+}
+
+func TestTemplateInDirectoryCreatedInTheSameRunChecksExistingParents(t *testing.T) {
+	fake := porttest.NewFake().
+		On(checkEnvDir, ports.Output{ExitCode: 4}).
+		On(existingEnvParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nmallory:mallory:755:/var/www\n"})
+
+	_, err := envTplInNewDir.Plan(context.Background(), fake)
+
+	if err == nil || !strings.Contains(err.Error(), "template[/var/www/app/.env]") || !strings.Contains(err.Error(), "mallory") {
+		t.Fatalf("an unsafe existing parent must fail, err=%v", err)
+	}
+}
+
+func TestTemplateInExistingDirectoryIsPlannedAsUsual(t *testing.T) {
+	fake := tplHost(ports.Output{Stdout: "81a4\n" + sum(envTpl.Content) + "  -\n"}).
+		On(checkEnvDir, ports.Output{}).
+		On(statEnv, ports.Output{Stdout: "81a4:root:www-data:640\n"})
+
+	changes, err := envTplInNewDir.Plan(context.Background(), fake)
+
+	if err != nil || len(changes) != 0 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}

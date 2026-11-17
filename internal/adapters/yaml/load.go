@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -283,6 +284,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 				generated[i] = append(generated[i], rel)
 			}
 		}
+		if tpl.Repo == "" {
+			tpl.Dir = createdDir(f, tp.Path)
+		}
 		templates = append(templates, tpl)
 	}
 	for _, p := range f.Packages {
@@ -375,6 +379,18 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 
 // containingRepo returns the index of the deepest repo whose working tree
 // contains p, or -1.
+// createdDir returns the parent directory of p when a files entry with
+// state: directory creates it (files run before templates), or "".
+func createdDir(f stateFile, p string) string {
+	dir := pathpkg.Dir(p)
+	for _, e := range f.Files {
+		if e.State == modules.StateDirectory && pathpkg.Clean(e.Path) == dir {
+			return dir
+		}
+	}
+	return ""
+}
+
 func containingRepo(f stateFile, p string) int {
 	best := -1
 	for i, r := range f.Repos {
