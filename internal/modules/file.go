@@ -294,7 +294,9 @@ func parentWriter(ctx context.Context, t ports.Transport, id, stdout string) (st
 	if user == "" || !groupWritableBy(stdout, user) {
 		return parentsUser(id, stdout, "")
 	}
-	check := `g=$(getent group ` + q(user) + `) || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(getent passwd | cut -d: -f4 | grep -cx "$gid")" -le 1 ]`
+	// No members, user's own primary group, and no other account's primary
+	// group: then only user is in it.
+	check := `g=$(getent group ` + q(user) + `) || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(id -g -- ` + q(user) + `)" = "$gid" ] || exit 1; [ -z "$(getent passwd | cut -d: -f1,4 | grep -x -e ".*:$gid" | grep -Fxv -e ` + q(user+":") + `"$gid")" ]`
 	out, err := t.Run(ctx, check)
 	if err != nil {
 		return "", fmt.Errorf("%s: cannot read group %s: %w", id, user, err)
