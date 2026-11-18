@@ -45,6 +45,16 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
   - Use a keyed hash (HMAC) for `nxgans.spec`: the label includes env values and a weak secret could be brute-forced
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
+- <a id="container-runtime-selection-planned"></a>**Container runtime selection (planned, design only)**:
+  `docker` is hardcoded in `internal/modules/container.go` and `internal/modules/compose.go`; the team uses Docker
+  and Podman.
+  - Proposed: choose it per host in the inventory (`container_runtime: docker|podman|nerdctl`, default `docker`,
+    settable in `defaults`), so one `state.yaml` targets hosts with different runtimes. Not confirmed yet; the
+    alternative is choosing it in `state.yaml`.
+  - containerd is driven through `nerdctl` (Docker-like CLI, includes `nerdctl compose`); `ctr` is too low level.
+  - Each runtime needs its own command dialect, not just another binary name: the `name=^/<name>$` filter relies
+    on Docker's leading `/` (Podman names have none), `{{.Label "nxgans.spec"}}` must be checked on Podman, and
+    `podman compose` needs `podman-compose` or `docker-compose` on the server.
 - **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
 - rpm packages: versions with an epoch (`1:2.3`), virtual/provides names (`vim` → `vim-enhanced`), and yum downgrades
   that exit 0 without downgrading.

@@ -320,6 +320,8 @@ compose:
 - Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied yet.
 - Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
 - Docker must already be installed (the `packages` section can do it, e.g. `docker.io`).
+- Only Docker is supported today. Choosing Podman or containerd is planned, see
+  [ROADMAP: container runtime selection](ROADMAP.md#container-runtime-selection-planned).
 
 Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, sudo rules, containers, compose stacks, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
