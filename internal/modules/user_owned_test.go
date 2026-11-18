@@ -175,9 +175,9 @@ func uploads(c domain.Change) []upload {
 	return out
 }
 
-// privateGroupCheck succeeds when group inre has no members, is inre's own
-// primary group, and is no other account's primary group.
-const privateGroupCheck = `g=$(getent group 'inre') || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(id -g -- 'inre')" = "$gid" ] || exit 1; [ -z "$(getent passwd | cut -d: -f1,4 | grep -x -e ".*:$gid" | grep -Fxv -e 'inre:'"$gid")" ]`
+// privateGroupCheck succeeds when inre's primary group is the only group with
+// its gid, is named inre, has no members, and is no other account's primary group.
+const privateGroupCheck = `gid=$(id -g -- 'inre') || exit 1; [ "$(getent group | cut -d: -f1,3,4 | grep -e "^[^:]*:$gid:")" = 'inre:'"$gid:" ] || exit 1; [ -z "$(getent passwd | cut -d: -f1,4 | grep -x -e ".*:$gid" | grep -Fxv -e 'inre:'"$gid")" ]`
 
 // On Ubuntu an SSH login has umask 0002, so a folder the user makes in its home
 // is 775 with its own private group: that group is the user alone.

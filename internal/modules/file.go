@@ -294,9 +294,10 @@ func parentWriter(ctx context.Context, t ports.Transport, id, stdout string) (st
 	if user == "" || !groupWritableBy(stdout, user) {
 		return parentsUser(id, stdout, "")
 	}
-	// No members, user's own primary group, and no other account's primary
-	// group: then only user is in it.
-	check := `g=$(getent group ` + q(user) + `) || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(id -g -- ` + q(user) + `)" = "$gid" ] || exit 1; [ -z "$(getent passwd | cut -d: -f1,4 | grep -x -e ".*:$gid" | grep -Fxv -e ` + q(user+":") + `"$gid")" ]`
+	// The user's primary group must be the only group with its gid (groups can
+	// share one: groupadd -o), named like the user, with no members, and no
+	// other account's primary group: then only the user is in it.
+	check := `gid=$(id -g -- ` + q(user) + `) || exit 1; [ "$(getent group | cut -d: -f1,3,4 | grep -e "^[^:]*:$gid:")" = ` + q(user+":") + `"$gid:" ] || exit 1; [ -z "$(getent passwd | cut -d: -f1,4 | grep -x -e ".*:$gid" | grep -Fxv -e ` + q(user+":") + `"$gid")" ]`
 	out, err := t.Run(ctx, check)
 	if err != nil {
 		return "", fmt.Errorf("%s: cannot read group %s: %w", id, user, err)
