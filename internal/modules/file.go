@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,8 +57,12 @@ func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, err
 	if kind == "symbolic link" {
 		return nil, fmt.Errorf("%s: refusing to manage a symbolic link", f.ID())
 	}
-	if err := f.checkParents(ctx, t); err != nil {
+	user, err := f.parentUser(ctx, t)
+	if err != nil {
 		return nil, err
+	}
+	if user != "" {
+		return f.attrChangesAs(ctx, t, user, owner, group, mode)
 	}
 	return f.attrChanges(owner, group, mode), nil
 }
@@ -79,14 +84,22 @@ func (f File) planDirectory(ctx context.Context, t ports.Transport) ([]domain.Ch
 		if kind := fileType(fields[0]); kind != "directory" {
 			return nil, fmt.Errorf("%s: exists and is not a directory (%s)", f.ID(), kind)
 		}
-		if err := f.checkExistingParents(ctx, t); err != nil {
+		user, err := existingParentUser(ctx, t, f.ID(), f.Path)
+		if err != nil {
 			return nil, err
+		}
+		if user != "" {
+			return f.attrChangesAs(ctx, t, user, fields[1], fields[2], fields[3])
 		}
 		return f.attrChanges(fields[1], fields[2], fields[3]), nil
 	}
 
-	if err := f.checkExistingParents(ctx, t); err != nil {
+	user, err := existingParentUser(ctx, t, f.ID(), f.Path)
+	if err != nil {
 		return nil, err
+	}
+	if user != "" {
+		return f.createDirectoryAs(ctx, t, user)
 	}
 	mkdir := "mkdir -p -- " + q(f.Path)
 	if f.Mode != "" {
@@ -255,6 +268,132 @@ func (f File) validateFields() error {
 		return fmt.Errorf("%s: invalid mode %q (want octal like 0640)", f.ID(), f.Mode)
 	}
 	return nil
+}
+
+// parentUser is checkParents that also accepts parents owned by one regular
+// user: it returns that user ("" when every parent belongs to root).
+func (f File) parentUser(ctx context.Context, t ports.Transport) (string, error) {
+	parents := parentDirs(f.Path)
+	args := make([]string, len(parents))
+	for i, p := range parents {
+		args[i] = q(p)
+	}
+	out, err := run(ctx, t, "stat -c '%U:%G:%a:%n' -- "+strings.Join(args, " "))
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
+	}
+	return parentsUser(f.ID(), out.Stdout)
+}
+
+// existingParentUser is parentUser for a path whose parents may not all exist
+// yet: missing ones are skipped (mkdir -p creates them).
+func existingParentUser(ctx context.Context, t ports.Transport, id, p string) (string, error) {
+	parents := parentDirs(p)
+	args := make([]string, len(parents))
+	for i, d := range parents {
+		args[i] = q(d)
+	}
+	cmd := "for d in " + strings.Join(args, " ") + `; do if [ -e "$d" ] || [ -L "$d" ]; then stat -c '%U:%G:%a:%n' -- "$d" || exit 1; fi; done`
+	out, err := run(ctx, t, cmd)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot inspect parent directories: %w", id, err)
+	}
+	return parentsUser(id, out.Stdout)
+}
+
+// parentsUser decides, from "owner:group:mode:name" stat lines of the parent
+// directories, who may write below them: "" (root) when all belong to root,
+// or the one regular user that owns some of them. That user can rename or
+// swap anything below its folder, so everything there must be done as that
+// user, never as root. Parents of two different users, or writable by a group
+// other than root or by everyone, are refused.
+func parentsUser(id, stdout string) (string, error) {
+	user, first := "", ""
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		fields := strings.SplitN(line, ":", 4)
+		if len(fields) != 4 || fields[0] == "root" {
+			continue // checkParentStat reports malformed lines
+		}
+		switch owner, name := fields[0], fields[3]; {
+		case user == "":
+			user, first = owner, name
+		case owner != user:
+			return "", fmt.Errorf("%s: refusing: parent directories belong to two users (%s owns %s, %s owns %s); below a user's folder nxgans writes only as that user, so every parent must be owned by root or by one user", id, user, first, owner, name)
+		}
+	}
+	if _, err := checkParentStat(id, stdout, user); err != nil {
+		return "", err
+	}
+	return user, nil
+}
+
+// asUser runs cmd as user.
+func asUser(user, cmd string) string { return "runuser -u " + q(user) + " -- " + cmd }
+
+// checkUserFields checks owner and group of an entry below a folder owned by
+// user, where every command runs as that user. why ends the error messages.
+func checkUserFields(ctx context.Context, t ports.Transport, id, user, owner, group, why string) error {
+	if owner != "" && owner != user {
+		return fmt.Errorf("%s: owner must be empty or %s (%s)", id, user, why)
+	}
+	if group == "" {
+		return nil
+	}
+	out, err := run(ctx, t, "id -Gn -- "+q(user))
+	if err != nil {
+		return fmt.Errorf("%s: cannot read the groups of %s: %w", id, user, err)
+	}
+	if !slices.Contains(strings.Fields(out.Stdout), group) {
+		return fmt.Errorf("%s: %s is not in group %s (%s, who can only give them its own groups)", id, user, group, why)
+	}
+	return nil
+}
+
+func filesWhy(user string) string {
+	return "files in a folder owned by " + user + " are managed as that user"
+}
+
+// attrChangesAs is attrChanges below a folder owned by user: the path must
+// belong to user, and group and mode are set as user.
+func (f File) attrChangesAs(ctx context.Context, t ports.Transport, user, owner, group, mode string) ([]domain.Change, error) {
+	why := filesWhy(user)
+	if f.Owner != "" && f.Owner != user {
+		return nil, fmt.Errorf("%s: owner must be empty or %s (%s)", f.ID(), user, why)
+	}
+	if owner != user {
+		return nil, fmt.Errorf("%s: owned by %s, not %s (%s; fix it with chown %s %s)", f.ID(), owner, user, why, user, f.Path)
+	}
+	var changes []domain.Change
+	if f.Group != "" && f.Group != group {
+		if err := checkUserFields(ctx, t, f.ID(), user, "", f.Group, why); err != nil {
+			return nil, err
+		}
+		changes = append(changes, f.change(fmt.Sprintf("group %s -> %s", group, f.Group), asUser(user, "chgrp -h "+q(f.Group)+" -- "+q(f.Path))))
+		if m, err := strconv.ParseUint(mode, 8, 32); err == nil && m&0o7000 != 0 {
+			mode = "" // chgrp clears setuid/setgid: set the mode again below
+		}
+	}
+	if f.Mode != "" && !sameMode(f.Mode, mode) {
+		want := normalizeMode(f.Mode)
+		changes = append(changes, f.change(fmt.Sprintf("mode %s -> %s", mode, want), asUser(user, "chmod "+want+" -- "+q(f.Path))))
+	}
+	return changes, nil
+}
+
+// createDirectoryAs creates the missing directory as user, below its folder.
+func (f File) createDirectoryAs(ctx context.Context, t ports.Transport, user string) ([]domain.Change, error) {
+	if err := checkUserFields(ctx, t, f.ID(), user, f.Owner, f.Group, filesWhy(user)); err != nil {
+		return nil, err
+	}
+	mkdir := "mkdir -p -- " + q(f.Path)
+	if f.Mode != "" {
+		mkdir = "mkdir -p -m " + normalizeMode(f.Mode) + " -- " + q(f.Path)
+	}
+	cmds := []string{asUser(user, mkdir)}
+	if f.Group != "" {
+		cmds = append(cmds, asUser(user, "chgrp -h "+q(f.Group)+" -- "+q(f.Path)))
+	}
+	return []domain.Change{{Resource: f.ID(), Summary: "create directory", Commands: cmds}}, nil
 }
 
 func (f File) change(summary, cmd string) domain.Change {

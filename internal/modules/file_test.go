@@ -178,10 +178,19 @@ func TestDirectoryStateRefusesARegularFileOrSymlink(t *testing.T) {
 
 func TestDirectoryRefusesUnsafeExistingParent(t *testing.T) {
 	fake := porttest.NewFake().On(statData, ports.Output{ExitCode: 4}).
-		On(dataParents, ports.Output{Stdout: "root:root:755:/\njuan:juan:755:/srv\n"})
+		On(dataParents, ports.Output{Stdout: "root:root:755:/\nroot:root:777:/srv\n"})
 	_, err := modules.File{Path: "/srv/app/data", State: "directory"}.Plan(context.Background(), fake)
-	if err == nil || !strings.Contains(err.Error(), "writable by user juan") {
+	if err == nil || !strings.Contains(err.Error(), "parent directory /srv is writable by everyone") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDirectoryBelowAUsersFolderIsCreatedAsThatUser(t *testing.T) {
+	fake := porttest.NewFake().On(statData, ports.Output{ExitCode: 4}).
+		On(dataParents, ports.Output{Stdout: "root:root:755:/\njuan:juan:755:/srv\n"})
+	changes, err := modules.File{Path: "/srv/app/data", State: "directory"}.Plan(context.Background(), fake)
+	if want := []string{"runuser -u 'juan' -- mkdir -p -- '/srv/app/data'"}; err != nil || !reflect.DeepEqual(commands(changes), want) {
+		t.Fatalf("got %q err=%v", commands(changes), err)
 	}
 }
 
