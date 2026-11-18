@@ -60,6 +60,11 @@ func (f Flatpak) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 	if err != nil {
 		return nil, err
 	}
+	// flatpak info exits 1 for "not installed" and for any other error; only
+	// its "not installed" message (LC_ALL=C on the host) means the app is missing.
+	if out.ExitCode != 0 && !strings.Contains(out.Stderr, " not installed") {
+		return nil, fmt.Errorf("%s: cannot tell whether it is installed: %s", f.ID(), strings.TrimSpace(out.Stderr))
+	}
 	installed := out.ExitCode == 0
 	switch {
 	case state == StateAbsent && installed:

@@ -23,9 +23,25 @@ func flatpakHost() *porttest.FakeTransport {
 	return porttest.NewFake().On(hasFlatpak, ports.Output{})
 }
 
+// notInstalled is what flatpak info prints for an app that is not installed.
+var notInstalled = ports.Output{ExitCode: 1, Stderr: "error: org.mozilla.firefox/*unspecified*/*unspecified* not installed\n"}
+
+func TestFlatpakInfoErrorIsNotTakenAsNotInstalled(t *testing.T) {
+	broken := ports.Output{ExitCode: 1, Stderr: "error: Failed to open /var/lib/flatpak/repo: permission denied\n"}
+	for _, state := range []string{"", "absent"} {
+		fake := flatpakHost().On(infoFirefox, broken).On(flatpakRemotes, ports.Output{Stdout: "flathub\n"})
+
+		changes, err := modules.Flatpak{Name: "org.mozilla.firefox", State: state}.Plan(context.Background(), fake)
+
+		if err == nil || !strings.Contains(err.Error(), "flatpak[org.mozilla.firefox]: cannot tell whether it is installed: error: Failed to open /var/lib/flatpak/repo: permission denied") || len(changes) != 0 {
+			t.Fatalf("state %q: got %v err=%v", state, commands(changes), err)
+		}
+	}
+}
+
 func TestFlatpakMissingAppIsInstalled(t *testing.T) {
 	fake := flatpakHost().
-		On(infoFirefox, ports.Output{ExitCode: 1}).
+		On(infoFirefox, notInstalled).
 		On(flatpakRemotes, ports.Output{Stdout: "fedora\nflathub\n"})
 
 	changes, err := modules.Flatpak{Name: "org.mozilla.firefox"}.Plan(context.Background(), fake)
@@ -48,7 +64,7 @@ func TestFlatpakInstalledAppHasNoChanges(t *testing.T) {
 
 func TestFlatpakMissingFlathubIsAddedFirst(t *testing.T) {
 	fake := flatpakHost().
-		On(infoFirefox, ports.Output{ExitCode: 1}).
+		On(infoFirefox, notInstalled).
 		On(flatpakRemotes, ports.Output{Stdout: "fedora\n"})
 
 	changes, _ := modules.Flatpak{Name: "org.mozilla.firefox"}.Plan(context.Background(), fake)
@@ -60,7 +76,7 @@ func TestFlatpakMissingFlathubIsAddedFirst(t *testing.T) {
 
 func TestFlatpakMissingOtherRemoteFails(t *testing.T) {
 	fake := flatpakHost().
-		On(infoFirefox, ports.Output{ExitCode: 1}).
+		On(infoFirefox, notInstalled).
 		On(flatpakRemotes, ports.Output{Stdout: "flathub\n"})
 
 	_, err := modules.Flatpak{Name: "org.mozilla.firefox", Remote: "mycorp"}.Plan(context.Background(), fake)
@@ -87,7 +103,7 @@ func TestFlatpakAbsentIsUninstalledOnlyWhenInstalled(t *testing.T) {
 		t.Fatalf("got %v", commands(changes))
 	}
 
-	missing := flatpakHost().On(infoFirefox, ports.Output{ExitCode: 1})
+	missing := flatpakHost().On(infoFirefox, notInstalled)
 	if changes, err := (modules.Flatpak{Name: "org.mozilla.firefox", State: "absent"}).Plan(context.Background(), missing); err != nil || len(changes) != 0 {
 		t.Fatalf("expected no changes, got %v err=%v", commands(changes), err)
 	}
