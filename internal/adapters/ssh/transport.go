@@ -52,6 +52,9 @@ type Transport struct {
 	client  *ssh.Client
 	jump    *ssh.Client // bastion, closed with the transport
 	windows bool        // commands are PowerShell scripts
+	// psShell is set when OpenSSH's default shell on the Windows host is
+	// PowerShell rather than cmd (see detectPowerShellShell).
+	psShell bool
 }
 
 var _ ports.Transport = (*Transport)(nil)
@@ -98,7 +101,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ssh handshake %s via proxy_command: %w%s", addr, err, conn.stderrNote())
 		}
-		return &Transport{client: client, windows: cfg.OS == "windows"}, nil
+		return newTransport(ctx, client, nil, cfg.OS)
 
 	case cfg.Jump != "":
 		jumpUser, jumpAddr, err := parseJump(cfg.Jump, cfg.User)
@@ -125,7 +128,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 			bastion.Close()
 			return nil, fmt.Errorf("ssh handshake %s through jump host %s: %w", addr, jumpAddr, err)
 		}
-		return &Transport{client: client, jump: bastion, windows: cfg.OS == "windows"}, nil
+		return newTransport(ctx, client, bastion, cfg.OS)
 	}
 
 	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
@@ -136,7 +139,7 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
 	}
-	return &Transport{client: client, windows: cfg.OS == "windows"}, nil
+	return newTransport(ctx, client, nil, cfg.OS)
 }
 
 // errPasswordRejected stops the login after the server rejected the password
@@ -258,11 +261,53 @@ func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
+// newTransport wraps an authenticated client. For a Windows host it first
+// finds out which default shell OpenSSH uses there.
+func newTransport(ctx context.Context, client, jump *ssh.Client, hostOS string) (*Transport, error) {
+	t := &Transport{client: client, jump: jump, windows: hostOS == "windows"}
+	if t.windows {
+		ps, err := t.detectPowerShellShell(ctx)
+		if err != nil {
+			t.Close()
+			return nil, fmt.Errorf("detect the default shell of the Windows host: %w", err)
+		}
+		t.psShell = ps
+	}
+	return t, nil
+}
+
+// detectPowerShellShell asks the default shell to echo %OS%: cmd expands it
+// to Windows_NT, PowerShell prints it unchanged. It runs once per connection.
+func (t *Transport) detectPowerShellShell(ctx context.Context) (bool, error) {
+	out, err := t.run(ctx, "echo %OS%", nil)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out.Stdout) != "Windows_NT", nil
+}
+
 func (t *Transport) Run(ctx context.Context, cmd string) (ports.Output, error) {
 	return t.RunInput(ctx, cmd, nil)
 }
 
 func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
+	line := portable(cmd)
+	if t.windows {
+		line = powershell(cmd)
+		if t.psShell {
+			// PowerShell's -c, which sshd uses to start the line, turns any
+			// non-zero exit code of a native program into 1.
+			line += "; exit $LASTEXITCODE"
+		}
+		if len(line) > maxCmdLine {
+			return ports.Output{}, fmt.Errorf("run command: the PowerShell script is too long for cmd.exe (%d characters encoded, limit %d); send large content through stdin", len(line), maxCmdLine)
+		}
+	}
+	return t.run(ctx, line, stdin)
+}
+
+// run sends line as it is to the host's default shell.
+func (t *Transport) run(ctx context.Context, line string, stdin []byte) (ports.Output, error) {
 	sess, err := t.client.NewSession()
 	if err != nil {
 		return ports.Output{}, fmt.Errorf("open session: %w", err)
@@ -276,13 +321,6 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 	}
 
 	done := make(chan error, 1)
-	line := portable(cmd)
-	if t.windows {
-		line = powershell(cmd)
-		if len(line) > maxCmdLine {
-			return ports.Output{}, fmt.Errorf("run command: the PowerShell script is too long for cmd.exe (%d characters encoded, limit %d); send large content through stdin", len(line), maxCmdLine)
-		}
-	}
 	go func() { done <- sess.Run(line) }()
 
 	select {
@@ -321,7 +359,8 @@ func (t *Transport) Close() error {
 // powershell wraps a PowerShell script for a Windows host. OpenSSH on Windows
 // starts commands with cmd.exe by default (or PowerShell when configured), so
 // the line holds only the program, its flags and the script encoded as base64
-// UTF-16LE: neither shell interprets anything in it. Progress bars are turned
+// UTF-16LE: neither shell interprets anything in it. Under a PowerShell default
+// shell RunInput appends "; exit $LASTEXITCODE" to keep the exit code. Progress bars are turned
 // off (they would end up on stderr) and output is UTF-8.
 // maxCmdLine is the longest line cmd.exe accepts (8191 characters).
 const maxCmdLine = 8191

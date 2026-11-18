@@ -37,8 +37,30 @@ func lastReceived() string {
 	return received.cmds[len(received.cmds)-1]
 }
 
+// cmdShell returns a login shell that answers the default-shell probe like
+// cmd.exe (%OS% expands to Windows_NT) and runs everything else with sh.
+func cmdShell(t *testing.T) []string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "cmd")
+	os.WriteFile(f, []byte("#!/bin/sh\n[ \"$2\" = 'echo %OS%' ] && { echo Windows_NT; exit 0; }\nexec /bin/sh -c \"$2\"\n"), 0o755)
+	return []string{f, "/c"}
+}
+
+// pwshShim puts a "powershell" that runs the real pwsh first in PATH.
+func pwshShim(t *testing.T) string {
+	t.Helper()
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed")
+	}
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "powershell"), []byte("#!/bin/sh\nexec "+pwsh+" \"$@\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return pwsh
+}
+
 func TestWindowsHostRunsEncodedPowerShell(t *testing.T) {
-	cfg := setup(t, true)
+	cfg := setupShell(t, true, cmdShell(t))
 	cfg.OS = "windows"
 	tr, err := nxssh.Dial(context.Background(), cfg)
 	if err != nil {
@@ -60,14 +82,8 @@ func TestWindowsHostRunsEncodedPowerShell(t *testing.T) {
 // TestWindowsHostRoundTripWithPwsh runs the encoded command through a real
 // PowerShell (pwsh behind a "powershell" shim): exit code, output and stdin.
 func TestWindowsHostRoundTripWithPwsh(t *testing.T) {
-	pwsh, err := exec.LookPath("pwsh")
-	if err != nil {
-		t.Skip("pwsh not installed")
-	}
-	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "powershell"), []byte("#!/bin/sh\nexec "+pwsh+" \"$@\"\n"), 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cfg := setup(t, true)
+	pwshShim(t)
+	cfg := setupShell(t, true, cmdShell(t))
 	cfg.OS = "windows"
 	tr, err := nxssh.Dial(context.Background(), cfg)
 	if err != nil {
@@ -114,5 +130,29 @@ func TestWindowsHostRefusesAScriptTooLongForCmd(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "the PowerShell script is too long for cmd.exe") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+// TestWindowsHostWithPowerShellDefaultShellKeepsExitCode: when OpenSSH's
+// default shell is PowerShell, sshd runs "powershell -c <line>", and -c turns
+// any non-zero exit code of a native command into 1 (Windows PowerShell 5.1
+// and pwsh 7 alike), so the transport must forward the code itself.
+func TestWindowsHostWithPowerShellDefaultShellKeepsExitCode(t *testing.T) {
+	pwsh := pwshShim(t)
+	cfg := setupShell(t, true, []string{pwsh, "-NoProfile", "-NonInteractive", "-c"})
+	cfg.OS = "windows"
+	tr, err := nxssh.Dial(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	out, err := tr.Run(context.Background(), "Write-Output 'héllo'; [Console]::Error.WriteLine('oops'); exit 4")
+	if err != nil || out.ExitCode != 4 || out.Stdout != "héllo\n" || out.Stderr != "oops\n" {
+		t.Fatalf("got %+v err=%v", out, err)
+	}
+	ok, err := tr.Run(context.Background(), "Write-Output ok")
+	if err != nil || ok.ExitCode != 0 || ok.Stdout != "ok\n" {
+		t.Fatalf("got %+v err=%v", ok, err)
 	}
 }
