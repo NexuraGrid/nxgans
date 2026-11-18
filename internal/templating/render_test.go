@@ -78,3 +78,10 @@ func TestRenderHostGroups(t *testing.T) {
 		t.Fatalf("got %q err=%v", out, err)
 	}
 }
+
+func TestRenderHostOS(t *testing.T) {
+	out, err := templating.Render(context.Background(), "t", []byte("{{ .Host.OS }}"), nil, templating.Host{Name: "web1", OS: "linux"}, nil)
+	if err != nil || string(out) != "linux" {
+		t.Fatalf("got %q err=%v", out, err)
+	}
+}

@@ -114,3 +114,25 @@ func TestLoadStateLinuxHostIgnoresWindowsRules(t *testing.T) {
 		t.Fatalf("linux packages stay system packages, got %T", res[0])
 	}
 }
+
+func TestLoadStateWindowsPackagesUseWinget(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte("packages:\n  - name: Git.Git\n    version: 2.47.0\n  - name: Mozilla.Firefox\n    state: absent\n"), 0o600)
+
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
+
+	if err != nil || len(res) != 2 {
+		t.Fatalf("res=%v err=%v", res, err)
+	}
+	if p, ok := res[0].(modules.WinPackage); !ok || p.Name != "Git.Git" || p.Version != "2.47.0" {
+		t.Fatalf("got %#v", res[0])
+	}
+	if p, ok := res[1].(modules.WinPackage); !ok || p.State != "absent" {
+		t.Fatalf("got %#v", res[1])
+	}
+	os.WriteFile(state, []byte("packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n"), 0o600)
+	if _, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"}); err == nil || !strings.Contains(err.Error(), `package "org.mozilla.firefox": manager flatpak is not available on windows hosts`) {
+		t.Fatalf("err=%v", err)
+	}
+}

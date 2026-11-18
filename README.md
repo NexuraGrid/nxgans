@@ -84,6 +84,9 @@ hosts:
   - name: db1
     address: 10.0.1.7
     jump: ops@bastion.example.com:22                      # like ssh -J / ProxyJump
+  - name: win1
+    address: 10.0.2.9
+    os: windows           # linux (default) or windows; see "Windows hosts"
 ```
 
 Variable precedence (later wins): `defaults.vars`, the vars of each group in the order the host lists them,
@@ -92,6 +95,35 @@ the host's own `vars`.
 Commands are sent to the host as a base64 payload run by POSIX `sh`, so any login shell works (bash, zsh, fish).
 With `become: true`, nxgans uses `sudo -n`; when sudo asks for a password, run with `--ask-become-pass`.
 The password is read by the remote shell from stdin and never appears on a command line or in uploaded files.
+
+### Windows hosts
+
+A host with `os: windows` is managed over SSH (the Windows OpenSSH server) with PowerShell. Every command is sent
+as `powershell -NoProfile -NonInteractive -EncodedCommand <base64>`, so it works whether OpenSSH's default shell is
+cmd (the Windows default) or PowerShell, and neither shell interprets anything in it. Windows PowerShell 5.1 ships
+with every supported Windows (10, 11, Server 2016 and later). Commands longer than cmd's 8191-character limit are
+refused with an error.
+
+- The user defaults to `Administrator`. `become` is not supported: connect as a user in the Administrators group.
+- Only `packages` is supported so far, through [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+  `name` is the winget package ID (`Git.Git`, `Microsoft.PowerShell`), `version` pins an exact version (a
+  different installed version is reinstalled with `--force`), and `absent` uninstalls. Everything runs with
+  `--silent --accept-package-agreements --accept-source-agreements --disable-interactivity`. Before an install,
+  `plan` fails when winget reports that no source has the ID (`no winget source has this package ID`); any other
+  lookup error lets the install go ahead. winget itself must be installed on the host (App Installer).
+- Any other section of the state (`users`, `files`, `templates`, ...) is refused on a Windows host
+  (`users is not supported on windows hosts yet`), so use a separate state file for Windows hosts, for example
+  with `--group`. `manager: flatpak` is refused too.
+
+```yaml
+# windows.state.yaml
+packages:
+  - name: Git.Git
+  - name: Microsoft.PowerShell
+    version: 7.4.6.0
+  - name: Mozilla.Firefox
+    state: absent
+```
 
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);
 to try the demo on a real server, see [`docs/try-on-your-server.md`](docs/try-on-your-server.md).
@@ -187,7 +219,7 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
   `.age-recipients` file next to each encrypted file unless `-r`/`-R` is given.
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
-as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups` and `.Host.Vars`
+as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups`, `.Host.OS` (`linux` or `windows`) and `.Host.Vars`
 (defaults, group and host vars merged). `{{ if has .Host.Groups "web" }}...{{ end }}` tests group membership. Templates are rendered for every selected host before connecting to any of them,
 so a variable missing on one host leaves all hosts untouched.
 
