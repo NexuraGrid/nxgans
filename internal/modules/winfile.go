@@ -2,7 +2,9 @@ package modules
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -28,6 +30,10 @@ func WindowsPath(p string) (string, error) {
 		}
 		if strings.ContainsAny(c, "<>:\"|?*") || strings.IndexFunc(c, func(r rune) bool { return r < 32 }) >= 0 {
 			return "", fmt.Errorf("path %q has a character Windows does not allow in names", p)
+		}
+		if strings.HasSuffix(c, ".") || strings.HasSuffix(c, " ") {
+			// Windows drops them, so C:\app. would be C:\app under another name.
+			return "", fmt.Errorf("path %q has a name that ends with a dot or a space", p)
 		}
 		parts = append(parts, c)
 	}
@@ -80,7 +86,7 @@ func (f WinFile) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 	}
 	switch {
 	case cur.kind == "missing" && f.State == StateDirectory:
-		cmds := []string{"New-Item -ItemType Directory -Force -Path " + psq(f.Path) + " | Out-Null"}
+		cmds := []string{"$p = " + psv(f.Path) + "; [IO.Directory]::CreateDirectory($p) | Out-Null"}
 		if cur.wantSID != "" {
 			cmds = append(cmds, setOwner(f.Path, cur.wantSID))
 		}
@@ -113,8 +119,19 @@ func (s winState) ownerChange(id, path, owner string) []domain.Change {
 // setOwner gives path the owner sid; icacls enables the privilege needed to
 // give a file to another account.
 func setOwner(path, sid string) string {
-	return "icacls " + psq(path) + " /setowner " + psq("*"+sid) + " /Q | Out-Null\nexit $LASTEXITCODE"
+	return "$p = " + psv(path) + "; icacls $p /setowner '*" + sid + "' /Q | Out-Null; exit $LASTEXITCODE"
 }
+
+// psv returns a PowerShell expression giving s. User values never appear in
+// a script as string literals: PowerShell also ends a '...' string at the
+// quotes U+2018-U+201B, so they travel base64-encoded.
+func psv(s string) string {
+	return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(s)) + "'))"
+}
+
+// sidPattern is a security identifier as the inspection prints it; it is
+// checked before a SID goes into a command.
+var sidPattern = regexp.MustCompile(`^S-1(-[0-9]+)+$`)
 
 // Exit codes of the inspection script.
 const (
@@ -129,33 +146,38 @@ const (
 // SHA-256 of a file. Errors are written as plain text: PowerShell 5.1 would
 // otherwise send them as CLIXML when stdin is not a console.
 func winInspect(ctx context.Context, t ports.Transport, id, path, owner string, hash bool) (winState, error) {
-	parents := winParents(path)
-	quoted := make([]string, len(parents))
-	for i, d := range parents {
-		quoted[i] = psq(d)
-	}
 	withHash := "$false"
 	if hash {
 		withHash = "$true"
 	}
+	// Each value appears once; the parents are worked out on the host, so the
+	// script stays small for long paths (cmd.exe takes at most 8191 characters).
+	// A missing item is an ItemNotFoundException, or no item at all on
+	// PowerShell 5.1 when a parent's name has [ ].
 	script := `$ErrorActionPreference = 'Stop'
 try {
+$p = ` + psv(path) + `
+$owner = ` + psv(owner) + `
 $want = ''
-if (` + psq(owner) + ` -ne '') {
-  try { $want = (New-Object Security.Principal.NTAccount(` + psq(owner) + `)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { exit 7 }
+if ($owner -ne '') {
+  try { $want = (New-Object Security.Principal.NTAccount($owner)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { exit 7 }
 }
+$parts = $p.Split('\'); $parents = @($parts[0] + '\')
+for ($n = 1; $n -lt $parts.Length - 1; $n++) { $parents += ($parts[0..$n] -join '\') }
 $parent = 'yes'
-foreach ($d in @(` + strings.Join(quoted, ", ") + `)) {
-  try { $i = Get-Item -LiteralPath $d -Force } catch [Management.Automation.ItemNotFoundException] { $parent = 'no'; break }
+foreach ($d in $parents) {
+  try { $i = Get-Item -LiteralPath $d -Force } catch [Management.Automation.ItemNotFoundException] { $i = $null }
+  if ($null -eq $i) { $parent = 'no'; break }
   if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { [Console]::Error.WriteLine($d); exit 6 }
   if (-not $i.PSIsContainer) { [Console]::Error.WriteLine($d); exit 8 }
 }
-try { $i = Get-Item -LiteralPath ` + psq(path) + ` -Force } catch [Management.Automation.ItemNotFoundException] { Write-Output "missing|||$want||$parent"; exit 0 }
+try { $i = Get-Item -LiteralPath $p -Force } catch [Management.Automation.ItemNotFoundException] { $i = $null }
+if ($null -eq $i) { Write-Output "missing|||$want||$parent"; exit 0 }
 if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 5 }
 $kind = 'file'; if ($i.PSIsContainer) { $kind = 'directory' }
-$acl = Get-Acl -LiteralPath ` + psq(path) + `
+$acl = Get-Acl -LiteralPath $p
 $hash = ''
-if (` + withHash + ` -and $kind -eq 'file') { $hash = (Get-FileHash -LiteralPath ` + psq(path) + ` -Algorithm SHA256).Hash.ToLower() }
+if (` + withHash + ` -and $kind -eq 'file') { $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
 Write-Output ($kind + '|' + $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value + '|' + $acl.Owner + '|' + $want + '|' + $hash + '|yes')
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`
 	out, err := t.Run(ctx, script)
@@ -180,7 +202,8 @@ Write-Output ($kind + '|' + $acl.GetOwner([Security.Principal.SecurityIdentifier
 		return winState{}, fmt.Errorf("%s: unexpected inspection output %q", id, out.Stdout)
 	}
 	s := winState{kind: fields[0], ownerSID: fields[1], owner: fields[2], wantSID: fields[3], hash: fields[4], parentExists: fields[5] == "yes"}
-	if s.kind != "file" && s.kind != "directory" && s.kind != "missing" {
+	if s.kind != "file" && s.kind != "directory" && s.kind != "missing" ||
+		s.ownerSID != "" && !sidPattern.MatchString(s.ownerSID) || s.wantSID != "" && !sidPattern.MatchString(s.wantSID) {
 		return winState{}, fmt.Errorf("%s: unexpected inspection output %q", id, out.Stdout)
 	}
 	return s, nil
@@ -226,13 +249,14 @@ func (t WinTemplate) Plan(ctx context.Context, tr ports.Transport) ([]domain.Cha
 // it already: a replaced file keeps its permissions ([IO.File]::Replace) but
 // not its owner; a new one inherits its permissions.
 func (t WinTemplate) upload(cur winState, summary string) domain.Change {
-	p, tmp := psq(t.Path), psq(t.Path+".nxgans-tmp")
 	write := `$ErrorActionPreference = 'Stop'
+$p = ` + psv(t.Path) + `
+$tmp = $p + '.nxgans-tmp'
 try {
 $in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.CopyTo($ms)
-[IO.File]::WriteAllBytes(` + tmp + `, $ms.ToArray())
-if (Test-Path -LiteralPath ` + p + `) { [IO.File]::Replace(` + tmp + `, ` + p + `, [NullString]::Value) } else { [IO.File]::Move(` + tmp + `, ` + p + `) }
-} catch { Remove-Item -LiteralPath ` + tmp + ` -Force -ErrorAction SilentlyContinue; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`
+[IO.File]::WriteAllBytes($tmp, $ms.ToArray())
+if (Test-Path -LiteralPath $p) { [IO.File]::Replace($tmp, $p, [NullString]::Value) } else { [IO.File]::Move($tmp, $p) }
+} catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`
 	ch := domain.Change{
 		Resource: t.ID(),
 		Summary:  fmt.Sprintf("%s (%d bytes)", summary, len(t.Content)),

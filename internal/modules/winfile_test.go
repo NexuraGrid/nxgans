@@ -2,6 +2,7 @@ package modules_test
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -74,10 +75,10 @@ func TestWinFileOwnerChangeUsesTheSID(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Resource != `file[C:\app\config.ini]` || changes[0].Summary != `owner BUILTIN\Administradores -> Usuario` {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
-	if want := "icacls 'C:\\app\\config.ini' /setowner '*" + userSID + "' /Q | Out-Null\nexit $LASTEXITCODE"; len(changes[0].Commands) != 1 || changes[0].Commands[0] != want {
+	if want := "$p = " + b64(`C:\app\config.ini`) + "; icacls $p /setowner '*" + userSID + "' /Q | Out-Null; exit $LASTEXITCODE"; len(changes[0].Commands) != 1 || changes[0].Commands[0] != want {
 		t.Fatalf("commands %q", changes[0].Commands)
 	}
-	if !strings.Contains(h.ran[0], "NTAccount('Usuario')") || !strings.Contains(h.ran[0], `@('C:\', 'C:\app')`) {
+	if !strings.Contains(h.ran[0], "$owner = "+b64("Usuario")) || !strings.Contains(h.ran[0], "$p = "+b64(`C:\app\config.ini`)) {
 		t.Fatalf("inspection script:\n%s", h.ran[0])
 	}
 }
@@ -101,7 +102,7 @@ func TestWinFileMissingDirectoryIsCreatedWithItsOwner(t *testing.T) {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
 	cmds := changes[0].Commands
-	if len(cmds) != 2 || cmds[0] != "New-Item -ItemType Directory -Force -Path 'C:\\app\\data' | Out-Null" || !strings.Contains(cmds[1], "/setowner '*"+userSID+"'") {
+	if len(cmds) != 2 || cmds[0] != "$p = "+b64(`C:\app\data`)+"; [IO.Directory]::CreateDirectory($p) | Out-Null" || !strings.Contains(cmds[1], "/setowner '*"+userSID+"'") {
 		t.Fatalf("commands %q", cmds)
 	}
 }
@@ -169,7 +170,7 @@ func TestWinTemplateMissingFileIsWrittenOverStdin(t *testing.T) {
 	if len(up) != 1 || up[0].Path != `C:\app\config.ini` || string(up[0].Content) != "hello\n" {
 		t.Fatalf("uploads %+v", up)
 	}
-	for _, want := range []string{"[Console]::OpenStandardInput()", "'C:\\app\\config.ini.nxgans-tmp'", "[IO.File]::Replace", "[NullString]::Value", "[IO.File]::Move"} {
+	for _, want := range []string{"[Console]::OpenStandardInput()", "$p = " + b64(`C:\app\config.ini`), "$tmp = $p + '.nxgans-tmp'", "[IO.File]::Replace", "[NullString]::Value", "[IO.File]::Move"} {
 		if !strings.Contains(up[0].Command, want) {
 			t.Fatalf("writer lacks %q:\n%s", want, up[0].Command)
 		}
@@ -245,5 +246,70 @@ func TestWinTemplateRewriteSetsTheOwnerAgain(t *testing.T) {
 
 	if err != nil || len(changes) != 1 || len(changes[0].Uploads) != 1 || len(changes[0].Commands) != 1 || !strings.Contains(changes[0].Commands[0], "/setowner '*"+userSID+"'") {
 		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+// b64 is how the scripts carry a user value: base64 decoded on the host.
+func b64(s string) string {
+	return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(s)) + "'))"
+}
+
+// PowerShell also ends a '...' string at the quotes U+2018-U+201B, so a user
+// value must never appear in a script as a string literal.
+func TestWinScriptsHoldNoUserValueAsText(t *testing.T) {
+	path := "C:\\app\\it\u2019s; Remove-Item C:\\x; \u2019 \u2018$(x)`'.ini"
+	owner := "O\u2019Brien'; whoami; '"
+	h := inspected("missing|||" + userSID + "||yes")
+
+	changes, err := modules.WinTemplate{Path: path, Owner: owner, Content: []byte("x"), Source: "a.tmpl"}.Plan(context.Background(), h)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+	dirChanges, err := modules.WinFile{Path: path, Owner: owner, State: "directory"}.Plan(context.Background(), inspected("missing|||"+userSID+"||yes"))
+	if err != nil || len(dirChanges) != 1 {
+		t.Fatalf("got %+v err=%v", dirChanges, err)
+	}
+	scripts := append([]string{h.ran[0], changes[0].Uploads[0].Command}, changes[0].Commands...)
+	scripts = append(scripts, dirChanges[0].Commands...)
+	for _, sc := range scripts {
+		for _, bad := range []string{"\u2019", "\u2018", "Remove-Item C:", "whoami", "Brien"} {
+			if strings.Contains(sc, bad) {
+				t.Fatalf("script holds %q:\n%s", bad, sc)
+			}
+		}
+	}
+}
+
+// The script for a long, deep path must fit the transport's 8191-character
+// command line once encoded (UTF-16LE base64 is 8/3 of the script length).
+func TestWinInspectionScriptStaysSmallForDeepPaths(t *testing.T) {
+	path := "C:" + strings.Repeat(`\abcdefghijklmnop`, 14) // 254 characters, 14 levels
+	h := inspected("missing|||" + userSID + "||yes")
+
+	modules.WinTemplate{Path: path, Owner: `DESKTOP-ABCDEFG\Usuario`, Content: []byte("x"), Source: "a.tmpl"}.Plan(context.Background(), h)
+
+	if n := len([]rune(h.ran[0])); (n+150)*8/3 > 8191 {
+		t.Fatalf("inspection script is %d characters, too long once encoded", n)
+	}
+}
+
+func TestWindowsPathRefusesTrailingDotsAndSpaces(t *testing.T) {
+	for _, in := range []string{`C:\app.`, `C:\app \x`, `C:\a\b.\c`} {
+		if _, err := modules.WindowsPath(in); err == nil || !strings.Contains(err.Error(), "ends with a dot or a space") {
+			t.Errorf("%q: err=%v", in, err)
+		}
+	}
+}
+
+// On PowerShell 5.1, Get-Item -LiteralPath returns nothing, without an error,
+// for a missing item below a folder whose name has [ ]; the script must take
+// that as missing too (checked on a real host, not reproducible with pwsh).
+func TestWinInspectionTakesNoItemAsMissing(t *testing.T) {
+	h := inspected("missing|||||yes")
+	modules.WinFile{Path: `C:\a [1]\b`, State: "directory"}.Plan(context.Background(), h)
+	for _, want := range []string{"if ($null -eq $i) { $parent = 'no'; break }", "if ($null -eq $i) { Write-Output \"missing|||$want||$parent\"; exit 0 }"} {
+		if !strings.Contains(h.ran[0], want) {
+			t.Fatalf("script lacks %q:\n%s", want, h.ran[0])
+		}
 	}
 }
