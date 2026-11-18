@@ -18,7 +18,7 @@ Assumption (needed for safety, from the proposal accepted in L3): writing as U i
 - [x] T2 (S3, S4) files in user-owned folders — inline — 029219e
 - [x] T3 (S5) docs and refusal hint — inline — 029219e
 - [x] T4 (S1-S4) run on Ubuntu (container) with `/home/inre/Documentos/.env` and secrets, then on sshhouse — inline — evidence L5-L6
-- [x] T5 (S1, S4) verifier blocker: a folder the user made over SSH (umask 0002, 775) was refused; accept the user's private group — inline — 47300ce, d6e1cbe, fix 3
+- [x] T5 (S1, S4) verifier blocker: a folder the user made over SSH (umask 0002, 775) was refused; accept the user's private group — inline — 47300ce, d6e1cbe, 3f80a2d
 
 Route evidence: one sequential feature in shared code (`file.go`, `template.go`); no parallel disjoint units, no context backstop → no Writer trigger; parent works inline. High risk (item 2: runs commands as another user, path guards) → independent verifier at the end.
 
@@ -35,3 +35,4 @@ Route evidence: one sequential feature in shared code (`file.go`, `template.go`)
 - L9 (2026-11-17): verifier recheck of 47300ce: the colleague case passes, but FAIL: the check only counted at most one account with the gid, not that it is U; with `usermod -g users inre; usermod -g inre dan` the 775 folder was accepted and dan read the secret from a pre-created `.nxgans-tmp` (commands still ran as inre, never root). Second correction (same blocker): the group must have no members, be U's primary group (`id -g`), and be no other account's primary group. Ubuntu container: normal case written and plan clean; the dan case refused. Suite with race passes.
 - L10 (2026-11-17): verifier recheck of d6e1cbe: dan case and colleague case PASS, prefix/regex names safe; still FAIL: a second group sharing the gid (`groupadd -o -g <gid> evil; usermod -aG evil dan`) was not seen, since the group was looked up by name. Correction bound reached → Needs your decision with options (1) check every group with that gid, (2) drop the private-group acceptance, (3) document it. User: "Ok vamos con la 1".
 - L11 (2026-11-17): fix 3: the user's primary group (`id -g`) must be the only `getent group` entry with its gid, named like the user, without members, and no other account's primary group; anything else (including a failed lookup) refuses. RED → GREEN. Ubuntu container: the normal 775 case is planned; dan as member, dan with the gid as primary, and a duplicate-gid group with dan are all refused. Suite with race passes.
+- L12 (2026-11-17): verifier recheck of 3f80a2d: PASS (duplicate-gid group refused with or without members; colleague case writes `.env` as inre, plan clean; dan member/primary cases refused; suite with race passes). All S1-S5 PASS.
