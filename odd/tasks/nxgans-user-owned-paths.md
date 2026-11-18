@@ -14,10 +14,10 @@ Assumption (needed for safety, from the proposal accepted in L3): writing as U i
 
 ## Tasks
 
-- [x] T1 (S2, S4) templates in user-owned folders — inline — commit 1
-- [x] T2 (S3, S4) files in user-owned folders — inline — commit 1
-- [x] T3 (S5) docs and refusal hint — inline — commit 1
-- [ ] T4 (S1-S4) run on Ubuntu (container) with `/home/inre/Documentos/.env` and secrets, then on sshhouse — inline
+- [x] T1 (S2, S4) templates in user-owned folders — inline — 029219e
+- [x] T2 (S3, S4) files in user-owned folders — inline — 029219e
+- [x] T3 (S5) docs and refusal hint — inline — 029219e
+- [x] T4 (S1-S4) run on Ubuntu (container) with `/home/inre/Documentos/.env` and secrets, then on sshhouse — inline — evidence L5-L6
 
 Route evidence: one sequential feature in shared code (`file.go`, `template.go`); no parallel disjoint units, no context backstop → no Writer trigger; parent works inline. High risk (item 2: runs commands as another user, path guards) → independent verifier at the end.
 
@@ -28,3 +28,4 @@ Route evidence: one sequential feature in shared code (`file.go`, `template.go`)
 - L3 (2026-11-17, user): "Pero es que se necesita que si o si se puedan manejar usuarios asi como el de inre pues me entiendes  dentro de home eso tambien debe de ser posible"; proposal: write as the folder's owner (runuser), owner must be that user, reuse the repo-template path. User: "Si arranca porque la idea es que eso funcione porque pues la verdad es algo que muchos trabajan asi".
 - L4 (2026-11-17): T1-T3: RED (7 new tests in `user_owned_test.go`) → GREEN. `parentsUser` decides from the same `stat` output as before: all root → as before (same commands); one regular user U → everything as U (`runuser -u U`), reusing the repo-template path (`planOwned`; repo messages unchanged); two users → new refusal; group- or world-writable → refused as before. Three existing tests encoded the old refusal of user-owned parents (the rule the user asked to change) and now assert the new behaviour, each keeping a refusal case (world-writable parent; template with `owner: root` below juan's folder). README rows for `files`/`templates` updated. `go vet ./...`, `go test -race ./...` pass.
 - L5 (2026-11-17): T4 (Ubuntu 24.04 container, `inre` + sudo, age-encrypted secrets): `/home/inre/apps/conf` created as inre (0750) and two templates written as inre (`/home/inre/Documentos/.env` 0600 with `API_TOKEN=change-me-123`, `apps/conf/app.env` 0640, the second "(after its directory is created)"); next plan clean. Attack: inre replaced `.env` with a symlink to `/etc/passwd` and `apps/conf` with a symlink to `/etc`, secret rotated: all three refused, `/etc/passwd` unchanged, no `/etc/app.env`. Advisory (pre-existing wording): a parent that is a symlink is reported as "writable by group inre".
+- L6 (2026-11-17): sshhouse (Ubuntu, `inre` + sudo via cloudflared, fake token): `plan -v` shows `runuser -u 'inre' -- mkdir -p -m 0700 -- '/home/inre/nxgans-envtest'` and the template pending after its directory; apply writes `/home/inre/nxgans-envtest/.env` owned by inre, mode 0600, `API_TOKEN=nxgans-test-token-42`; next plan clean. Test folder and the password file removed.
