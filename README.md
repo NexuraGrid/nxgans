@@ -111,7 +111,15 @@ refused with an error.
   `--silent --accept-package-agreements --accept-source-agreements --disable-interactivity`. Before an install,
   `plan` fails when winget reports that no source has the ID (`no winget source has this package ID`); any other
   lookup error lets the install go ahead. winget itself must be installed on the host (App Installer).
-- Any other section of the state (`users`, `files`, `templates`, ...) is refused on a Windows host
+- `files` takes `path`, `owner` and `state`. `path` is an absolute Windows path with a drive letter
+  (`C:\app\config.ini`; `/` is read as `\`); relative and UNC paths, `..` and a bare drive root are refused, and
+  two entries that differ only in letter case are duplicates. `owner` is an account (`Usuario`,
+  `DESKTOP\Usuario`, `Administradores`, `BUILTIN\Administrators`), compared by SID so any spelling of the same
+  account matches, and set with `icacls /setowner`. `state: directory` creates a missing folder (and its missing
+  parents); without it the path must exist. Permissions are inherited from the parent folder: `mode` and `group`
+  are refused. A path that is, or is below, a symbolic link or junction is refused. Unlike on Linux, parent
+  folders are not checked for write access by other users yet.
+- Any other section of the state (`users`, `templates`, ...) is refused on a Windows host
   (`users is not supported on windows hosts yet`), so use a separate state file for Windows hosts, for example
   with `--group`. `manager: flatpak` is refused too.
 
@@ -123,6 +131,10 @@ packages:
     version: 7.4.6.0
   - name: Mozilla.Firefox
     state: absent
+files:
+  - path: C:\app\data
+    state: directory
+    owner: BUILTIN\Administrators
 ```
 
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);

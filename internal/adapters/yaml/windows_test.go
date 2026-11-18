@@ -81,7 +81,6 @@ func TestLoadStateRefusesSectionsWithoutWindowsSupport(t *testing.T) {
 	cases := map[string]string{
 		"users":      "users:\n  - name: juan\n",
 		"groups":     "groups:\n  - name: ops\n",
-		"files":      "files:\n  - path: C:/x\n",
 		"templates":  "templates:\n  - path: C:/x\n    src: a.tmpl\n",
 		"sudoers":    "sudoers:\n  - name: ops\n    user: juan\n    commands: [/bin/true]\n",
 		"appimages":  "appimages:\n  - name: tool\n    state: absent\n",
@@ -93,7 +92,7 @@ func TestLoadStateRefusesSectionsWithoutWindowsSupport(t *testing.T) {
 
 		_, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
 
-		want := section + " is not supported on windows hosts yet (only packages; use a separate state file for Windows hosts)"
+		want := section + " is not supported on windows hosts yet (only packages and files; use a separate state file for Windows hosts)"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: err=%v, want %q", section, err, want)
 		}
@@ -134,5 +133,54 @@ func TestLoadStateWindowsPackagesUseWinget(t *testing.T) {
 	os.WriteFile(state, []byte("packages:\n  - name: org.mozilla.firefox\n    manager: flatpak\n"), 0o600)
 	if _, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"}); err == nil || !strings.Contains(err.Error(), `package "org.mozilla.firefox": manager flatpak is not available on windows hosts`) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestLoadStateWindowsFiles(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(state, []byte(`packages:
+  - name: Git.Git
+files:
+  - path: c:/app/data
+    state: directory
+    owner: Usuario
+  - path: 'C:\app\config.ini'
+    owner: 'BUILTIN\Administradores'
+`), 0o600)
+
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
+
+	if err != nil || len(res) != 3 {
+		t.Fatalf("res=%v err=%v", res, err)
+	}
+	if _, ok := res[0].(modules.WinPackage); !ok {
+		t.Fatalf("packages run first, got %T", res[0])
+	}
+	if f, ok := res[1].(modules.WinFile); !ok || f != (modules.WinFile{Path: `C:\app\data`, Owner: "Usuario", State: "directory"}) {
+		t.Fatalf("got %#v", res[1])
+	}
+	if f, ok := res[2].(modules.WinFile); !ok || f != (modules.WinFile{Path: `C:\app\config.ini`, Owner: `BUILTIN\Administradores`}) {
+		t.Fatalf("got %#v", res[2])
+	}
+}
+
+func TestLoadStateWindowsFilesErrors(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.yaml")
+	cases := map[string]string{
+		"files:\n  - path: C:/app/x\n    mode: \"0640\"\n":                               `file C:\app\x: mode is not supported on windows hosts (permissions are inherited from the parent folder)`,
+		"files:\n  - path: C:/app/x\n    group: ops\n":                                   `file C:\app\x: group is not supported on windows hosts (permissions are inherited from the parent folder)`,
+		"files:\n  - path: app/x\n    owner: Usuario\n":                                  `file app/x: path must be an absolute Windows path with a drive letter (for example C:\app\config.ini), got "app/x"`,
+		"files:\n  - path: C:/App/x\n    owner: a\n  - path: c:\\app\\X\n    owner: b\n": `duplicate file entry "c:\\app\\X" (Windows paths are case-insensitive; same as "C:/App/x")`,
+	}
+	for body, want := range cases {
+		os.WriteFile(state, []byte(body), 0o600)
+
+		_, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
+
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err=%v\nwant %s", body, err, want)
+		}
 	}
 }
