@@ -22,13 +22,14 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **AppImage downloads**: stalled downloads time out, the temporary file is removed on hangup, and the file owner is checked.
 - **SSH password sent once**: a wrong password counts as one failure for `MaxAuthTries` and fail2ban, and an unusable key is reported when the password is used instead.
 - **`flatpak info` errors**: only "not installed" plans an install; other errors fail the entry.
-- **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget (`odd/tasks/nxgans-windows.md`).
+- **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget (`odd/tasks/nxgans-windows.md`), `files` and `templates` with an owner and inherited permissions (`odd/tasks/nxgans-windows-files.md`).
 - **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
-- **Windows hosts, next slices**: `files` and `templates` (ACLs), then local `users` and `groups`; a run against a real Windows host for the first slice.
+- **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
+  errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
 - **Follow-ups from the first real trial** (roadmap 5, `odd/tasks/nxgans-roadmap-5.md`):
   - The SSH password is shared by a `jump` host and the target; allow a separate one.
   - The `wget` fallback for AppImages does not pin https on redirects (the sha256 still guards the content);

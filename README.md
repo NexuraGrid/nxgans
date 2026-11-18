@@ -105,13 +105,29 @@ with every supported Windows (10, 11, Server 2016 and later). Commands longer th
 refused with an error.
 
 - The user defaults to `Administrator`. `become` is not supported: connect as a user in the Administrators group.
-- Only `packages` is supported so far, through [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+- `packages` go through [winget](https://learn.microsoft.com/windows/package-manager/winget/):
   `name` is the winget package ID (`Git.Git`, `Microsoft.PowerShell`), `version` pins an exact version (a
   different installed version is reinstalled with `--force`), and `absent` uninstalls. Everything runs with
   `--silent --accept-package-agreements --accept-source-agreements --disable-interactivity`. Before an install,
   `plan` fails when winget reports that no source has the ID (`no winget source has this package ID`); any other
   lookup error lets the install go ahead. winget itself must be installed on the host (App Installer).
-- Any other section of the state (`users`, `files`, `templates`, ...) is refused on a Windows host
+- `files` takes `path`, `owner` and `state`. `path` is an absolute Windows path with a drive letter
+  (`C:\app\config.ini`; `/` is read as `\`); relative and UNC paths, `..` and a bare drive root are refused, and
+  two entries that differ only in letter case are duplicates. `owner` is an account (`Usuario`,
+  `DESKTOP\Usuario`, `Administradores`, `BUILTIN\Administrators`), compared by SID so any spelling of the same
+  account matches, and set with `icacls /setowner`. `state: directory` creates a missing folder (and its missing
+  parents); without it the path must exist. Permissions are inherited from the parent folder: `mode` and `group`
+  are refused. A path that is, or is below, a symbolic link or junction is refused, and so is a name that ends
+  with a dot or a space (Windows drops them). Paths and account names reach PowerShell base64-encoded, so any
+  character in them (quotes included) is taken literally. Unlike on Linux, parent
+  folders are not checked for write access by other users yet.
+- `templates` takes `path`, `src`, `vars` and `owner`, with the same path, owner and link rules as `files`. The
+  rendered bytes are written as they are (no BOM or line-ending change, so put `\r\n` in the template if the
+  program wants it), sent over stdin to a temporary file next to the target that then replaces it; an existing
+  file keeps its permissions and gets `owner` again. The folder must exist, or be created by a `files` entry with
+  `state: directory` in the same state (`plan` then shows "(after its directory is created)"). `mode` and `group`
+  are refused.
+- Any other section of the state (`users`, `groups`, ...) is refused on a Windows host
   (`users is not supported on windows hosts yet`), so use a separate state file for Windows hosts, for example
   with `--group`. `manager: flatpak` is refused too.
 
@@ -123,6 +139,14 @@ packages:
     version: 7.4.6.0
   - name: Mozilla.Firefox
     state: absent
+files:
+  - path: C:\app\data
+    state: directory
+    owner: BUILTIN\Administrators
+templates:
+  - path: C:\app\data\app.ini
+    src: app.ini.tmpl
+    vars: {port: "8080"}
 ```
 
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);

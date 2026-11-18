@@ -276,7 +276,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		return nil, err
 	}
 	if host.OS == OSWindows {
-		return windowsState(path, f)
+		return windowsState(path, f, secrets, host, render)
 	}
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
@@ -402,22 +402,79 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 
 // containingRepo returns the index of the deepest repo whose working tree
 // contains p, or -1.
-// windowsState returns the resources of a Windows host. Only packages
-// (winget) are supported so far; any other section is refused rather than
-// skipped, so nothing in the state is silently ignored.
-func windowsState(path string, f stateFile) ([]ports.Resource, error) {
+// windowsState returns the resources of a Windows host: packages (winget),
+// then files, then templates (rendered like on Linux). Any other section is refused rather than skipped, so nothing in
+// the state is silently ignored.
+func windowsState(path string, f stateFile, secrets ports.Secrets, host templating.Host, render bool) ([]ports.Resource, error) {
 	sections := []struct {
 		name string
 		n    int
 	}{
-		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)}, {"files", len(f.Files)},
-		{"templates", len(f.Templates)}, {"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
+		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)},
+		{"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
 		{"containers", len(f.Containers)}, {"compose", len(f.Compose)},
 	}
 	for _, s := range sections {
 		if s.n > 0 {
-			return nil, fmt.Errorf("%s: %s is not supported on windows hosts yet (only packages; use a separate state file for Windows hosts)", path, s.name)
+			return nil, fmt.Errorf("%s: %s is not supported on windows hosts yet (only packages, files and templates; use a separate state file for Windows hosts)", path, s.name)
 		}
+	}
+	// Windows paths are case-insensitive: C:\App and c:\app are one entry.
+	seen := map[string]string{}
+	winPath := func(kind, p string) (string, error) {
+		canon, err := modules.WindowsPath(p)
+		if err != nil {
+			return "", fmt.Errorf("%s: %s %s: %w", path, kind, p, err)
+		}
+		key := strings.ToLower(canon)
+		if first, ok := seen[key]; ok {
+			return "", fmt.Errorf("%s: duplicate file entry %q (Windows paths are case-insensitive; same as %q)", path, p, first)
+		}
+		seen[key] = p
+		return canon, nil
+	}
+	inherited := func(kind, p, group, mode string) error {
+		for _, x := range []struct{ field, value string }{{"mode", mode}, {"group", group}} {
+			if x.value != "" {
+				return fmt.Errorf("%s: %s %s: %s is not supported on windows hosts (permissions are inherited from the parent folder)", path, kind, p, x.field)
+			}
+		}
+		return nil
+	}
+	var files []ports.Resource
+	for _, x := range f.Files {
+		canon, err := winPath("file", x.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := inherited("file", canon, x.Group, x.Mode); err != nil {
+			return nil, err
+		}
+		files = append(files, modules.WinFile{Path: canon, Owner: x.Owner, State: x.State})
+	}
+	var templates []ports.Resource
+	for _, tp := range f.Templates {
+		if tp.Src == "" {
+			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
+		}
+		canon, err := winPath("template", tp.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := inherited("template", canon, tp.Group, tp.Mode); err != nil {
+			return nil, err
+		}
+		src, err := os.ReadFile(relativeTo(path, tp.Src))
+		if err != nil {
+			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
+		}
+		var content []byte
+		if render {
+			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
+		templates = append(templates, modules.WinTemplate{Path: canon, Owner: tp.Owner, Content: content, Source: tp.Src, Dir: winCreatedDir(f, canon)})
 	}
 	var res []ports.Resource
 	for _, p := range f.Packages {
@@ -428,7 +485,20 @@ func windowsState(path string, f stateFile) ([]ports.Resource, error) {
 			return nil, fmt.Errorf("%s: package %q: manager %s is not available on windows hosts (packages there are installed with winget)", path, p.Name, p.Manager)
 		}
 	}
-	return res, nil
+	return append(append(res, files...), templates...), nil
+}
+
+// winCreatedDir returns the folder that contains the Windows path p when a
+// files entry with state: directory creates it (files run before templates),
+// or "".
+func winCreatedDir(f stateFile, p string) string {
+	dir := modules.WinParent(p)
+	for _, e := range f.Files {
+		if canon, err := modules.WindowsPath(e.Path); err == nil && e.State == modules.StateDirectory && strings.EqualFold(canon, dir) {
+			return canon
+		}
+	}
+	return ""
 }
 
 // createdDir returns the parent directory of p when a files entry with
