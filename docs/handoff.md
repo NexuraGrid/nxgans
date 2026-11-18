@@ -1,4 +1,4 @@
-# Handoff (2026-11-17, second session)
+# Handoff (2026-11-17, second session; updated after #37)
 
 Where the work stands, what is waiting, and how to test Windows support from a WSL machine against its own
 Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
@@ -11,12 +11,11 @@ Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
 | #34 | `flatpak info` errors other than "not installed" fail the plan instead of planning an install |
 | #31 | Windows hosts: `os: windows`, PowerShell transport, per-OS state. Fixed after a real-host test: with OpenSSH's default shell set to PowerShell, every non-zero exit code became 1 (`powershell -c` does that, 5.1 and pwsh 7 alike); the transport now probes the default shell once (`echo %OS%`) and appends `; exit $LASTEXITCODE` under PowerShell |
 | #32 | `packages` on Windows through winget |
+| #35 | `files` and `templates` on Windows (owner by SID, inherited permissions, link guards); real host with both default shells; verifier PASS (`odd/tasks/nxgans-windows-files.md`) |
+| #36 | This handoff |
+| #37 | `files` and `templates` below a folder owned by one regular user (for example `/home/<user>/Documentos/.env`) are written as that user with `runuser` instead of being refused. A 775 folder (Ubuntu's SSH umask 0002) is accepted only when its group is the user's own private group: primary group, the only group with its gid, no members, no other account's primary group. Tested on Ubuntu containers and on sshhouse; verifier PASS after three private-group fixes (`odd/tasks/nxgans-user-owned-paths.md`) |
 
-## Waiting
-
-| Branch | PR | Status |
-|--------|----|--------|
-| `feat/windows-files` | #35 | `files` and `templates` on Windows (owner by SID, inherited permissions, link guards). Tested on a real host with both default shells; independent verifier PASS after one blocker fix. Ready to merge. Feature document: `odd/tasks/nxgans-windows-files.md`. |
+Nothing is waiting: no PRs are open.
 
 ## Next
 
@@ -27,6 +26,9 @@ Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
 3. Local `users` and `groups` on Windows.
 4. Open decisions from the previous handoff: wget redirects (recommended: document as a known limit) and a
    separate jump-host password.
+5. Advisories from #37: `plan` does not say which user writes a file; below a root-owned subfolder inside a
+   user's folder, `plan` says "create" and `apply` fails safely (`Permission denied`); a parent that is a symlink
+   is reported as "writable by group/everyone".
 
 ## Testing Windows from WSL against the same PC
 

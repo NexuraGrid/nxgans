@@ -22,6 +22,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **AppImage downloads**: stalled downloads time out, the temporary file is removed on hangup, and the file owner is checked.
 - **SSH password sent once**: a wrong password counts as one failure for `MaxAuthTries` and fail2ban, and an unusable key is reported when the password is used instead.
 - **`flatpak info` errors**: only "not installed" plans an install; other errors fail the entry.
+- **Files and templates in a user's folder**: below a folder owned by one regular user (a home, or `/srv/app` owned by `deploy`) they are written as that user with `runuser`, also when only its private group can write the folder (Ubuntu's umask 0002) (`odd/tasks/nxgans-user-owned-paths.md`).
 - **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget (`odd/tasks/nxgans-windows.md`), `files` and `templates` with an owner and inherited permissions (`odd/tasks/nxgans-windows-files.md`).
 - **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
