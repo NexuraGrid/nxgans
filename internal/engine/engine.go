@@ -62,6 +62,9 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 // with a restrictive umask, then renamed into place. With u.User the whole
 // write runs as that user, so a path it controls cannot redirect it.
 func upload(ctx context.Context, t ports.Transport, u domain.Upload) error {
+	if u.Command != "" {
+		return runUpload(ctx, t, u.Command, u.Content)
+	}
 	tmp := q(u.Path + ".nxgans-tmp")
 	cmd := fmt.Sprintf("umask 077 && mkdir -p -- %s && cat > %s && chmod %04o -- %s && mv -f -- %s %s",
 		q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
@@ -72,7 +75,12 @@ func upload(ctx context.Context, t ports.Transport, u domain.Upload) error {
 			q(path.Dir(u.Path)), tmp, u.Mode, tmp, tmp, q(u.Path))
 		cmd = "runuser -u " + q(u.User) + " -- sh -c " + q(cmd)
 	}
-	out, err := t.RunInput(ctx, cmd, u.Content)
+	return runUpload(ctx, t, cmd, u.Content)
+}
+
+// runUpload runs the write command with the content on stdin.
+func runUpload(ctx context.Context, t ports.Transport, cmd string, content []byte) error {
+	out, err := t.RunInput(ctx, cmd, content)
 	if err != nil {
 		return err
 	}

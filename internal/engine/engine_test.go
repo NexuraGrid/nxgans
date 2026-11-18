@@ -120,6 +120,19 @@ func TestApplyUploadsAsUserWithRunuser(t *testing.T) {
 	}
 }
 
+func TestApplyUploadsWithTheWriterTheResourceGives(t *testing.T) {
+	fake := porttest.NewFake().On("WRITE C:\\app\\x.ini", ports.Output{})
+	res := stubResource{id: "r", changes: []domain.Change{{
+		Uploads: []domain.Upload{{Path: `C:\app\x.ini`, Content: []byte("SECRET=1\n"), Command: `WRITE C:\app\x.ini`}},
+	}}}
+
+	rep := engine.Apply(context.Background(), "win1", fake, []ports.Resource{res})
+
+	if rep.Failed() || len(fake.Ran) != 1 || fake.Ran[0] != `WRITE C:\app\x.ini` || fake.Stdin[0] != "SECRET=1\n" {
+		t.Fatalf("ran %v stdin %q rep=%+v", fake.Ran, fake.Stdin, rep)
+	}
+}
+
 func TestNotifyReportsEachResourceAsItFinishes(t *testing.T) {
 	fake := porttest.NewFake().On("useradd juan", ports.Output{})
 	a := stubResource{id: "user[juan]", changes: []domain.Change{{Resource: "user[juan]", Summary: "create", Commands: []string{"useradd juan"}}}}

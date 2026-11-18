@@ -185,3 +185,61 @@ Write-Output ($kind + '|' + $acl.GetOwner([Security.Principal.SecurityIdentifier
 	}
 	return s, nil
 }
+
+// WinTemplate is a templates entry on a Windows host: Content (already
+// rendered) is written as it is, over stdin, to a temporary file next to Path
+// that then replaces it. Permissions are inherited from the parent folder.
+type WinTemplate struct {
+	Path    string // canonical (see WindowsPath)
+	Owner   string // account name, compared by SID; empty leaves it as is
+	Content []byte
+	Source  string // local template path, shown in summaries
+	Dir     string // parent folder a files entry (state: directory) creates earlier in the run, if any
+}
+
+func (t WinTemplate) ID() string { return "template[" + t.Path + "]" }
+
+func (t WinTemplate) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change, error) {
+	cur, err := winInspect(ctx, tr, t.ID(), t.Path, t.Owner, true)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case cur.kind == "directory":
+		return nil, fmt.Errorf("%s: refusing to overwrite a directory", t.ID())
+	case cur.kind == "missing" && !cur.parentExists:
+		// The files entry that creates Dir runs earlier in the same apply, and
+		// the template is planned again right before it is written.
+		if t.Dir != "" && strings.EqualFold(t.Dir, WinParent(t.Path)) {
+			return []domain.Change{t.upload(cur, "create from template "+t.Source+" (after its directory is created)")}, nil
+		}
+		return nil, fmt.Errorf("%s: folder %s does not exist (create it with a files entry with state: directory)", t.ID(), WinParent(t.Path))
+	case cur.kind == "missing":
+		return []domain.Change{t.upload(cur, "create from template "+t.Source)}, nil
+	case cur.hash != hashHex(t.Content):
+		return []domain.Change{t.upload(cur, "update content from template "+t.Source)}, nil
+	}
+	return cur.ownerChange(t.ID(), t.Path, t.Owner), nil // content is right: only the owner may differ
+}
+
+// upload writes the content, then gives the file its owner, also when it had
+// it already: a replaced file keeps its permissions ([IO.File]::Replace) but
+// not its owner; a new one inherits its permissions.
+func (t WinTemplate) upload(cur winState, summary string) domain.Change {
+	p, tmp := psq(t.Path), psq(t.Path+".nxgans-tmp")
+	write := `$ErrorActionPreference = 'Stop'
+try {
+$in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.CopyTo($ms)
+[IO.File]::WriteAllBytes(` + tmp + `, $ms.ToArray())
+if (Test-Path -LiteralPath ` + p + `) { [IO.File]::Replace(` + tmp + `, ` + p + `, [NullString]::Value) } else { [IO.File]::Move(` + tmp + `, ` + p + `) }
+} catch { Remove-Item -LiteralPath ` + tmp + ` -Force -ErrorAction SilentlyContinue; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`
+	ch := domain.Change{
+		Resource: t.ID(),
+		Summary:  fmt.Sprintf("%s (%d bytes)", summary, len(t.Content)),
+		Uploads:  []domain.Upload{{Path: t.Path, Content: t.Content, Command: write}},
+	}
+	if cur.wantSID != "" {
+		ch.Commands = []string{setOwner(t.Path, cur.wantSID)}
+	}
+	return ch
+}

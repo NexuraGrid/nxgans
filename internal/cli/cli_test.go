@@ -325,3 +325,31 @@ func TestGroupFlagErrors(t *testing.T) {
 		}
 	}
 }
+
+// winHost answers every inspection script with a missing file in an existing folder.
+type winHost struct{}
+
+func (winHost) Run(context.Context, string) (ports.Output, error) {
+	return ports.Output{Stdout: "missing|||||yes\r\n"}, nil
+}
+func (h winHost) RunInput(ctx context.Context, cmd string, _ []byte) (ports.Output, error) {
+	return h.Run(ctx, cmd)
+}
+func (winHost) Close() error { return nil }
+
+func TestVerbosePlanShowsWindowsUploadsWithoutAMode(t *testing.T) {
+	dir := t.TempDir()
+	inv := filepath.Join(dir, "inventory.yaml")
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: win1\n    address: 10.0.0.7\n    os: windows\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "t.tmpl"), []byte("hello\n"), 0o600)
+	os.WriteFile(state, []byte("templates:\n  - path: C:/app/x.ini\n    src: t.tmpl\n"), 0o600)
+	var out, errOut bytes.Buffer
+	dial := func(context.Context, nxyaml.Host) (ports.Transport, error) { return winHost{}, nil }
+
+	code := cli.Run(context.Background(), []string{"plan", "-i", inv, "-s", state, "-v"}, &out, &errOut, dial)
+
+	if code != 0 || !strings.Contains(out.String(), "upload C:\\app\\x.ini (6 bytes)\n") || strings.Contains(out.String(), "mode 0000") {
+		t.Fatalf("code=%d out=%s%s", code, out.String(), errOut.String())
+	}
+}

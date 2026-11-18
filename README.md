@@ -119,7 +119,13 @@ refused with an error.
   parents); without it the path must exist. Permissions are inherited from the parent folder: `mode` and `group`
   are refused. A path that is, or is below, a symbolic link or junction is refused. Unlike on Linux, parent
   folders are not checked for write access by other users yet.
-- Any other section of the state (`users`, `templates`, ...) is refused on a Windows host
+- `templates` takes `path`, `src`, `vars` and `owner`, with the same path, owner and link rules as `files`. The
+  rendered bytes are written as they are (no BOM or line-ending change, so put `\r\n` in the template if the
+  program wants it), sent over stdin to a temporary file next to the target that then replaces it; an existing
+  file keeps its permissions and gets `owner` again. The folder must exist, or be created by a `files` entry with
+  `state: directory` in the same state (`plan` then shows "(after its directory is created)"). `mode` and `group`
+  are refused.
+- Any other section of the state (`users`, `groups`, ...) is refused on a Windows host
   (`users is not supported on windows hosts yet`), so use a separate state file for Windows hosts, for example
   with `--group`. `manager: flatpak` is refused too.
 
@@ -135,6 +141,10 @@ files:
   - path: C:\app\data
     state: directory
     owner: BUILTIN\Administrators
+templates:
+  - path: C:\app\data\app.ini
+    src: app.ini.tmpl
+    vars: {port: "8080"}
 ```
 
 To set up nxgans for a new server step by step, see [`docs/setup-guide.md`](docs/setup-guide.md);

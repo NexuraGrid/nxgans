@@ -147,3 +147,103 @@ func TestWinFileErrors(t *testing.T) {
 		}
 	}
 }
+
+func tmpl(content string) modules.WinTemplate {
+	return modules.WinTemplate{Path: `C:\app\config.ini`, Content: []byte(content), Source: "config.ini.tmpl"}
+}
+
+// sha256 of "hello\n".
+const helloHash = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+
+func TestWinTemplateMissingFileIsWrittenOverStdin(t *testing.T) {
+	h := inspected("missing|||" + userSID + "||yes")
+	tp := tmpl("hello\n")
+	tp.Owner = "Usuario"
+
+	changes, err := tp.Plan(context.Background(), h)
+
+	if err != nil || len(changes) != 1 || changes[0].Resource != `template[C:\app\config.ini]` || changes[0].Summary != "create from template config.ini.tmpl (6 bytes)" {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+	up := changes[0].Uploads
+	if len(up) != 1 || up[0].Path != `C:\app\config.ini` || string(up[0].Content) != "hello\n" {
+		t.Fatalf("uploads %+v", up)
+	}
+	for _, want := range []string{"[Console]::OpenStandardInput()", "'C:\\app\\config.ini.nxgans-tmp'", "[IO.File]::Replace", "[NullString]::Value", "[IO.File]::Move"} {
+		if !strings.Contains(up[0].Command, want) {
+			t.Fatalf("writer lacks %q:\n%s", want, up[0].Command)
+		}
+	}
+	if strings.Contains(up[0].Command, "hello") {
+		t.Fatal("content must not be on the command line")
+	}
+	if len(changes[0].Commands) != 1 || !strings.Contains(changes[0].Commands[0], "/setowner '*"+userSID+"'") {
+		t.Fatalf("commands %q", changes[0].Commands)
+	}
+	if !strings.Contains(h.ran[0], "Get-FileHash") {
+		t.Fatalf("the inspection must hash the file:\n%s", h.ran[0])
+	}
+}
+
+func TestWinTemplateWithoutOwnerOnlyWrites(t *testing.T) {
+	changes, err := tmpl("hello\n").Plan(context.Background(), inspected("missing|||||yes"))
+	if err != nil || len(changes) != 1 || len(changes[0].Commands) != 0 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestWinTemplateSameContent(t *testing.T) {
+	same := tmpl("hello\n")
+	if changes, err := same.Plan(context.Background(), inspected("file|"+adminsSID+"|x||"+helloHash+"|yes")); err != nil || len(changes) != 0 {
+		t.Fatalf("no owner wanted: got %+v err=%v", changes, err)
+	}
+	same.Owner = "Usuario"
+	changes, err := same.Plan(context.Background(), inspected("file|"+adminsSID+`|BUILTIN\Administradores|`+userSID+"|"+helloHash+"|yes"))
+	if err != nil || len(changes) != 1 || changes[0].Resource != `template[C:\app\config.ini]` || changes[0].Summary != `owner BUILTIN\Administradores -> Usuario` || len(changes[0].Uploads) != 0 {
+		t.Fatalf("owner only: got %+v err=%v", changes, err)
+	}
+}
+
+func TestWinTemplateOtherContentIsReplaced(t *testing.T) {
+	changes, err := tmpl("bye\n").Plan(context.Background(), inspected("file|"+adminsSID+"|x||"+helloHash+"|yes"))
+	if err != nil || len(changes) != 1 || changes[0].Summary != "update content from template config.ini.tmpl (4 bytes)" || len(changes[0].Uploads) != 1 {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestWinTemplateDirectoryCreatedEarlierInTheRun(t *testing.T) {
+	tp := tmpl("hello\n")
+	tp.Dir = `C:\app`
+
+	changes, err := tp.Plan(context.Background(), inspected("missing|||||no"))
+
+	if err != nil || len(changes) != 1 || changes[0].Summary != "create from template config.ini.tmpl (after its directory is created) (6 bytes)" {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
+
+func TestWinTemplateErrors(t *testing.T) {
+	ctx := context.Background()
+	if _, err := tmpl("x").Plan(ctx, inspected("missing|||||no")); err == nil || err.Error() != `template[C:\app\config.ini]: folder C:\app does not exist (create it with a files entry with state: directory)` {
+		t.Fatalf("missing parent: err=%v", err)
+	}
+	if _, err := tmpl("x").Plan(ctx, inspected("directory|"+adminsSID+"|x|||yes")); err == nil || err.Error() != `template[C:\app\config.ini]: refusing to overwrite a directory` {
+		t.Fatalf("directory: err=%v", err)
+	}
+	if _, err := tmpl("x").Plan(ctx, &winFS{inspect: ports.Output{ExitCode: 5}}); err == nil || err.Error() != `template[C:\app\config.ini]: refusing to manage a symbolic link or junction` {
+		t.Fatalf("reparse: err=%v", err)
+	}
+}
+
+// [IO.File]::Replace does not keep the owner: a rewritten file gets its owner
+// again even when it already had the right one.
+func TestWinTemplateRewriteSetsTheOwnerAgain(t *testing.T) {
+	tp := tmpl("bye\n")
+	tp.Owner = "Usuario"
+
+	changes, err := tp.Plan(context.Background(), inspected("file|"+userSID+`|DESKTOP\Usuario|`+userSID+"|"+helloHash+"|yes"))
+
+	if err != nil || len(changes) != 1 || len(changes[0].Uploads) != 1 || len(changes[0].Commands) != 1 || !strings.Contains(changes[0].Commands[0], "/setowner '*"+userSID+"'") {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}

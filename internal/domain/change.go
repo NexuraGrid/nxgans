@@ -18,6 +18,10 @@ type Upload struct {
 	Content []byte
 	Mode    uint32 // e.g. 0o600
 	User    string // when set, the file is written as this user (runuser), not as root
+	// Command, when set, writes the file instead of the default POSIX script
+	// (for hosts without sh, such as Windows): it runs with Content on stdin,
+	// and Mode and User are left to it.
+	Command string
 }
 
 // ResourceReport is the outcome of planning (and optionally applying) one resource.

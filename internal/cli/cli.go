@@ -337,6 +337,10 @@ func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
 			fmt.Fprintf(w, "  ~ %s: %s\n", r.Resource, c.Summary)
 			if verbose {
 				for _, u := range c.Uploads {
+					if u.Command != "" { // the writer sets the permissions (Windows)
+						fmt.Fprintf(w, "      upload %s (%d bytes)\n", u.Path, len(u.Content))
+						continue
+					}
 					fmt.Fprintf(w, "      upload %s (%d bytes, mode %04o)\n", u.Path, len(u.Content), u.Mode)
 				}
 				for _, line := range c.Commands {
