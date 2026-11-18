@@ -100,7 +100,7 @@ func TestUserOwnedParentsStillRefused(t *testing.T) {
 		"root:root:755:/\nroot:root:777:/home\ninre:inre:750:/home/inre\ninre:inre:755:/home/inre/Documentos\n": "template[/home/inre/Documentos/.env]: refusing: parent directory /home is writable by everyone",
 	}
 	for parents, want := range cases {
-		_, err := docsTpl.Plan(ctx, inreHost(parents, ports.Output{ExitCode: 3}))
+		_, err := docsTpl.Plan(ctx, inreHost(parents, ports.Output{ExitCode: 3}).On(privateGroupCheck, ports.Output{ExitCode: 1}))
 		if err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("parents:\n%s\nerr=%v\nwant prefix %s", parents, err, want)
 		}
@@ -173,4 +173,26 @@ func uploads(c domain.Change) []upload {
 		out = append(out, upload{u.Path, u.Mode, u.User})
 	}
 	return out
+}
+
+// privateGroupCheck succeeds when group inre has no other members and is no
+// other account's primary group.
+const privateGroupCheck = `g=$(getent group 'inre') || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(getent passwd | cut -d: -f4 | grep -cx "$gid")" -le 1 ]`
+
+// On Ubuntu an SSH login has umask 0002, so a folder the user makes in its home
+// is 775 with its own private group: that group is the user alone.
+func TestTemplateInAUsersFolderAcceptsItsPrivateGroup(t *testing.T) {
+	parents := "root:root:755:/\nroot:root:755:/home\ninre:inre:750:/home/inre\ninre:inre:775:/home/inre/Documentos\n"
+
+	private := inreHost(parents, ports.Output{ExitCode: 3}).On(privateGroupCheck, ports.Output{})
+	changes, err := docsTpl.Plan(context.Background(), private)
+	if err != nil || len(changes) != 1 || changes[0].Uploads[0].User != "inre" {
+		t.Fatalf("private group: got %+v err=%v", changes, err)
+	}
+
+	shared := inreHost(parents, ports.Output{ExitCode: 3}).On(privateGroupCheck, ports.Output{ExitCode: 1})
+	_, err = docsTpl.Plan(context.Background(), shared)
+	if err == nil || !strings.Contains(err.Error(), "refusing: parent directory /home/inre/Documentos is writable by group inre") || !strings.Contains(err.Error(), "group inre has other members") {
+		t.Fatalf("shared group: err=%v", err)
+	}
 }

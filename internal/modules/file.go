@@ -137,28 +137,6 @@ func (f File) attrChanges(owner, group, mode string) []domain.Change {
 	return changes
 }
 
-// checkParents fails when any parent directory could be modified by a non-root
-// user: not owned by root, writable by a non-root group, or world-writable.
-func (f File) checkParents(ctx context.Context, t ports.Transport) error {
-	parents := parentDirs(f.Path)
-	args := make([]string, len(parents))
-	for i, p := range parents {
-		args[i] = q(p)
-	}
-	out, err := run(ctx, t, "stat -c '%U:%G:%a:%n' -- "+strings.Join(args, " "))
-	if err != nil {
-		return fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
-	}
-	_, err = checkParentStat(f.ID(), out.Stdout, "")
-	return err
-}
-
-// checkExistingParents is checkParents for a path whose parents may not all
-// exist yet: missing ones are skipped (mkdir -p creates them).
-func (f File) checkExistingParents(ctx context.Context, t ports.Transport) error {
-	return checkExistingParentDirs(ctx, t, f.ID(), f.Path)
-}
-
 // checkExistingParentDirs checks the parents of p that exist; id prefixes errors.
 func checkExistingParentDirs(ctx context.Context, t ports.Transport, id, p string) error {
 	_, err := checkOwnedParentDirs(ctx, t, id, p, "")
@@ -186,6 +164,12 @@ func checkOwnedParentDirs(ctx context.Context, t ports.Transport, id, p, user st
 // checkParentStat checks "owner:group:mode:name" lines from stat. A parent
 // owned by user (when not empty) passes too; the result says whether one did.
 func checkParentStat(id, stdout, user string) (bool, error) {
+	return checkParentStatGroup(id, stdout, user, "")
+}
+
+// checkParentStatGroup is checkParentStat that also accepts directories owned
+// by user and writable by privateGroup (user's own private group, when set).
+func checkParentStatGroup(id, stdout, user, privateGroup string) (bool, error) {
 	owned := false
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		fields := strings.SplitN(line, ":", 4) // the name is last and may contain ':'
@@ -202,7 +186,7 @@ func checkParentStat(id, stdout, user string) (bool, error) {
 		switch {
 		case owner != "root" && !byUser:
 			who = "user " + owner
-		case mode&0o020 != 0 && group != "root":
+		case mode&0o020 != 0 && group != "root" && !(byUser && privateGroup != "" && group == privateGroup):
 			who = "group " + group
 		case mode&0o002 != 0:
 			who = "everyone"
@@ -282,7 +266,7 @@ func (f File) parentUser(ctx context.Context, t ports.Transport) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("%s: cannot inspect parent directories: %w", f.ID(), err)
 	}
-	return parentsUser(f.ID(), out.Stdout)
+	return parentWriter(ctx, t, f.ID(), out.Stdout)
 }
 
 // existingParentUser is parentUser for a path whose parents may not all exist
@@ -298,7 +282,63 @@ func existingParentUser(ctx context.Context, t ports.Transport, id, p string) (s
 	if err != nil {
 		return "", fmt.Errorf("%s: cannot inspect parent directories: %w", id, err)
 	}
-	return parentsUser(id, out.Stdout)
+	return parentWriter(ctx, t, id, out.Stdout)
+}
+
+// parentWriter is parentsUser that also accepts folders of the user that its
+// own private group can write: an SSH login on Ubuntu has umask 0002, so a
+// folder the user makes is 775 with that group. The group is the user alone
+// when it has no members and is no other account's primary group.
+func parentWriter(ctx context.Context, t ports.Transport, id, stdout string) (string, error) {
+	user := soleUser(stdout)
+	if user == "" || !groupWritableBy(stdout, user) {
+		return parentsUser(id, stdout, "")
+	}
+	check := `g=$(getent group ` + q(user) + `) || exit 1; [ -z "$(printf '%s' "$g" | cut -d: -f4)" ] || exit 1; gid=$(printf '%s' "$g" | cut -d: -f3); [ "$(getent passwd | cut -d: -f4 | grep -cx "$gid")" -le 1 ]`
+	out, err := t.Run(ctx, check)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read group %s: %w", id, user, err)
+	}
+	if out.ExitCode == 0 {
+		return parentsUser(id, stdout, user)
+	}
+	_, err = parentsUser(id, stdout, "")
+	if err != nil {
+		err = fmt.Errorf("%w (group %s has other members, so its write access is not safe; remove it with chmod g-w)", err, user)
+	}
+	return "", err
+}
+
+// soleUser returns the one regular user that owns parents in stat output, or
+// "" when there is none or more than one.
+func soleUser(stdout string) string {
+	user := ""
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		f := strings.SplitN(line, ":", 4)
+		if len(f) != 4 || f[0] == "root" {
+			continue
+		}
+		if user != "" && f[0] != user {
+			return ""
+		}
+		user = f[0]
+	}
+	return user
+}
+
+// groupWritableBy reports whether a parent owned by user is writable by the
+// group named like user.
+func groupWritableBy(stdout, user string) bool {
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		f := strings.SplitN(line, ":", 4)
+		if len(f) != 4 || f[0] != user || f[1] != user {
+			continue
+		}
+		if m, err := strconv.ParseUint(f[2], 8, 32); err == nil && m&0o020 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // parentsUser decides, from "owner:group:mode:name" stat lines of the parent
@@ -307,7 +347,7 @@ func existingParentUser(ctx context.Context, t ports.Transport, id, p string) (s
 // swap anything below its folder, so everything there must be done as that
 // user, never as root. Parents of two different users, or writable by a group
 // other than root or by everyone, are refused.
-func parentsUser(id, stdout string) (string, error) {
+func parentsUser(id, stdout, privateGroup string) (string, error) {
 	user, first := "", ""
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		fields := strings.SplitN(line, ":", 4)
@@ -321,7 +361,7 @@ func parentsUser(id, stdout string) (string, error) {
 			return "", fmt.Errorf("%s: refusing: parent directories belong to two users (%s owns %s, %s owns %s); below a user's folder nxgans writes only as that user, so every parent must be owned by root or by one user", id, user, first, owner, name)
 		}
 	}
-	if _, err := checkParentStat(id, stdout, user); err != nil {
+	if _, err := checkParentStatGroup(id, stdout, user, privateGroup); err != nil {
 		return "", err
 	}
 	return user, nil
