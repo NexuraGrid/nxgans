@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -58,16 +57,31 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 		return t.planInRepo(ctx, tr, f)
 	}
 	if t.Dir != "" {
-		pending, err := t.dirPending(ctx, tr)
+		pending, user, err := t.dirPending(ctx, tr)
 		if err != nil {
 			return nil, err
+		}
+		if pending && user != "" {
+			if err := checkUserFields(ctx, tr, t.ID(), user, t.Owner, t.Group, templatesWhy(user)); err != nil {
+				return nil, err
+			}
+			t.RepoOwner = user
+			return []domain.Change{t.write(f, "create from template "+t.Source+" (after its directory is created)")}, nil
 		}
 		if pending {
 			return []domain.Change{t.upload(f, "create from template "+t.Source+" (after its directory is created)")}, nil
 		}
 	}
-	if err := f.checkParents(ctx, tr); err != nil {
+	user, err := f.parentUser(ctx, tr)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", t.ID(), stripID(err, f.ID()))
+	}
+	if user != "" {
+		if t.Owner != "" && t.Owner != user {
+			return nil, fmt.Errorf("%s: owner must be empty or %s (%s)", t.ID(), user, templatesWhy(user))
+		}
+		t.RepoOwner = user // written as user, like a template inside a repo
+		return t.planOwned(ctx, tr, f, templatesWhy(user))
 	}
 	p := q(t.Path)
 	out, err := run(ctx, tr, "if [ -e "+p+" ]; then stat -c '%f' -- "+p+" && sha256sum < "+p+"; else exit 3; fi", 3)
@@ -103,16 +117,21 @@ func (t Template) Plan(ctx context.Context, tr ports.Transport) ([]domain.Change
 // dirPending reports whether Dir is still missing: the files entry that
 // creates it runs earlier in the same apply, and the template is planned again
 // right before it is written. Parents of Dir that already exist get the usual
-// safety check.
-func (t Template) dirPending(ctx context.Context, tr ports.Transport) (bool, error) {
+// safety check; the user returned owns some of them (see parentsUser).
+func (t Template) dirPending(ctx context.Context, tr ports.Transport) (bool, string, error) {
 	out, err := run(ctx, tr, "p="+q(t.Dir)+`; if [ -e "$p" ] || [ -L "$p" ]; then exit 0; else exit 4; fi`, 4)
 	if err != nil {
-		return false, fmt.Errorf("%s: cannot inspect directory %s: %w", t.ID(), t.Dir, err)
+		return false, "", fmt.Errorf("%s: cannot inspect directory %s: %w", t.ID(), t.Dir, err)
 	}
 	if out.ExitCode != 4 {
-		return false, nil
+		return false, "", nil
 	}
-	return true, checkExistingParentDirs(ctx, tr, t.ID(), t.Path)
+	user, err := existingParentUser(ctx, tr, t.ID(), t.Path)
+	return true, user, err
+}
+
+func templatesWhy(user string) string {
+	return "templates in a folder owned by " + user + " are written as that user"
 }
 
 // upload writes the content root-owned with the mode, then hands it to
@@ -168,14 +187,9 @@ func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([
 	case 4: // cloned earlier in this apply; planned again right before it is written
 		return []domain.Change{t.write(f, "create from template "+t.Source+" (after the repo is cloned)")}, nil
 	}
-	if t.Group != "" {
-		out, err := run(ctx, tr, "id -Gn -- "+q(t.RepoOwner))
-		if err != nil {
-			return nil, fmt.Errorf("%s: cannot read the groups of %s: %w", t.ID(), t.RepoOwner, err)
-		}
-		if !slices.Contains(strings.Fields(out.Stdout), t.Group) {
-			return nil, fmt.Errorf("%s: %s is not in group %s (templates inside repo %s are written as its owner, who can only give them its own groups)", t.ID(), t.RepoOwner, t.Group, t.Repo)
-		}
+	why := "templates inside repo " + t.Repo + " are written as its owner"
+	if err := checkUserFields(ctx, tr, t.ID(), t.RepoOwner, "", t.Group, why); err != nil {
+		return nil, err
 	}
 	// The repo resource refuses this too, but a failed resource does not stop
 	// the next one: without this check the template would overwrite the file.
@@ -186,8 +200,19 @@ func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([
 	if strings.TrimSpace(out.Stdout) != "" {
 		return nil, fmt.Errorf("%s: %s is tracked by repo %s; a template cannot write it (remove it from git or write it elsewhere)", t.ID(), strings.TrimSpace(out.Stdout), t.Repo)
 	}
+	return t.planOwned(ctx, tr, f, why)
+}
+
+// planOwned inspects and writes the template as RepoOwner, the user who owns
+// a folder above it (a repo, or a home). why ends the error messages.
+func (t Template) planOwned(ctx context.Context, tr ports.Transport, f File, why string) ([]domain.Change, error) {
+	if t.Repo == "" { // a repo checked the groups already
+		if err := checkUserFields(ctx, tr, t.ID(), t.RepoOwner, "", t.Group, why); err != nil {
+			return nil, err
+		}
+	}
 	inspect := "p=" + q(t.Path) + `; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%f:%U:%G:%a' -- "$p" && sha256sum < "$p"; else exit 3; fi`
-	out, err = run(ctx, tr, t.asOwner("sh -c "+q(inspect)), 3)
+	out, err := run(ctx, tr, t.asOwner("sh -c "+q(inspect)), 3)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot inspect file: %w", t.ID(), err)
 	}
@@ -203,7 +228,7 @@ func (t Template) planInRepo(ctx context.Context, tr ports.Transport, f File) ([
 		return nil, fmt.Errorf("%s: refusing to overwrite a %s", t.ID(), kind)
 	}
 	if attrs[1] != t.RepoOwner {
-		return nil, fmt.Errorf("%s: owned by %s, not %s (templates inside repo %s are written as its owner; fix it with chown %s %s)", t.ID(), attrs[1], t.RepoOwner, t.Repo, t.RepoOwner, t.Path)
+		return nil, fmt.Errorf("%s: owned by %s, not %s (%s; fix it with chown %s %s)", t.ID(), attrs[1], t.RepoOwner, why, t.RepoOwner, t.Path)
 	}
 	current := ""
 	if len(lines) == 2 {

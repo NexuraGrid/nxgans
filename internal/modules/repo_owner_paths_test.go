@@ -117,14 +117,16 @@ func TestTemplateInRepoUnderOwnerHomeIsWrittenAsTheOwner(t *testing.T) {
 	}
 }
 
-func TestFileUnderOwnerHomeIsStillRefused(t *testing.T) {
+// Below the user's home, the directory is created as that user (it could swap
+// anything there, so root must not do it).
+func TestFileUnderOwnerHomeIsCreatedAsTheOwner(t *testing.T) {
 	f := modules.File{Path: "/home/inre/apps/shop", Owner: "inre", State: "directory"}
 	fake := porttest.NewFake().On(homeParents, homeParentOut).
 		On(`p='/home/inre/apps/shop'; if [ -e "$p" ] || [ -L "$p" ]; then stat -c '%f:%U:%G:%a' -- "$p"; else exit 4; fi`, ports.Output{ExitCode: 4})
 
-	_, err := f.Plan(context.Background(), fake)
+	changes, err := f.Plan(context.Background(), fake)
 
-	if err == nil || !strings.Contains(err.Error(), "parent directory /home/inre is writable by user inre") {
-		t.Fatalf("got %v", err)
+	if want := []string{"runuser -u 'inre' -- mkdir -p -- '/home/inre/apps/shop'"}; err != nil || !reflect.DeepEqual(commands(changes), want) {
+		t.Fatalf("got %q err=%v", commands(changes), err)
 	}
 }

@@ -85,9 +85,14 @@ func TestTemplateRefusesSymlinkAndUnsafeParents(t *testing.T) {
 	if _, err := envTpl.Plan(context.Background(), link); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatalf("expected symlink refusal, got %v", err)
 	}
-	unsafe := porttest.NewFake().On(statParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\njuan:juan:755:/var/www/app\n"})
-	if _, err := envTpl.Plan(context.Background(), unsafe); err == nil || !strings.Contains(err.Error(), "writable by user juan") {
+	unsafe := porttest.NewFake().On(statParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nroot:root:777:/var/www\nroot:root:755:/var/www/app\n"})
+	if _, err := envTpl.Plan(context.Background(), unsafe); err == nil || !strings.Contains(err.Error(), "parent directory /var/www is writable by everyone") {
 		t.Fatalf("expected parent refusal, got %v", err)
+	}
+	// Below juan's folder the template is written as juan, so it cannot be root's.
+	juans := porttest.NewFake().On(statParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/var\nroot:root:755:/var/www\njuan:juan:755:/var/www/app\n"})
+	if _, err := envTpl.Plan(context.Background(), juans); err == nil || err.Error() != "template[/var/www/app/.env]: owner must be empty or juan (templates in a folder owned by juan are written as that user)" {
+		t.Fatalf("expected owner refusal, got %v", err)
 	}
 }
 
