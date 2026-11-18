@@ -32,6 +32,7 @@ type Host struct {
 	Groups         []string          `yaml:"groups"`
 	ProxyCommand   string            `yaml:"proxy_command"`
 	Jump           string            `yaml:"jump"`
+	OS             string            `yaml:"os"` // OSLinux (default) or OSWindows
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
@@ -47,6 +48,7 @@ type hostDefaults struct {
 	Vars           map[string]string `yaml:"vars"`
 	ProxyCommand   *string           `yaml:"proxy_command"`
 	Jump           *string           `yaml:"jump"`
+	OS             string            `yaml:"os"`
 }
 
 type inventoryFile struct {
@@ -66,6 +68,7 @@ type inventoryFile struct {
 		Groups         []string          `yaml:"groups"`
 		ProxyCommand   *string           `yaml:"proxy_command"`
 		Jump           *string           `yaml:"jump"`
+		OS             string            `yaml:"os"`
 	} `yaml:"hosts"`
 }
 
@@ -95,8 +98,16 @@ func LoadInventory(path string) ([]Host, error) {
 		if h.Name == "" || h.Address == "" {
 			return nil, fmt.Errorf("%s: host #%d needs name and address", path, i+1)
 		}
-		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22),
-			User: firstStr(h.User, d.User, "root"), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
+		hostOS := firstStr(h.OS, d.OS, OSLinux)
+		if hostOS != OSLinux && hostOS != OSWindows {
+			return nil, fmt.Errorf("%s: host %s: os must be linux or windows, got %q", path, h.Name, hostOS)
+		}
+		defaultUser := "root"
+		if hostOS == OSWindows {
+			defaultUser = "Administrator"
+		}
+		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22), OS: hostOS,
+			User: firstStr(h.User, d.User, defaultUser), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
 			KnownHostsFile: expand(firstStr(h.KnownHostsFile, d.KnownHostsFile, "~/.ssh/known_hosts"))}
 		out.Vars = map[string]string{}
 		for k, v := range d.Vars {
@@ -140,6 +151,9 @@ func LoadInventory(path string) ([]Host, error) {
 		case d.Become != nil:
 			out.Become = *d.Become
 		}
+		if out.Become && hostOS == OSWindows {
+			return nil, fmt.Errorf("%s: host %s: become is not supported on windows hosts (connect as an Administrator user instead)", path, h.Name)
+		}
 		hosts = append(hosts, out)
 	}
 	if len(hosts) == 0 {
@@ -147,6 +161,12 @@ func LoadInventory(path string) ([]Host, error) {
 	}
 	return hosts, nil
 }
+
+// Operating systems a host can run.
+const (
+	OSLinux   = "linux"
+	OSWindows = "windows"
+)
 
 var groupName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -254,6 +274,9 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
+	}
+	if host.OS == OSWindows {
+		return windowsState(path, f)
 	}
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
@@ -379,6 +402,35 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 
 // containingRepo returns the index of the deepest repo whose working tree
 // contains p, or -1.
+// windowsState returns the resources of a Windows host. Only packages
+// (winget) are supported so far; any other section is refused rather than
+// skipped, so nothing in the state is silently ignored.
+func windowsState(path string, f stateFile) ([]ports.Resource, error) {
+	sections := []struct {
+		name string
+		n    int
+	}{
+		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)}, {"files", len(f.Files)},
+		{"templates", len(f.Templates)}, {"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
+		{"containers", len(f.Containers)}, {"compose", len(f.Compose)},
+	}
+	for _, s := range sections {
+		if s.n > 0 {
+			return nil, fmt.Errorf("%s: %s is not supported on windows hosts yet (only packages; use a separate state file for Windows hosts)", path, s.name)
+		}
+	}
+	var res []ports.Resource
+	for _, p := range f.Packages {
+		switch p.Manager {
+		case "", "system":
+			res = append(res, modules.Package{Name: p.Name, State: p.State, Version: p.Version})
+		default:
+			return nil, fmt.Errorf("%s: package %q: manager %s is not available on windows hosts (packages there are installed with winget)", path, p.Name, p.Manager)
+		}
+	}
+	return res, nil
+}
+
 // createdDir returns the parent directory of p when a files entry with
 // state: directory creates it (files run before templates), or "".
 func createdDir(f stateFile, p string) string {

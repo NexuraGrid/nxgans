@@ -40,6 +40,16 @@ var received struct {
 // local /bin/sh, like a real server whose login shell is sh.
 func fakeServer(t *testing.T, clientKey gossh.PublicKey) (addr string, hostKey gossh.PublicKey) {
 	t.Helper()
+	return fakeServerShell(t, clientKey, shSh)
+}
+
+// shSh runs exec requests like a server whose login shell is sh.
+var shSh = []string{"/bin/sh", "-c"}
+
+// fakeServerShell is fakeServer with another login shell: every exec request
+// runs as shell..., command (like sshd running "<shell> -c <command>").
+func fakeServerShell(t *testing.T, clientKey gossh.PublicKey, shell []string) (addr string, hostKey gossh.PublicKey) {
+	t.Helper()
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, _ := gossh.NewSignerFromKey(hostPriv)
 	cfg := &gossh.ServerConfig{PublicKeyCallback: func(_ gossh.ConnMetadata, k gossh.PublicKey) (*gossh.Permissions, error) {
@@ -61,13 +71,15 @@ func fakeServer(t *testing.T, clientKey gossh.PublicKey) (addr string, hostKey g
 			if err != nil {
 				return
 			}
-			go serve(conn, cfg)
+			go serveShell(conn, cfg, shell)
 		}
 	}()
 	return ln.Addr().String(), hostSigner.PublicKey()
 }
 
-func serve(conn net.Conn, cfg *gossh.ServerConfig) {
+func serve(conn net.Conn, cfg *gossh.ServerConfig) { serveShell(conn, cfg, shSh) }
+
+func serveShell(conn net.Conn, cfg *gossh.ServerConfig, shell []string) {
 	_, chans, reqs, err := gossh.NewServerConn(conn, cfg)
 	if err != nil {
 		return
@@ -90,7 +102,7 @@ func serve(conn net.Conn, cfg *gossh.ServerConfig) {
 				received.Lock()
 				received.cmds = append(received.cmds, cmd)
 				received.Unlock()
-				c := exec.Command("/bin/sh", "-c", cmd)
+				c := exec.Command(shell[0], append(slices.Clone(shell[1:]), cmd)...)
 				c.Stdin, c.Stdout, c.Stderr = ch, ch, ch.Stderr()
 				status := uint32(0)
 				if err := c.Run(); err != nil {
@@ -112,6 +124,12 @@ func serve(conn net.Conn, cfg *gossh.ServerConfig) {
 
 func setup(t *testing.T, trustHost bool) nxssh.Config {
 	t.Helper()
+	return setupShell(t, trustHost, shSh)
+}
+
+// setupShell is setup with a server whose login shell is shell.
+func setupShell(t *testing.T, trustHost bool, shell []string) nxssh.Config {
+	t.Helper()
 	dir := t.TempDir()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := gossh.MarshalPrivateKey(priv, "")
@@ -119,7 +137,7 @@ func setup(t *testing.T, trustHost bool) nxssh.Config {
 	os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600)
 	signer, _ := gossh.NewSignerFromKey(priv)
 
-	addr, hostKey := fakeServer(t, signer.PublicKey())
+	addr, hostKey := fakeServerShell(t, signer.PublicKey(), shell)
 	host, portStr, _ := net.SplitHostPort(addr)
 	port, _ := strconv.Atoi(portStr)
 
