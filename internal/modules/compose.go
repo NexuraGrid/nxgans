@@ -31,6 +31,9 @@ var composeProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // tree. Only the .env is uploaded, and passed with --env-file. .nxgans-spec
 // also records the commit the stack was built from: when the repo's ref
 // moves to another commit, the stack is rebuilt with "up -d --build".
+// Without Env, the stack uses the .env already on the host next to File
+// (compose's own lookup) and nxgans never writes it: .nxgans-spec records a
+// hash of it, so an edit made on the host re-applies the stack.
 type ComposeStack struct {
 	Name    string
 	State   string
@@ -53,9 +56,28 @@ func (s ComposeStack) compose() string {
 		cli = "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
 	}
 	if s.Repo != nil {
-		return cli + " compose -p " + q(s.Name) + " -f " + q(path.Join(s.Repo.Path, s.File)) + " --env-file " + q(s.file(".env"))
+		c := cli + " compose -p " + q(s.Name) + " -f " + q(path.Join(s.Repo.Path, s.File))
+		if s.hostEnv() {
+			return c
+		}
+		return c + " --env-file " + q(s.file(".env"))
 	}
 	return cli + " compose -p " + q(s.Name) + " -f " + q(s.file("compose.yaml"))
+}
+
+// hostEnv reports whether a repo stack reads the .env on the host.
+func (s ComposeStack) hostEnv() bool { return s.Repo != nil && len(s.Env) == 0 }
+
+// hostEnvFile is the .env compose reads next to the repo's compose file.
+func (s ComposeStack) hostEnvFile() string {
+	return path.Join(s.Repo.Path, path.Dir(s.File), ".env")
+}
+
+// hostEnvSum prints a short hash of the host .env, or "none". Only the hash
+// leaves the host.
+func (s ComposeStack) hostEnvSum() string {
+	f := q(s.hostEnvFile())
+	return "if [ -f " + f + " ]; then sha256sum < " + f + " | cut -c1-16; else echo none; fi"
 }
 
 // up brings the stack up. nerdctl compose logs every "nerdctl run" line,
@@ -87,10 +109,14 @@ func (s ComposeStack) runningServices() string {
 // covers the repo path, the file and the env; the commit is stored next to it.
 func (s ComposeStack) SpecHash() string {
 	if s.Repo != nil {
+		env := s.Env
+		if len(env) == 0 {
+			env = nil // env: {} is the same stack as no env
+		}
 		b, _ := json.Marshal(struct {
 			Repo, File string
 			Env        map[string]string
-		}{s.Repo.Path, s.File, s.Env})
+		}{s.Repo.Path, s.File, env})
 		sum := sha256.Sum256(b)
 		return hex.EncodeToString(sum[:8])
 	}
@@ -158,15 +184,35 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 	if err != nil && !unknown {
 		return nil, err
 	}
-	hash, commit, _ := strings.Cut(stored, " ")
+	fields := strings.Fields(stored)
+	hash, commit, storedSum := "", "", ""
+	if len(fields) > 0 {
+		hash = fields[0]
+	}
+	if len(fields) > 1 {
+		commit = fields[1]
+	}
+	if len(fields) > 2 {
+		storedSum = fields[2]
+	}
+	sum := ""
+	if s.hostEnv() {
+		out, err := run(ctx, t, s.hostEnvSum())
+		if err != nil {
+			return nil, fmt.Errorf("%s: cannot read %s: %w", s.ID(), s.hostEnvFile(), err)
+		}
+		sum = strings.TrimSpace(out.Stdout)
+	}
 	var summary string
 	switch {
 	case !exists && unknown:
 		summary = "create stack (after the repo " + s.Repo.Path + " is updated)"
 	case !exists:
 		summary = "create stack from repo " + s.Repo.Path + " at " + short(sha)
-	case hash != s.SpecHash():
+	case hash != s.SpecHash() || (len(fields) != 2 && !s.hostEnv()) || (len(fields) != 3 && s.hostEnv()):
 		summary = "update stack (compose file or env changed)"
+	case s.hostEnv() && storedSum != sum:
+		summary = "update stack (" + s.hostEnvFile() + " changed on the host)"
 	case unknown:
 		summary = "rebuild stack (after the repo " + s.Repo.Path + " is updated)"
 	case commit != sha:
@@ -176,8 +222,18 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 	}
 	// The commit is read after the build, as the repo owner (git refuses a
 	// tree owned by another user).
-	record := "c=$(" + s.Repo.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ") && printf '%s %s' " +
-		q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
+	head := "c=$(" + s.Repo.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ")"
+	if s.hostEnv() {
+		// The host .env stays where it is; a stale uploaded one is removed.
+		record := head + " && e=$(" + s.hostEnvSum() + ") && printf '%s %s %s' " + q(s.SpecHash()) + ` "$c" "$e" > ` + q(s.file(".nxgans-spec"))
+		return []domain.Change{{
+			Resource: s.ID(),
+			Summary:  summary,
+			// Nothing is uploaded, so the stack directory may not exist yet.
+			Commands: []string{"mkdir -p -m 0700 -- " + q(s.dir()), "rm -f -- " + q(s.file(".env")), s.up(true), record},
+		}}, nil
+	}
+	record := head + " && printf '%s %s' " + q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
 	return []domain.Change{{
 		Resource: s.ID(),
 		Summary:  summary,
