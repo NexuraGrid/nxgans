@@ -53,7 +53,7 @@ func (r valueRenderer) walk(v reflect.Value, field string, env bool) error {
 			if field != "" {
 				child = field + "." + name
 			}
-			if err := r.walk(v.Field(i), child, name == "env" && envWithSecrets(field)); err != nil {
+			if err := r.walk(v.Field(i), child, secretField(field, name)); err != nil {
 				return err
 			}
 		}
@@ -88,6 +88,13 @@ func (r valueRenderer) walk(v reflect.Value, field string, env bool) error {
 		v.SetString(out)
 	}
 	return nil
+}
+
+// secretField reports whether the map field name of the entry at field may
+// use secrets: container and compose env, and the values env_files sets
+// (never shown; written to a file that already holds such values).
+func secretField(field, name string) bool {
+	return name == "env" && envWithSecrets(field) || name == "set" && strings.HasPrefix(field, "env_files[")
 }
 
 // envWithSecrets reports whether the env of the entry at field (for example
