@@ -3,6 +3,7 @@ package modules
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -54,6 +55,9 @@ func setEnv(content string, set map[string]string) (string, []string, error) {
 				updated = append(updated, "update "+k)
 			}
 		}
+	}
+	if len(added)+len(updated) == 0 {
+		return content, nil, nil // untouched, even without a final newline
 	}
 	return joinLines(lines), append(added, updated...), nil
 }
@@ -127,6 +131,8 @@ func setBlock(content, name, comment, body string, top bool) (string, error) {
 	switch {
 	case b >= 0 && e < 0:
 		return "", fmt.Errorf("the markers of block %s are incomplete (%q without %q); fix them by hand", name, begin, end)
+	case b >= 0 && slices.Equal(lines[b+1:e], inner):
+		return content, nil // untouched, even without a final newline
 	case b >= 0:
 		lines = append(append(append([]string{}, lines[:b]...), block...), lines[e+1:]...)
 	case top:

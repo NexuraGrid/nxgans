@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -83,8 +84,9 @@ type fileEdit struct {
 }
 
 const (
-	editMissing = 3
-	editSymlink = 5
+	editMissing    = 3
+	editSymlink    = 5
+	editNotRegular = 6
 )
 
 func (f fileEdit) plan(ctx context.Context, t ports.Transport, edit func(string) (string, string, error)) ([]domain.Change, error) {
@@ -95,8 +97,8 @@ func (f fileEdit) plan(ctx context.Context, t ports.Transport, edit func(string)
 	if err != nil {
 		return nil, err
 	}
-	read := "p=" + q(f.path) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; stat -c '%f:%U' -- "$p" && cat -- "$p"`
-	out, err := run(ctx, t, f.as(user, read), editMissing, editSymlink)
+	read := "p=" + q(f.path) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
+	out, err := run(ctx, t, f.as(user, read), editMissing, editSymlink, editNotRegular)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot read the file: %w", f.id, err)
 	}
@@ -105,10 +107,12 @@ func (f fileEdit) plan(ctx context.Context, t ports.Transport, edit func(string)
 		return nil, fmt.Errorf("%s: does not exist (%s only edits an existing file; create it with templates)", f.id, f.kind)
 	case editSymlink:
 		return nil, fmt.Errorf("%s: is a symbolic link; refusing to edit it", f.id)
+	case editNotRegular: // checked before cat, which would hang on a FIFO
+		return nil, fmt.Errorf("%s: is not a regular file; refusing to edit it", f.id)
 	}
 	head, old, _ := strings.Cut(out.Stdout, "\n")
-	attrs := strings.SplitN(head, ":", 2)
-	if len(attrs) != 2 {
+	attrs := strings.SplitN(head, ":", 3)
+	if len(attrs) != 3 {
 		return nil, fmt.Errorf("%s: unexpected stat output", f.id)
 	}
 	if kind := fileType(attrs[0]); kind != "regular file" {
@@ -117,6 +121,17 @@ func (f fileEdit) plan(ctx context.Context, t ports.Transport, edit func(string)
 	if user != "" && attrs[1] != user {
 		return nil, fmt.Errorf("%s: owned by %s, not %s (files in a folder owned by %s are edited as that user; fix it with chown %s %s)",
 			f.id, attrs[1], user, user, user, f.path)
+	}
+	if user != "" && attrs[2] != user {
+		// cp -p run as user silently drops a group the user is not in.
+		groups, err := run(ctx, t, "id -Gn -- "+q(user))
+		if err != nil {
+			return nil, fmt.Errorf("%s: cannot read the groups of %s: %w", f.id, user, err)
+		}
+		if !slices.Contains(strings.Fields(groups.Stdout), attrs[2]) {
+			return nil, fmt.Errorf("%s: has group %s, and %s is not in it: editing it as %s would lose that group (add %s to %s, or change the file by hand)",
+				f.id, attrs[2], user, user, user, attrs[2])
+		}
 	}
 	content, summary, err := edit(old)
 	if err != nil {

@@ -14,8 +14,8 @@ import (
 
 const (
 	rootEnvParents = "stat -c '%U:%G:%a:%n' -- '/' '/srv' '/srv/app'"
-	rootEnvRead    = `p='/srv/app/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; stat -c '%f:%U' -- "$p" && cat -- "$p"`
-	docsEnvRead    = `p='/home/inre/Documentos/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; stat -c '%f:%U' -- "$p" && cat -- "$p"`
+	rootEnvRead    = `p='/srv/app/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
+	docsEnvRead    = `p='/home/inre/Documentos/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
 	appEnv         = "# app\nAPP_NAME=shop\nDB_PASS='old'\n"
 )
 
@@ -38,7 +38,7 @@ func rootEnvHost(read ports.Output) *porttest.FakeTransport {
 var rootEnv = modules.EnvFile{Path: "/srv/app/.env", Set: map[string]string{"DB_PASS": "n3w", "MAIL_HOST": "smtp"}}
 
 func TestEnvFileSetsOnlyItsKeysAsRoot(t *testing.T) {
-	changes, err := rootEnv.Plan(context.Background(), rootEnvHost(ports.Output{Stdout: "81a4:root\n" + appEnv}))
+	changes, err := rootEnv.Plan(context.Background(), rootEnvHost(ports.Output{Stdout: "81a4:root:root\n" + appEnv}))
 
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("got %+v err=%v", changes, err)
@@ -58,7 +58,7 @@ func TestEnvFileSetsOnlyItsKeysAsRoot(t *testing.T) {
 
 func TestEnvFileAlreadySetHasNoChanges(t *testing.T) {
 	e := modules.EnvFile{Path: "/srv/app/.env", Set: map[string]string{"DB_PASS": "old"}}
-	changes, err := e.Plan(context.Background(), rootEnvHost(ports.Output{Stdout: "81a4:root\n" + appEnv}))
+	changes, err := e.Plan(context.Background(), rootEnvHost(ports.Output{Stdout: "81a4:root:root\n" + appEnv}))
 	if err != nil || len(changes) != 0 {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
@@ -66,7 +66,7 @@ func TestEnvFileAlreadySetHasNoChanges(t *testing.T) {
 
 func TestEnvFileInAUsersFolderIsEditedAsThatUser(t *testing.T) {
 	fake := porttest.NewFake().On(docsParents, ports.Output{Stdout: inreParents}).
-		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:inre\nA=1\n"})
+		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:inre:inre\nA=1\n"})
 	e := modules.EnvFile{Path: "/home/inre/Documentos/.env", Set: map[string]string{"B": "2"}}
 
 	changes, err := e.Plan(context.Background(), fake)
@@ -79,7 +79,7 @@ func TestEnvFileInAUsersFolderIsEditedAsThatUser(t *testing.T) {
 
 func TestEnvFileInAUsersFolderOwnedBySomeoneElseIsRefused(t *testing.T) {
 	fake := porttest.NewFake().On(docsParents, ports.Output{Stdout: inreParents}).
-		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:root\nA=1\n"})
+		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:root:root\nA=1\n"})
 	e := modules.EnvFile{Path: "/home/inre/Documentos/.env", Set: map[string]string{"B": "2"}}
 
 	if _, err := e.Plan(context.Background(), fake); err == nil || !strings.Contains(err.Error(), "owned by root, not inre") {
@@ -90,13 +90,37 @@ func TestEnvFileInAUsersFolderOwnedBySomeoneElseIsRefused(t *testing.T) {
 func TestEnvFileRefusesMissingSymlinkAndSpecialFiles(t *testing.T) {
 	cases := map[string]ports.Output{
 		"does not exist (env_files only edits an existing file; create it with templates)": {ExitCode: 3},
-		"is a symbolic link":           {ExitCode: 5},
-		"refusing to edit a directory": {Stdout: "41ed:root\n"},
+		"is a symbolic link":    {ExitCode: 5},
+		"is not a regular file": {ExitCode: 6},
 	}
 	for msg, out := range cases {
 		if _, err := rootEnv.Plan(context.Background(), rootEnvHost(out)); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%s: got err=%v", msg, err)
 		}
+	}
+}
+
+func TestEnvFileRefusesAGroupItsUserCannotKeep(t *testing.T) {
+	fake := porttest.NewFake().On(docsParents, ports.Output{Stdout: inreParents}).
+		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:inre:www-data\nA=1\n"}).
+		On(inreGroups, ports.Output{Stdout: "inre adm sudo\n"})
+	e := modules.EnvFile{Path: "/home/inre/Documentos/.env", Set: map[string]string{"B": "2"}}
+
+	_, err := e.Plan(context.Background(), fake)
+
+	if err == nil || !strings.Contains(err.Error(), "group www-data, and inre is not in it") {
+		t.Fatalf("got err=%v", err)
+	}
+}
+
+func TestEnvFileKeepsAGroupItsUserBelongsTo(t *testing.T) {
+	fake := porttest.NewFake().On(docsParents, ports.Output{Stdout: inreParents}).
+		On("runuser -u 'inre' -- sh -c "+shq(docsEnvRead), ports.Output{Stdout: "81a4:inre:adm\nA=1\n"}).
+		On(inreGroups, ports.Output{Stdout: "inre adm sudo\n"})
+	e := modules.EnvFile{Path: "/home/inre/Documentos/.env", Set: map[string]string{"B": "2"}}
+
+	if changes, err := e.Plan(context.Background(), fake); err != nil || len(changes) != 1 {
+		t.Fatalf("got %+v err=%v", changes, err)
 	}
 }
 
@@ -119,10 +143,10 @@ func TestEnvFileInsideARepoRefusesATrackedFile(t *testing.T) {
 
 func TestEnvFileInsideARepoIsEditedAsItsOwner(t *testing.T) {
 	e := modules.EnvFile{Path: "/srv/shop/.env", Set: map[string]string{"A": "1"}, Repo: "/srv/shop", RepoOwner: "deploy"}
-	read := `p='/srv/shop/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; stat -c '%f:%U' -- "$p" && cat -- "$p"`
+	read := `p='/srv/shop/.env'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
 	fake := porttest.NewFake().On(shopParents, safeParent).
 		On("runuser -u 'deploy' -- git -C '/srv/shop' ls-files -- ':(literal).env'", ports.Output{}).
-		On("runuser -u 'deploy' -- sh -c "+shq(read), ports.Output{Stdout: "81a4:deploy\n"})
+		On("runuser -u 'deploy' -- sh -c "+shq(read), ports.Output{Stdout: "81a4:deploy:deploy\n"})
 
 	changes, err := e.Plan(context.Background(), fake)
 
@@ -132,10 +156,10 @@ func TestEnvFileInsideARepoIsEditedAsItsOwner(t *testing.T) {
 }
 
 func TestBlockAddsAndUpdatesItsBlock(t *testing.T) {
-	read := `p='/srv/app/.htaccess'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; stat -c '%f:%U' -- "$p" && cat -- "$p"`
+	read := `p='/srv/app/.htaccess'; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
 	host := func(content string) *porttest.FakeTransport {
 		return porttest.NewFake().On(rootEnvParents, ports.Output{Stdout: "root:root:755:/\nroot:root:755:/srv\nroot:root:755:/srv/app\n"}).
-			On(read, ports.Output{Stdout: "81a4:root\n" + content})
+			On(read, ports.Output{Stdout: "81a4:root:root\n" + content})
 	}
 	b := modules.Block{Path: "/srv/app/.htaccess", Name: "cache", Content: "ExpiresActive On\n"}
 

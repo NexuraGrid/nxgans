@@ -99,3 +99,19 @@ func TestSetBlockRejectsBrokenMarkers(t *testing.T) {
 		t.Error("content with a marker line must be rejected")
 	}
 }
+
+func TestSetEnvLeavesAFileWithoutFinalNewlineAloneWhenUnchanged(t *testing.T) {
+	old := "# app\nA=1\nB='x'"
+	got, changed, err := setEnv(old, map[string]string{"A": "1"})
+	if err != nil || got != old || len(changed) != 0 {
+		t.Fatalf("got %q %v err=%v", got, changed, err)
+	}
+}
+
+func TestSetBlockLeavesAFileWithoutFinalNewlineAloneWhenUnchanged(t *testing.T) {
+	old := "a\n# BEGIN nxgans x\nb\n# END nxgans x"
+	got, err := setBlock(old, "x", "#", "b\n", false)
+	if err != nil || got != old {
+		t.Fatalf("got %q err=%v", got, err)
+	}
+}

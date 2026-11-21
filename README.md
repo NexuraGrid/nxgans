@@ -361,7 +361,8 @@ blocks:
 
 - `env_files`: a missing variable is appended (`add MAIL_HOST`), a different value is replaced in place, keeping
   `export ` and indentation (`update MAIL_HOST`). A value already equal, however it is quoted (`'x'`, `"x"`, `x`),
-  is left as written. Comments, blank lines, order and other variables are never touched. `plan` never shows values.
+  is left as written. Comment lines, blank lines, order and other variables are never touched; an inline comment
+  at the end of an updated line (`A=old # note`) is dropped with the old value. `plan` never shows values.
   New values are written as is when they only use `A-Z a-z 0-9 _ . / : @ % + , = -`, otherwise single-quoted;
   values with `'` or a line break are refused. A variable that appears twice is an error: fix it by hand first.
 - `blocks`: `comment` is the marker prefix (default `#`; `;` for ini files, `//` for others). Only the lines between
@@ -371,7 +372,8 @@ blocks:
   regular file, not a symlink. The write keeps its owner, group and mode, is atomic (a copy next to it, then `mv`),
   and fails with `<path> changed after plan read it; run apply again` when someone changed the file in between.
 - In a folder owned by a user (`/home/inre/...`) or inside a `repos` working tree, the file is read and written as
-  that user, and must belong to it. Parents follow the same rules as `files` and `templates`.
+  that user, and must belong to it. Its group must be one of that user's groups (else `has group <g>, and <user> is
+  not in it`), because the copy would lose it. Parents follow the same rules as `files` and `templates`.
 - Inside a `repos` working tree, a file git tracks is refused (`<file> is tracked by repo <path>; change it in the
   repo instead`): editing it would block the repo update.
 - A path can be in `env_files` or `blocks`, not in `files` or `templates` too; one file may have several blocks.
