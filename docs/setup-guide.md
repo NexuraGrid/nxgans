@@ -535,13 +535,15 @@ containers:
 
 | Section | Use it for |
 |---------|------------|
-| `packages` | install or remove packages (apt, dnf, yum only) |
+| `packages` | install or remove packages (apt, dnf, yum, zypper, pacman, apk; winget on Windows) |
 | `groups`, `users` | OS groups, users and memberships |
 | `files` | owner and permissions of existing files; with `state: directory`, creates the directory |
 | `templates` | files built from a template with variables and secrets |
 | `repos` | clone a project from git and keep it at a tag, branch or commit ([step 10](#10-clone-a-project-from-git)) |
 | `sudoers` | sudo rules |
-| `containers`, `compose` | Docker containers and Compose stacks |
+| `containers`, `compose` | Docker containers and Compose stacks; a stack can run from a `repos` checkout and rebuild on new commits ([step 11](#11-deploy-a-compose-project-and-keep-it-up-to-date)) |
+| `env_files`, `blocks` | change only some variables of an existing `.env`, or one marked block of a file like `.htaccess` ([step 11.2](#112-keep-the-servers-env-change-only-what-you-need)) |
+| `commands` | a shell command that runs on change, unless a check passes, or always ([step 11.3](#113-commands-for-what-no-section-covers)) |
 
 Every field is described in the [README](../README.md#desired-state). Run `plan` after each addition.
 
@@ -858,6 +860,109 @@ EOF
   no files outside git except the nxgans templates, no local commits or stashes). Stop the app first.
 - Removing `deploy_key` removes the key from the server. When a server no longer needs the repo, also
   delete its deploy key on GitHub.
+
+## 11. Deploy a compose project and keep it up to date
+
+**Why:** with step 10 the code is on the server. This step builds and runs it with Docker (or Podman), so
+every later deploy is `git push` plus `nxgans apply`: nxgans pulls the new commit, rebuilds the images and
+brings the containers up, and does nothing when nothing changed.
+
+### 11.1 Run the stack from the repo
+
+Point a `compose` entry at the `repos` entry of step 10. `file` is relative to the repo:
+
+```yaml
+compose:
+  - name: my-app                 # the compose project name
+    repo: /home/inre/Documentos/Containers/Proyects/my-app
+    file: docker-compose.yml
+```
+
+> ⚠️ **Already running on the server?** Use the project name it runs with today (`docker compose ls`, column
+> `NAME`). Volumes are named after it (`my-app_db_data`): with another name docker creates new, empty volumes
+> and the app starts without its data (the old volumes are not deleted).
+
+What `plan` shows, and what `apply` does:
+
+| Situation | `plan` | `apply` runs |
+|---|---|---|
+| First time | `create stack from repo ... at <commit>` | `docker compose ... up -d --build` |
+| New commit on `ref` | `rebuild stack: repo ... <old> -> <new>` | fetch, then `up -d --build` |
+| The server's `.env` was edited | `update stack (<path>/.env changed on the host)` | `up -d --build` |
+| A service stopped | `start stopped services <names>` | `up -d` (no rebuild) |
+| Nothing changed | nothing | nothing |
+
+There is no `down` first: only the services whose image or config changed are replaced, once the new image is
+built.
+
+### 11.2 Keep the server's `.env`, change only what you need
+
+Two ways to give the stack its variables:
+
+- **No `env:`** (as above): compose reads the `.env` that is already on the server, next to the compose file.
+  Use it when the server is already configured. Keep that `.env` out of git (`.gitignore`).
+- **`env:` with secrets** (step 8): nxgans writes the values to `/opt/nxgans/compose/<name>/.env` and the
+  server's `.env` is not read.
+
+To add or change one variable of the server's `.env` without touching the rest, use `env_files`:
+
+```yaml
+env_files:
+  - path: /home/inre/Documentos/Containers/Proyects/my-app/.env
+    set:
+      MAIL_HOST: smtp.example.com
+      MAIL_PASSWORD: '{{ secret "my_app.mail_password" }}'
+```
+
+`plan` shows `add MAIL_HOST` or `update MAIL_PASSWORD`, never the values, and then the stack is brought up
+again in the same run. Comments, order and the other variables stay as they are. For files that are not
+`KEY=value` (an Apache `.htaccess`), `blocks` keeps a block between `# BEGIN nxgans <name>` and
+`# END nxgans <name>` and leaves the rest. Both only edit files that already exist (README, "Editing existing
+files").
+
+> 💡 Check the `.env` is not readable by everyone: `ssh myserver stat -c '%a' <path>` should print `600` or
+> `640`. nxgans keeps whatever mode the file has.
+
+### 11.3 Commands for what no section covers
+
+A migration, a cache clear, a script of the project. Each command must say **when** it runs:
+
+```yaml
+commands:
+  - name: clear-cache
+    run: docker compose -p my-app exec -T app php artisan cache:clear
+    dir: /home/inre/Documentos/Containers/Proyects/my-app
+    on_change:                     # only when the stack changed in this run
+      - compose[my-app]
+```
+
+- `on_change`: the IDs exactly as `plan` prints them, written as a block list (`[compose[my-app]]` is not
+  valid YAML).
+- `unless: <check>`: runs only while the check fails; it also runs during `plan`, so it must only read.
+- `always: true`: every apply, and `plan` says `run (always)`.
+
+### 11.4 Every deploy
+
+```sh
+git push                                      # in the app's repo, to the ref the state follows
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass
+nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass
+```
+
+**Check it on the server:**
+
+```sh
+ssh myserver sh -s <<'EOF'
+docker compose ls                                     # the project is running
+docker ps --filter label=com.docker.compose.project=my-app --format '{{.Names}} {{.Status}}'
+EOF
+```
+
+> ⚠️ Do not `git pull` by hand on the server: nxgans checks the tree out at the commit of `ref`. Edits to
+> tracked files make the next update stop with `modified on the host: <files>`.
+
+Services that run once and exit (a `migrate` job) are reported as stopped on every `plan`; applying that only
+runs `up -d`. This is a known limit.
 
 ---
 
