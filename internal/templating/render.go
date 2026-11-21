@@ -35,6 +35,31 @@ type Data struct {
 // A missing variable or secret fails the render instead of producing an
 // empty value.
 func Render(ctx context.Context, name string, src []byte, vars map[string]string, host Host, secrets ports.Secrets) ([]byte, error) {
+	tpl, err := parse(ctx, name, src, secrets)
+	if err != nil {
+		return nil, err
+	}
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	if host.Vars == nil {
+		host.Vars = map[string]string{}
+	}
+	var buf bytes.Buffer
+	if err := tpl.Execute(&buf, Data{Vars: vars, Host: host}); err != nil {
+		return nil, fmt.Errorf("template %s: %w", name, err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Check parses src without rendering it, so a syntax error is reported
+// before any host is known.
+func Check(name string, src []byte) error {
+	_, err := parse(context.Background(), name, src, nil)
+	return err
+}
+
+func parse(ctx context.Context, name string, src []byte, secrets ports.Secrets) (*template.Template, error) {
 	funcs := template.FuncMap{
 		"secret": func(key string) (string, error) {
 			if secrets == nil {
@@ -55,15 +80,5 @@ func Render(ctx context.Context, name string, src []byte, vars map[string]string
 	if err != nil {
 		return nil, fmt.Errorf("template %s: %w", name, err)
 	}
-	if vars == nil {
-		vars = map[string]string{}
-	}
-	if host.Vars == nil {
-		host.Vars = map[string]string{}
-	}
-	var buf bytes.Buffer
-	if err := tpl.Execute(&buf, Data{Vars: vars, Host: host}); err != nil {
-		return nil, fmt.Errorf("template %s: %w", name, err)
-	}
-	return buf.Bytes(), nil
+	return tpl, nil
 }

@@ -1,4 +1,4 @@
-# Handoff (2026-11-17, second session; updated after #37)
+# Handoff (2026-11-17, second session; updated after #40)
 
 Where the work stands, what is waiting, and how to test Windows support from a WSL machine against its own
 Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
@@ -14,6 +14,8 @@ Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
 | #35 | `files` and `templates` on Windows (owner by SID, inherited permissions, link guards); real host with both default shells; verifier PASS (`odd/tasks/nxgans-windows-files.md`) |
 | #36 | This handoff |
 | #37 | `files` and `templates` below a folder owned by one regular user (for example `/home/<user>/Documentos/.env`) are written as that user with `runuser` instead of being refused. A 775 folder (Ubuntu's SSH umask 0002) is accepted only when its group is the user's own private group: primary group, the only group with its gid, no members, no other account's primary group. Tested on Ubuntu containers and on sshhouse; verifier PASS after three private-group fixes (`odd/tasks/nxgans-user-owned-paths.md`) |
+| #38 | Roadmap and handoff updated for #37 |
+| #40 | Per-host values in the state: any state value with `{{` is rendered per host, so one state serves several servers with different values. `{{ secret }}` only in `containers`/`compose` env values (0600 file); elsewhere it fails with `secrets are only allowed in env values`. A literal `{{` in a state value now needs `{{"{{"}}`. Verifier: no secret leak; one blocker (templated `src`/compose `file` broke `CheckState`) fixed and rechecked. Docs: README and `docs/setup-guide.md` step 8.4 |
 
 Nothing is waiting: no PRs are open.
 
@@ -29,6 +31,9 @@ Nothing is waiting: no PRs are open.
 5. Advisories from #37: `plan` does not say which user writes a file; below a root-owned subfolder inside a
    user's folder, `plan` says "create" and `apply` fails safely (`Permission denied`); a parent that is a symlink
    is reported as "writable by group/everyone".
+6. Advisories from #40: `CheckState` does not catch `{{ secret }}` outside env (it fails later, at render, still
+   before connecting); the `nxgans.spec` label hashes env values, so a weak secret could be brute-forced (HMAC item
+   in `ROADMAP.md`).
 
 ## Testing Windows from WSL against the same PC
 

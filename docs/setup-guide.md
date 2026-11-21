@@ -577,6 +577,71 @@ nxgans secrets edit prod.secrets.yaml.age     # opens $EDITOR, re-encrypts on sa
 
 Public keys are safe to share. Never send `age.key` or a password through chat.
 
+### 8.4 The same service on several servers, with different values
+
+**Why:** three servers run the same service, but each needs its own image tag, port and database password.
+Copying the state once per server means every shared change has to be made three times, and the copies
+drift apart. Instead, write the service **once** and keep only the differences next to each host.
+
+| What | Where it lives | Example |
+|------|----------------|---------|
+| The service itself | `state.yaml`, once | `image: "ghcr.io/org/api:{{ .Host.Vars.api_tag }}"` |
+| Plain values that differ | `vars` of each host in `inventory.yaml` | `vars: {api_tag: "1.4.0", port: "9090"}` |
+| Plain values shared by all | `defaults.vars` or a group's `vars` | `vars: {env: prod}` |
+| Secrets that differ | the secrets file, one key per host name | `web2: {db: {password: "..."}}` |
+
+**Do it.** `state.yaml`:
+
+```yaml
+containers:
+  - name: api
+    image: "ghcr.io/org/api:{{ .Host.Vars.api_tag }}"
+    ports: ["{{ .Host.Vars.port }}:8080"]
+    env:
+      APP_ENV: "{{ .Host.Vars.env }}"
+      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+```
+
+`inventory.yaml`:
+
+```yaml
+defaults:
+  vars: {env: prod}
+hosts:
+  - {name: web1, address: 10.0.0.5, vars: {api_tag: "1.4.0", port: "8080"}}
+  - {name: web2, address: 10.0.0.6, vars: {api_tag: "1.4.0", port: "9090"}}
+  - {name: web3, address: 10.0.0.7, vars: {api_tag: "1.5.0", port: "8080"}}
+```
+
+Secrets (`nxgans secrets edit prod.secrets.yaml.age`):
+
+```yaml
+web1: {db: {password: "aaa"}}
+web2: {db: {password: "bbb"}}
+web3: {db: {password: "ccc"}}
+```
+
+One `apply` updates the three servers, each with its own values. To answer "which value goes to which
+server?", read that host's line in the inventory and its key in the secrets file. `plan` does not print
+secrets on purpose.
+
+**Check it:**
+
+```sh
+nxgans plan -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age
+```
+
+Every host must reach its plan. A host that is missing a value stops the run before any server is touched.
+
+**If it fails:**
+
+| You see | Meaning | Fix |
+|---------|---------|-----|
+| `host web2: ... template containers[0].image: ... map has no entry for key "api_tag"` | `web2` has no `api_tag` | add it to that host, or to `defaults.vars` if it is the same everywhere |
+| `host web3: ... secret not found` | no `web3.db.password` in the secrets file | add the key with `nxgans secrets edit` |
+| `secrets are only allowed in env values` | `{{ secret }}` used outside `env` | move the secret to `env` (it travels as a private file), or to a template |
+| a value with `{{` that should stay literal is rendered | `{{` always starts a template in the state | write it as `'{{"{{"}}...'` |
+
 ## 9. Run it
 
 **Why:** this is the cycle you will repeat every time you change something: look, apply, confirm.
