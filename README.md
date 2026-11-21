@@ -394,8 +394,13 @@ compose:
   when `ref` moved. Commands: `docker compose -p notes -f /srv/notes/docker-compose.yml --env-file /opt/nxgans/compose/notes/.env up -d --build --remove-orphans`.
 - Only the services whose image or config changed are recreated: there is no `down` first, so the app is only
   replaced once the new image is built. Starting a stopped service does not rebuild.
-- `env` goes to `/opt/nxgans/compose/<name>/.env` (outside the tree, mode `0600`) and is passed with `--env-file`,
-  so a `.env` in the repo is not read. Without `env` the file is empty.
+- With `env`, the values go to `/opt/nxgans/compose/<name>/.env` (outside the tree, mode `0600`) and are passed
+  with `--env-file`, so a `.env` in the repo is not read.
+- Without `env` (or with `env: {}`), nxgans never writes an env file: compose reads the `.env` already on the host,
+  next to the compose file (`<repo>/<dir of file>/.env`), as it does when run by hand. Use it for servers whose
+  `.env` is already configured. nxgans records a hash of that file (never its values), so editing it on the host
+  shows `update stack (<path>/.env changed on the host)` on the next `plan`. Keep that `.env` out of git
+  (`.gitignore`): a tracked file edited on the host blocks the repo update.
 - The commit is resolved like `repos` resolves it. When it cannot be known yet (git or the deploy key is installed
   later in the same run), `plan` shows `rebuild stack (after the repo <path> is updated)`.
 - `state: absent` runs `down` with the repo's file, so the repo must still be there: remove the stack in one `apply`,

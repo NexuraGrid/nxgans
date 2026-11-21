@@ -133,18 +133,6 @@ func TestComposeFromRepoUnknownCommitIsRebuiltAfterTheRepo(t *testing.T) {
 	}
 }
 
-func TestComposeFromRepoWithoutEnvWritesAnEmptyEnvFile(t *testing.T) {
-	stack := repoStack
-	stack.Env = nil
-	fake := repoStackHost(ports.Output{ExitCode: 3}, shaA)
-
-	changes, _ := stack.Plan(context.Background(), fake)
-
-	if len(changes) != 1 || len(changes[0].Uploads) != 1 || len(changes[0].Uploads[0].Content) != 0 {
-		t.Fatalf("got %+v", changes)
-	}
-}
-
 func TestComposeFromRepoAbsentIsBroughtDown(t *testing.T) {
 	stack := repoStack
 	stack.State = modules.StateAbsent

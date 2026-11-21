@@ -58,3 +58,14 @@ func TestCheckStateComposeFromRepoDoesNotReadALocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadStateComposeFromRepoWithoutEnv(t *testing.T) {
+	body := strings.Replace(repoStackState, "    env: {POSTGRES_PASSWORD: s3cret}\n", "", 1)
+	res, err := nxyaml.LoadState(write(t, body), nil, templating.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := res[len(res)-1].(modules.ComposeStack); s.Repo == nil || len(s.Env) != 0 {
+		t.Fatalf("got %+v", s)
+	}
+}
