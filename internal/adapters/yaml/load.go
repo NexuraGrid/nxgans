@@ -33,6 +33,8 @@ type Host struct {
 	ProxyCommand   string            `yaml:"proxy_command"`
 	Jump           string            `yaml:"jump"`
 	OS             string            `yaml:"os"` // OSLinux (default) or OSWindows
+	// ContainerRuntime runs containers and compose stacks: docker (default), podman or nerdctl.
+	ContainerRuntime string `yaml:"container_runtime"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
@@ -40,15 +42,16 @@ type Host struct {
 }
 
 type hostDefaults struct {
-	Port           int               `yaml:"port"`
-	User           string            `yaml:"user"`
-	KeyFile        string            `yaml:"key"`
-	KnownHostsFile string            `yaml:"known_hosts"`
-	Become         *bool             `yaml:"become"`
-	Vars           map[string]string `yaml:"vars"`
-	ProxyCommand   *string           `yaml:"proxy_command"`
-	Jump           *string           `yaml:"jump"`
-	OS             string            `yaml:"os"`
+	Port             int               `yaml:"port"`
+	User             string            `yaml:"user"`
+	KeyFile          string            `yaml:"key"`
+	KnownHostsFile   string            `yaml:"known_hosts"`
+	Become           *bool             `yaml:"become"`
+	Vars             map[string]string `yaml:"vars"`
+	ProxyCommand     *string           `yaml:"proxy_command"`
+	Jump             *string           `yaml:"jump"`
+	OS               string            `yaml:"os"`
+	ContainerRuntime string            `yaml:"container_runtime"`
 }
 
 type inventoryFile struct {
@@ -57,18 +60,19 @@ type inventoryFile struct {
 		Vars map[string]string `yaml:"vars"`
 	} `yaml:"groups"`
 	Hosts []struct {
-		Name           string            `yaml:"name"`
-		Address        string            `yaml:"address"`
-		Port           int               `yaml:"port"`
-		User           string            `yaml:"user"`
-		KeyFile        string            `yaml:"key"`
-		KnownHostsFile string            `yaml:"known_hosts"`
-		Become         *bool             `yaml:"become"`
-		Vars           map[string]string `yaml:"vars"`
-		Groups         []string          `yaml:"groups"`
-		ProxyCommand   *string           `yaml:"proxy_command"`
-		Jump           *string           `yaml:"jump"`
-		OS             string            `yaml:"os"`
+		Name             string            `yaml:"name"`
+		Address          string            `yaml:"address"`
+		Port             int               `yaml:"port"`
+		User             string            `yaml:"user"`
+		KeyFile          string            `yaml:"key"`
+		KnownHostsFile   string            `yaml:"known_hosts"`
+		Become           *bool             `yaml:"become"`
+		Vars             map[string]string `yaml:"vars"`
+		Groups           []string          `yaml:"groups"`
+		ProxyCommand     *string           `yaml:"proxy_command"`
+		Jump             *string           `yaml:"jump"`
+		OS               string            `yaml:"os"`
+		ContainerRuntime string            `yaml:"container_runtime"`
 	} `yaml:"hosts"`
 }
 
@@ -102,11 +106,15 @@ func LoadInventory(path string) ([]Host, error) {
 		if hostOS != OSLinux && hostOS != OSWindows {
 			return nil, fmt.Errorf("%s: host %s: os must be linux or windows, got %q", path, h.Name, hostOS)
 		}
+		runtime := firstStr(h.ContainerRuntime, d.ContainerRuntime, modules.RuntimeDocker)
+		if !modules.ValidRuntime(runtime) {
+			return nil, fmt.Errorf("%s: host %s: container_runtime must be docker, podman or nerdctl, got %q", path, h.Name, runtime)
+		}
 		defaultUser := "root"
 		if hostOS == OSWindows {
 			defaultUser = "Administrator"
 		}
-		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22), OS: hostOS,
+		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22), OS: hostOS, ContainerRuntime: runtime,
 			User: firstStr(h.User, d.User, defaultUser), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
 			KnownHostsFile: expand(firstStr(h.KnownHostsFile, d.KnownHostsFile, "~/.ssh/known_hosts"))}
 		out.Vars = map[string]string{}
@@ -382,10 +390,10 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	for _, c := range f.Containers {
 		containers = append(containers, modules.Container{Name: c.Name, State: c.State, Image: c.Image, Restart: c.Restart,
-			Ports: c.Ports, Volumes: c.Volumes, Env: c.Env, Command: c.Command})
+			Ports: c.Ports, Volumes: c.Volumes, Env: c.Env, Command: c.Command, Runtime: host.ContainerRuntime})
 	}
 	for _, s := range f.Compose {
-		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env}
+		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime}
 		if s.State != modules.StateAbsent {
 			if s.File == "" {
 				return nil, fmt.Errorf("%s: compose stack %q needs file", path, s.Name)

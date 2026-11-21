@@ -406,6 +406,10 @@ defaults.vars  →  each group's vars (in the order the host lists them)  →  h
 
 So with the example above, `web1` sees `env=prod`, `force_https=true`, `server_name=web1.example.com`.
 
+**Containers with Podman or containerd?** `containers` and `compose` use Docker unless the host says otherwise.
+Add `container_runtime: podman` or `container_runtime: nerdctl` (containerd through nerdctl) to the host, or to
+`defaults` for every host. The state stays the same; see "Docker" in the README for what each runtime needs.
+
 ## 7. Write the desired state
 
 **Why:** the state says **what** must exist on the server. nxgans compares it with the server and changes
