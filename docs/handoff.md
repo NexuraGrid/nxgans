@@ -37,7 +37,7 @@ Nothing is waiting: no PRs are open.
 7. "Repository-backed Compose deployments" is implemented as `compose[].repo` (README "Stacks built from a repo").
    The three concerns: running as root is documented (protect the branch or pin a ref); `plan` resolves the repo's
    ref itself, so it shows the rebuild before the repo update; the `.env` lives outside the tree and is passed with
-   `--env-file`. Next: a `commands:` section with `unless`/`on_change` guards, and one-shot services marked as such.
+   `--env-file`. `commands:` (with `unless`/`on_change`/`always`) followed. Next: mark one-shot compose services so `plan` stops reporting them as stopped.
 8. Advisories from #40: `CheckState` does not catch `{{ secret }}` outside env (it fails later, at render, still
    before connecting); the `nxgans.spec` label hashes env values, so a weak secret could be brute-forced (HMAC item
    in `ROADMAP.md`).

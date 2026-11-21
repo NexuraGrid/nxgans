@@ -20,8 +20,11 @@ func Plan(ctx context.Context, host string, t ports.Transport, resources []ports
 // not nil, as soon as that resource is done.
 func PlanNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
+	changed := map[string]bool{}
 	for _, r := range resources {
+		r = fire(r, changed)
 		changes, err := r.Plan(ctx, t)
+		changed[r.ID()] = err == nil && len(changes) > 0
 		rr := domain.ResourceReport{Resource: r.ID(), Changes: changes, Err: err}
 		rep.Resources = append(rep.Resources, rr)
 		if notify != nil {
@@ -43,19 +46,38 @@ func Apply(ctx context.Context, host string, t ports.Transport, resources []port
 // not nil, as soon as that resource is done.
 func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
+	changed := map[string]bool{}
 	for _, r := range resources {
+		r = fire(r, changed)
 		rr := domain.ResourceReport{Resource: r.ID()}
 		rr.Changes, rr.Err = r.Plan(ctx, t)
 		if rr.Err == nil && len(rr.Changes) > 0 {
 			rr.Err = applyChanges(ctx, t, rr.Changes)
 			rr.Applied = rr.Err == nil
 		}
+		changed[r.ID()] = rr.Applied
 		rep.Resources = append(rep.Resources, rr)
 		if notify != nil {
 			notify(rr)
 		}
 	}
 	return rep
+}
+
+// fire tells a Triggered resource which of its triggers changed earlier in
+// the run; other resources are returned as they are.
+func fire(r ports.Resource, changed map[string]bool) ports.Resource {
+	tr, ok := r.(ports.Triggered)
+	if !ok {
+		return r
+	}
+	var ids []string
+	for _, id := range tr.Triggers() {
+		if changed[id] {
+			ids = append(ids, id)
+		}
+	}
+	return tr.Fired(ids)
 }
 
 // upload writes u atomically: a temporary file next to the target, created

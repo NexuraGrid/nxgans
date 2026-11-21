@@ -192,6 +192,7 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
 | `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`: below a folder owned by a regular user (for example `/home/inre/Documentos/.env`) the file is inspected and written as that user, owned by it, with the same `owner`/`group` limits. A path can be managed by `files` or `templates`, not both. When its directory is missing but a `files` entry with `state: directory` creates exactly that directory, `plan` shows the template as "(after its directory is created)" instead of failing; `apply` creates the directory first. A `path` inside a `repos` working tree (the deepest one) is written as that repo's `owner` instead (with `runuser`): `owner` must be empty or that user, `group` a group it belongs to, only the directories above the repo are checked, with the `repos` rule (owned by root or by the repo `owner`), and a path inside `.git` is an error. The repo lists these files in `.git/info/exclude` (a `# BEGIN nxgans templates` block, other lines are kept), so git ignores them; a file the repo tracks is an error in `plan`, and `apply` refuses to check out a `ref` that tracks one. `files` inside a repo are still refused. |
+| `commands` | `name`, `run`, `dir`, `user`, `unless`, `on_change`, `always` | Runs a shell command only when needed: after a resource of the same run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`). See [Commands](#commands). |
 | `env_files` | `path`, `set` | Sets only the listed variables of a dotenv file that already exists (an app's `.env`); every other line is kept. See [Editing existing files](#editing-existing-files). |
 | `blocks` | `path`, `name`, `content`, `comment`, `position` | Keeps `content` between `# BEGIN nxgans <name>` and `# END nxgans <name>` in a file that already exists (an `.htaccess`); the rest of the file is kept. See [Editing existing files](#editing-existing-files). |
 | `containers` | `name`, `state`, `image`, `restart`, `ports`, `volumes`, `env`, `command` | Like a declarative `docker run`. Recreated when any field changes, started when stopped. |
@@ -381,6 +382,48 @@ blocks:
 - A compose stack that reads the host `.env` (repo stack without `env`) notices the edit and is applied again in
   the same run.
 
+### Commands
+
+For what no section covers (migrations, cache clears, a project's own script). Each command must say **when**
+it runs, so `plan` keeps showing only what will really happen:
+
+```yaml
+commands:
+  - name: migrate
+    run: docker compose -p nxgnotes exec -T app node dist-server/migrate.js
+    dir: /home/inre/Documentos/Containers/Proyects/nxgnotes
+    on_change:                       # IDs exactly as plan prints them
+      - compose[nxgnotes]
+  - name: seed
+    run: ./scripts/seed.sh && touch .seeded
+    dir: /srv/shop
+    user: deploy                     # runuser; needs become
+    unless: test -f .seeded          # skipped while this succeeds
+  - name: warm-cache
+    run: curl -fsS http://127.0.0.1:3000/ >/dev/null
+    always: true                     # every apply, shown as "run (always)"
+```
+
+| Field | Runs when | `plan` shows |
+|---|---|---|
+| `on_change` | one of these resources changed earlier in the same run (in `plan`: has pending changes; in `apply`: was applied) | `run (compose[nxgnotes] changed)` |
+| `unless` | the check exits non-zero | `run (unless check failed)` |
+| both | a resource changed **and** the check fails | `run (<id> changed)` |
+| `always: true` | every apply | `run (always)` |
+
+- A command with none of them is an error (`needs unless, on_change or always: true`); `always` cannot be mixed
+  with the others.
+- `on_change` takes resource IDs as `plan` prints them (`repo[/srv/app]`, `compose[shop]`, `env-file[/srv/app/.env]`,
+  `template[/etc/app.conf]`, `command[other]`). An unknown ID, or one that runs later, is an error. In YAML write it
+  as a block list or quoted (`["compose[shop]"]`): `[compose[shop]]` is not valid YAML.
+- `run` and `unless` go through `sh` (not the login shell), in `dir`, as `user` when set. `unless` also runs during
+  `plan`, so it must only read.
+- A failing command is reported like any failed resource; the next resources still run. A command whose
+  `on_change` resource failed does not run.
+- `run` and `unless` appear in commands and `plan -v`: `{{ secret }}` is refused there. Read secrets from a file
+  the state manages (`templates`, `env_files`) instead.
+- Commands run after everything else (before groups are removed), in file order; one may react to an earlier one.
+
 ### Docker
 
 `containers` and `compose` run with the host's `container_runtime` (in `defaults` or per host): `docker`
@@ -463,7 +506,7 @@ compose:
 Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
 runtime's containers keep running until you remove them.
 
-Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, env files and blocks, sudo rules, containers, compose stacks, groups to remove.
+Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, env files and blocks, sudo rules, containers, compose stacks, commands, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
 a change that `apply` will find already done (for example a membership added by `useradd -G`).
 
