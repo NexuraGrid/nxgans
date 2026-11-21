@@ -193,7 +193,7 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 
 | `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`: below a folder owned by a regular user (for example `/home/inre/Documentos/.env`) the file is inspected and written as that user, owned by it, with the same `owner`/`group` limits. A path can be managed by `files` or `templates`, not both. When its directory is missing but a `files` entry with `state: directory` creates exactly that directory, `plan` shows the template as "(after its directory is created)" instead of failing; `apply` creates the directory first. A `path` inside a `repos` working tree (the deepest one) is written as that repo's `owner` instead (with `runuser`): `owner` must be empty or that user, `group` a group it belongs to, only the directories above the repo are checked, with the `repos` rule (owned by root or by the repo `owner`), and a path inside `.git` is an error. The repo lists these files in `.git/info/exclude` (a `# BEGIN nxgans templates` block, other lines are kept), so git ignores them; a file the repo tracks is an error in `plan`, and `apply` refuses to check out a `ref` that tracks one. `files` inside a repo are still refused. |
 | `containers` | `name`, `state`, `image`, `restart`, `ports`, `volumes`, `env`, `command` | Like a declarative `docker run`. Recreated when any field changes, started when stopped. |
-| `compose` | `name`, `state`, `file`, `env` | Uploads `file` (relative to the state file) to `/opt/nxgans/compose/<name>/compose.yaml` and runs `docker compose up -d`. `env` becomes the `.env` used for `${VAR}` interpolation. Re-applied when the file or env changes; stopped services are started. `absent` runs `down` and removes the directory. |
+| `compose` | `name`, `state`, `file`, `env`, `repo` | Uploads `file` (relative to the state file) to `/opt/nxgans/compose/<name>/compose.yaml` and runs `docker compose up -d`. `env` becomes the `.env` used for `${VAR}` interpolation. Re-applied when the file or env changes; stopped services are started. `absent` runs `down` and removes the directory. With `repo` (the `path` of a `repos` entry) the stack runs from `file` inside that working tree instead, so build contexts work, and it is rebuilt (`up -d --build`) whenever the repo moves to another commit; see [Stacks built from a repo](#stacks-built-from-a-repo). |
 
 `state` is `present` (default) or `absent`. Two entries for the same package, user, group, file path or sudo rule are rejected.
 
@@ -364,9 +364,44 @@ compose:
   Values ending with `\` or containing `\'` cannot be represented and are rejected.
 - `compose` with `state: absent` deletes `/opt/nxgans/compose/<name>/`, **including data in relative bind mounts**
   (`./data:/var/lib/postgresql/data`). Use named volumes or absolute paths for data you want to keep.
-- Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied yet.
+- Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied.
+  For those, run the stack from a repo (below).
 - Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
 - The runtime must already be installed (the `packages` section can do it, e.g. `docker.io` or `podman`).
+
+#### Stacks built from a repo
+
+A stack can run from the compose file of a `repos` working tree, so `build: context: .` and other relative paths
+resolve in the tree. Each `apply` then keeps the code and the containers in step: `repos` moves the tree to the
+newest commit of `ref`, and the stack is rebuilt from it.
+
+```yaml
+repos:
+  - path: /srv/notes
+    url: git@github.com:acme/notes.git
+    ref: main
+    owner: inre
+    deploy_key: notes_deploy_key
+compose:
+  - name: notes
+    repo: /srv/notes                # the path of a repos entry
+    file: docker-compose.yml        # relative to the repo
+    env:
+      POSTGRES_PASSWORD: '{{ secret "notes_postgres_password" }}'
+```
+
+- `plan` shows `create stack from repo /srv/notes at <commit>`, then `rebuild stack: repo /srv/notes <old> -> <new>`
+  when `ref` moved. Commands: `docker compose -p notes -f /srv/notes/docker-compose.yml --env-file /opt/nxgans/compose/notes/.env up -d --build --remove-orphans`.
+- Only the services whose image or config changed are recreated: there is no `down` first, so the app is only
+  replaced once the new image is built. Starting a stopped service does not rebuild.
+- `env` goes to `/opt/nxgans/compose/<name>/.env` (outside the tree, mode `0600`) and is passed with `--env-file`,
+  so a `.env` in the repo is not read. Without `env` the file is empty.
+- The commit is resolved like `repos` resolves it. When it cannot be known yet (git or the deploy key is installed
+  later in the same run), `plan` shows `rebuild stack (after the repo <path> is updated)`.
+- `state: absent` runs `down` with the repo's file, so the repo must still be there: remove the stack in one `apply`,
+  then the repo. A stack whose repo has `state: absent` is an error.
+- The compose file runs with the runtime's privileges (root for docker): whoever can push to `ref` controls the host.
+  Protect that branch, or pin a tag or a commit.
 
 | Runtime | Containers | Compose stacks | Limits |
 |---------|------------|----------------|--------|

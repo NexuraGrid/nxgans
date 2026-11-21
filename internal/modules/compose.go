@@ -25,12 +25,20 @@ var composeProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // "docker compose up -d" (or podman's or nerdctl's compose). The hash of the desired files is stored in
 // .nxgans-spec after a successful up, so a change to either file re-applies
 // the stack. Both files travel over stdin with mode 0600.
+//
+// With Repo set, the stack runs from File inside that repo's working tree
+// instead, so relative paths in it (build contexts, configs) resolve in the
+// tree. Only the .env is uploaded, and passed with --env-file. .nxgans-spec
+// also records the commit the stack was built from: when the repo's ref
+// moves to another commit, the stack is rebuilt with "up -d --build".
 type ComposeStack struct {
 	Name    string
 	State   string
-	Compose []byte            // compose.yaml content
+	Compose []byte            // compose.yaml content (without Repo)
 	Env     map[string]string // written to .env next to compose.yaml
 	Runtime string            // docker (default), podman or nerdctl
+	Repo    *Repo             // run from a repo's working tree instead of an uploaded file
+	File    string            // compose file relative to Repo.Path
 }
 
 func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
@@ -44,14 +52,20 @@ func (s ComposeStack) compose() string {
 		// prints a banner on stderr unless told not to.
 		cli = "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
 	}
+	if s.Repo != nil {
+		return cli + " compose -p " + q(s.Name) + " -f " + q(path.Join(s.Repo.Path, s.File)) + " --env-file " + q(s.file(".env"))
+	}
 	return cli + " compose -p " + q(s.Name) + " -f " + q(s.file("compose.yaml"))
 }
 
 // up brings the stack up. nerdctl compose logs every "nerdctl run" line,
 // env values included, on stderr, and a failed command's stderr ends up in
 // the error nxgans prints, so its output is dropped there.
-func (s ComposeStack) up() string {
+func (s ComposeStack) up(build bool) string {
 	up := s.compose() + " up -d --remove-orphans"
+	if build {
+		up = s.compose() + " up -d --build --remove-orphans"
+	}
 	if runtimeCLI(s.Runtime) == RuntimeNerdctl {
 		up += " 2>/dev/null || { echo 'compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)' >&2; exit 1; }"
 	}
@@ -69,8 +83,17 @@ func (s ComposeStack) runningServices() string {
 	return s.compose() + " ps --services --status running"
 }
 
-// SpecHash identifies the desired compose file and env.
+// SpecHash identifies the desired compose file and env. For a repo stack it
+// covers the repo path, the file and the env; the commit is stored next to it.
 func (s ComposeStack) SpecHash() string {
+	if s.Repo != nil {
+		b, _ := json.Marshal(struct {
+			Repo, File string
+			Env        map[string]string
+		}{s.Repo.Path, s.File, s.Env})
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:8])
+	}
 	b, _ := json.Marshal(struct {
 		Compose []byte
 		Env     map[string]string
@@ -90,7 +113,10 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 		return nil, err
 	}
 	exists := out.ExitCode == 0
-	up := s.up()
+	if s.Repo != nil {
+		return s.planRepo(ctx, t, state, exists, strings.TrimSpace(out.Stdout))
+	}
+	up := s.up(false)
 
 	switch {
 	case state == StateAbsent && exists:
@@ -113,6 +139,51 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 	}
 	ch.Commands = append(ch.Commands, up, "printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec")))
 	return []domain.Change{ch}, nil
+}
+
+// planRepo plans a stack that runs from a repo's working tree. The desired
+// commit is resolved like the repo resolves it; when it cannot be known yet
+// (git or the deploy key is installed later in the run), the stack is rebuilt
+// after the repo is updated.
+func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state string, exists bool, stored string) ([]domain.Change, error) {
+	d := q(s.dir())
+	if state == StateAbsent {
+		if !exists {
+			return nil, nil
+		}
+		return []domain.Change{{Resource: s.ID(), Summary: "bring down and remove stack", Commands: []string{s.compose() + " down --remove-orphans", "rm -rf -- " + d}}}, nil
+	}
+	_, sha, err := s.Repo.resolve(ctx, t)
+	unknown := err == errKeyPending || err == errGitMissing
+	if err != nil && !unknown {
+		return nil, err
+	}
+	hash, commit, _ := strings.Cut(stored, " ")
+	var summary string
+	switch {
+	case !exists && unknown:
+		summary = "create stack (after the repo " + s.Repo.Path + " is updated)"
+	case !exists:
+		summary = "create stack from repo " + s.Repo.Path + " at " + short(sha)
+	case hash != s.SpecHash():
+		summary = "update stack (compose file or env changed)"
+	case unknown:
+		summary = "rebuild stack (after the repo " + s.Repo.Path + " is updated)"
+	case commit != sha:
+		summary = "rebuild stack: repo " + s.Repo.Path + " " + short(commit) + " -> " + short(sha)
+	default:
+		return s.planStopped(ctx, t, s.up(false))
+	}
+	// The commit is read after the build, as the repo owner (git refuses a
+	// tree owned by another user).
+	record := "c=$(" + s.Repo.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ") && printf '%s %s' " +
+		q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
+	return []domain.Change{{
+		Resource: s.ID(),
+		Summary:  summary,
+		Uploads:  []domain.Upload{{Path: s.file(".env"), Content: renderComposeEnv(s.Env), Mode: 0o600}},
+		Commands: []string{s.up(true), record},
+	}}, nil
 }
 
 // planStopped returns an "up" change when a service of the stack is not running.
@@ -143,11 +214,16 @@ func (s ComposeStack) validate() (string, error) {
 	if !composeProject.MatchString(s.Name) {
 		return "", fmt.Errorf("invalid compose stack name %q (lowercase letters, digits, _ and -)", s.Name)
 	}
+	// A repo stack needs its file to come down too.
+	if s.Repo != nil && (s.File == "" || path.IsAbs(s.File) || path.Clean(s.File) != s.File || s.File == "." ||
+		s.File == ".." || strings.HasPrefix(s.File, "../") || strings.ContainsAny(s.File, "\n\x00")) {
+		return "", fmt.Errorf("%s: file must be a canonical path inside the repo %s (got %q)", s.ID(), s.Repo.Path, s.File)
+	}
 	state, err := validState(s.State)
 	if err != nil || state == StateAbsent {
 		return state, err
 	}
-	if len(s.Compose) == 0 {
+	if s.Repo == nil && len(s.Compose) == 0 {
 		return "", fmt.Errorf("%s: compose file is empty or missing", s.ID())
 	}
 	if err := validEnv(s.ID(), s.Env); err != nil {
