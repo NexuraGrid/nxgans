@@ -34,9 +34,10 @@ Nothing is waiting: no PRs are open.
 6. Container runtime (`container_runtime: docker|podman|nerdctl`): checked end-to-end on Podman 6.2 (both compose
    providers) and nerdctl 2.4.2; advisories: `nerdctl compose down`/`config` keep their stderr (no env values seen),
    and `podman-compose` does not remove orphans (documented, not verified).
-7. A teammate's proposal, "Repository-backed Compose deployments", was reviewed but not added to `ROADMAP.md`. Its
-   claims hold; before designing it, add: repo-supplied compose runs as root (a push to the app repo can mount `/`),
-   `plan` cannot see the new checkout before the repo update, and the default `.env` lookup moves into the repo dir.
+7. "Repository-backed Compose deployments" is implemented as `compose[].repo` (README "Stacks built from a repo").
+   The three concerns: running as root is documented (protect the branch or pin a ref); `plan` resolves the repo's
+   ref itself, so it shows the rebuild before the repo update; the `.env` lives outside the tree and is passed with
+   `--env-file`. Next: a `commands:` section with `unless`/`on_change` guards, and one-shot services marked as such.
 8. Advisories from #40: `CheckState` does not catch `{{ secret }}` outside env (it fails later, at render, still
    before connecting); the `nxgans.spec` label hashes env values, so a weak secret could be brute-forced (HMAC item
    in `ROADMAP.md`).
