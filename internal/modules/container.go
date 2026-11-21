@@ -29,7 +29,8 @@ var (
 	restartPolicy = regexp.MustCompile(`^(no|always|unless-stopped|on-failure(:\d{1,3})?)$`)
 )
 
-// Container manages one container, like a declarative "docker run".
+// Container manages one container, like a declarative "docker run", with the
+// host's runtime CLI (docker, podman or nerdctl).
 //
 // The desired spec is hashed into the nxgans.spec label: when the hash differs
 // the container is recreated, so nxgans never needs to read the current
@@ -45,6 +46,7 @@ type Container struct {
 	Volumes []string          // "/host/path:/container/path[:ro|rw]" or "volume:/path"
 	Env     map[string]string // container environment variables
 	Command []string          // optional command and arguments
+	Runtime string            // docker (default), podman or nerdctl
 }
 
 func (c Container) ID() string { return "container[" + c.Name + "]" }
@@ -68,15 +70,17 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 		return nil, err
 	}
 	// The name filter is a regular expression: escape dots so "a.b" cannot match "axb".
-	out, err := run(ctx, t, "docker container ls -a --filter "+q("name=^/"+regexp.QuoteMeta(c.Name)+"$")+` --format '{{.Label "nxgans.spec"}}|{{.State}}'`)
+	out, err := run(ctx, t, listContainer(c.Runtime, c.Name))
 	if err != nil {
 		return nil, err
 	}
 	line := strings.TrimSpace(out.Stdout)
 	exists := line != ""
 	hash, status, _ := strings.Cut(line, "|")
+	status = containerState(c.Runtime, status)
+	cli := runtimeCLI(c.Runtime)
 
-	rm := "docker rm -f -- " + q(c.Name)
+	rm := cli + " rm -f -- " + q(c.Name)
 	rmEnv := "rm -f -- " + q(c.envFile())
 	switch {
 	case state == StateAbsent && exists:
@@ -86,9 +90,9 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 	case exists && hash == c.SpecHash() && status == "running":
 		return nil, nil
 	case exists && hash == c.SpecHash() && status == "paused":
-		return []domain.Change{{Resource: c.ID(), Summary: "unpause container", Commands: []string{"docker unpause -- " + q(c.Name)}}}, nil
+		return []domain.Change{{Resource: c.ID(), Summary: "unpause container", Commands: []string{cli + " unpause -- " + q(c.Name)}}}, nil
 	case exists && hash == c.SpecHash():
-		return []domain.Change{{Resource: c.ID(), Summary: "start container (was " + status + ")", Commands: []string{"docker start -- " + q(c.Name)}}}, nil
+		return []domain.Change{{Resource: c.ID(), Summary: "start container (was " + status + ")", Commands: []string{cli + " start -- " + q(c.Name)}}}, nil
 	}
 
 	ch := domain.Change{Resource: c.ID(), Summary: "create container " + c.Image}
@@ -106,7 +110,7 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 }
 
 func (c Container) runCommand() string {
-	cmd := "docker run -d --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
+	cmd := runtimeCLI(c.Runtime) + " run -d --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
 	if c.Restart != "" {
 		cmd += " --restart " + q(c.Restart)
 	}
@@ -178,6 +182,9 @@ func (c Container) validate() (string, error) {
 		}
 	}
 	if err := validEnv(c.ID(), c.Env); err != nil {
+		return "", err
+	}
+	if err := validRuntimeEnv(c.Runtime, c.ID(), c.Env); err != nil {
 		return "", err
 	}
 	for _, a := range c.Command {

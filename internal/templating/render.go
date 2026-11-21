@@ -18,6 +18,8 @@ type Host struct {
 	Vars    map[string]string // inventory vars (defaults, then groups, then the host's own)
 	Groups  []string          // inventory groups of the host
 	OS      string            // "linux" or "windows"
+	// ContainerRuntime is the CLI that runs containers: docker, podman or nerdctl.
+	ContainerRuntime string
 }
 
 // Data is what a template sees: {{ .Vars.name }} (template vars) and

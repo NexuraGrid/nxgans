@@ -6,6 +6,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 - **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), system-wide Flatpak apps (`manager: flatpak`), and AppImages checked by sha256 (`appimages`).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
+- **Container runtime per host**: `container_runtime: docker|podman|nerdctl` in the inventory; containers and compose stacks use that CLI (containerd through nerdctl), with the differences checked on Podman 6.2 and nerdctl 2.4.2.
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.

@@ -84,6 +84,7 @@ hosts:
   - name: db1
     address: 10.0.1.7
     jump: ops@bastion.example.com:22                      # like ssh -J / ProxyJump
+    container_runtime: podman   # docker (default), podman or nerdctl; see "Docker"
   - name: win1
     address: 10.0.2.9
     os: windows           # linux (default) or windows; see "Windows hosts"
@@ -243,7 +244,7 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
   `.age-recipients` file next to each encrypted file unless `-r`/`-R` is given.
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
-as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups`, `.Host.OS` (`linux` or `windows`) and `.Host.Vars`
+as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups`, `.Host.OS` (`linux` or `windows`), `.Host.ContainerRuntime` (`docker`, `podman` or `nerdctl`) and `.Host.Vars`
 (defaults, group and host vars merged). `{{ if has .Host.Groups "web" }}...{{ end }}` tests group membership. Templates are rendered for every selected host before connecting to any of them,
 so a variable missing on one host leaves all hosts untouched.
 
@@ -336,6 +337,9 @@ templates:
 
 ### Docker
 
+`containers` and `compose` run with the host's `container_runtime` (in `defaults` or per host): `docker`
+(the default), `podman` or `nerdctl` (containerd). The state is the same for all three.
+
 ```yaml
 containers:
   - name: web
@@ -362,7 +366,16 @@ compose:
   (`./data:/var/lib/postgresql/data`). Use named volumes or absolute paths for data you want to keep.
 - Only `compose.yaml` is uploaded: files it references with relative paths (configs, build contexts) are not copied yet.
 - Mounting `/var/run/docker.sock` or `/` into a container gives it root on the host.
-- Docker must already be installed (the `packages` section can do it, e.g. `docker.io`).
+- The runtime must already be installed (the `packages` section can do it, e.g. `docker.io` or `podman`).
+
+| Runtime | Containers | Compose stacks | Limits |
+|---------|------------|----------------|--------|
+| `docker` | `docker run` | `docker compose` | none |
+| `podman` | `podman run` | `podman compose`, which needs a provider: the docker-compose plugin (with the podman API socket running, `systemctl enable --now podman.socket`) or `podman-compose` | with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file; remove them by hand |
+| `nerdctl` | `nerdctl run` | `nerdctl compose` | containerd has no docker-style CLI of its own, so nerdctl is required (`ctr` is not supported). Container env values that end with whitespace are rejected (nerdctl's `--env-file` trims them). `nerdctl compose up` prints env values on stderr, so its output is dropped and a failure says `compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)` |
+
+Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
+runtime's containers keep running until you remove them.
 
 Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, sudo rules, containers, compose stacks, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list

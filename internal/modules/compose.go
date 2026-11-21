@@ -22,7 +22,7 @@ var composeProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // ComposeStack uploads one compose file (and an optional .env used for
 // variable interpolation) to /opt/nxgans/compose/<name>/ and keeps it up with
-// "docker compose up -d". The hash of the desired files is stored in
+// "docker compose up -d" (or podman's or nerdctl's compose). The hash of the desired files is stored in
 // .nxgans-spec after a successful up, so a change to either file re-applies
 // the stack. Both files travel over stdin with mode 0600.
 type ComposeStack struct {
@@ -30,6 +30,7 @@ type ComposeStack struct {
 	State   string
 	Compose []byte            // compose.yaml content
 	Env     map[string]string // written to .env next to compose.yaml
+	Runtime string            // docker (default), podman or nerdctl
 }
 
 func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
@@ -37,7 +38,35 @@ func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
 func (s ComposeStack) dir() string          { return path.Join(composeRoot, s.Name) }
 func (s ComposeStack) file(n string) string { return path.Join(s.dir(), n) }
 func (s ComposeStack) compose() string {
-	return "docker compose -p " + q(s.Name) + " -f " + q(s.file("compose.yaml"))
+	cli := runtimeCLI(s.Runtime)
+	if cli == RuntimePodman {
+		// podman compose runs a provider (docker-compose or podman-compose) and
+		// prints a banner on stderr unless told not to.
+		cli = "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
+	}
+	return cli + " compose -p " + q(s.Name) + " -f " + q(s.file("compose.yaml"))
+}
+
+// up brings the stack up. nerdctl compose logs every "nerdctl run" line,
+// env values included, on stderr, and a failed command's stderr ends up in
+// the error nxgans prints, so its output is dropped there.
+func (s ComposeStack) up() string {
+	up := s.compose() + " up -d --remove-orphans"
+	if runtimeCLI(s.Runtime) == RuntimeNerdctl {
+		up += " 2>/dev/null || { echo 'compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)' >&2; exit 1; }"
+	}
+	return up
+}
+
+// runningServices lists the services with a running container. podman-compose
+// has no "ps --services --status", but both podman providers set the compose
+// labels.
+func (s ComposeStack) runningServices() string {
+	if runtimeCLI(s.Runtime) == RuntimePodman {
+		return "podman ps -a --filter " + q("label=com.docker.compose.project="+s.Name) +
+			` --filter status=running --format '{{.Label "com.docker.compose.service"}}'`
+	}
+	return s.compose() + " ps --services --status running"
 }
 
 // SpecHash identifies the desired compose file and env.
@@ -61,7 +90,7 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 		return nil, err
 	}
 	exists := out.ExitCode == 0
-	up := s.compose() + " up -d --remove-orphans"
+	up := s.up()
 
 	switch {
 	case state == StateAbsent && exists:
@@ -92,7 +121,7 @@ func (s ComposeStack) planStopped(ctx context.Context, t ports.Transport, up str
 	if err != nil {
 		return nil, err
 	}
-	running, err := run(ctx, t, s.compose()+" ps --services --status running")
+	running, err := run(ctx, t, s.runningServices())
 	if err != nil {
 		return nil, err
 	}

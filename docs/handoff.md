@@ -1,4 +1,4 @@
-# Handoff (2026-11-17, second session; updated after #40)
+# Handoff (2026-11-17, second session; updated after the container runtime work)
 
 Where the work stands, what is waiting, and how to test Windows support from a WSL machine against its own
 Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
@@ -31,7 +31,13 @@ Nothing is waiting: no PRs are open.
 5. Advisories from #37: `plan` does not say which user writes a file; below a root-owned subfolder inside a
    user's folder, `plan` says "create" and `apply` fails safely (`Permission denied`); a parent that is a symlink
    is reported as "writable by group/everyone".
-6. Advisories from #40: `CheckState` does not catch `{{ secret }}` outside env (it fails later, at render, still
+6. Container runtime (`container_runtime: docker|podman|nerdctl`): checked end-to-end on Podman 6.2 (both compose
+   providers) and nerdctl 2.4.2; advisories: `nerdctl compose down`/`config` keep their stderr (no env values seen),
+   and `podman-compose` does not remove orphans (documented, not verified).
+7. A teammate's proposal, "Repository-backed Compose deployments", was reviewed but not added to `ROADMAP.md`. Its
+   claims hold; before designing it, add: repo-supplied compose runs as root (a push to the app repo can mount `/`),
+   `plan` cannot see the new checkout before the repo update, and the default `.env` lookup moves into the repo dir.
+8. Advisories from #40: `CheckState` does not catch `{{ secret }}` outside env (it fails later, at render, still
    before connecting); the `nxgans.spec` label hashes env values, so a weak secret could be brute-forced (HMAC item
    in `ROADMAP.md`).
 
