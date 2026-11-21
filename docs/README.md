@@ -1,0 +1,77 @@
+# nxgans documentation
+
+Everything nxgans does, how it works, and how to use it, with examples. Start with the path that matches
+what you want to do; every page links to the next one.
+
+## Pick your path
+
+| I want to... | Read |
+|--------------|------|
+| Understand what nxgans is and how a run works | [How it works](how-it-works.md) |
+| Set up my first server, step by step | [Setup guide](setup-guide.md) |
+| Try the demo on a real server behind Cloudflare | [Try it on your server](try-on-your-server.md) |
+| Copy a complete, working setup for my case | [Examples (cookbook)](examples.md) |
+| Look up a command or flag | [CLI reference](cli.md) |
+| Look up an inventory field | [Inventory reference](inventory.md) |
+| Look up a state section (packages, users, repos, containers...) | [State reference](state/README.md) |
+| Fix an error | [Troubleshooting](troubleshooting.md) |
+
+## How do I connect to my server?
+
+Connection setups are documented separately. Find your case and read only that page:
+
+| My server is reached... | Page |
+|-------------------------|------|
+| Directly by IP or DNS name (`ssh user@server` works with no extra config) | [Direct SSH](connection/direct.md) |
+| Through **Cloudflare Access** (`ProxyCommand cloudflared access ssh ...` in `~/.ssh/config`) | [Cloudflare Access (cloudflared)](connection/cloudflared.md) |
+| Through a bastion / jump host (`ProxyJump` or `ssh -J`) | [Bastion (jump host)](connection/bastion.md) |
+| Only with a password for now (the key is not installed yet) | [Password login (bootstrap)](connection/password-login.md) |
+
+Then, for any of them: [sudo and privileges (`become`)](connection/sudo.md). The overview with a decision
+table is in [connection/README.md](connection/README.md).
+
+## Full map
+
+**Getting started**
+
+- [How it works](how-it-works.md): inventory, state, `plan`, `apply`, resource order, output, idempotency.
+- [Setup guide](setup-guide.md): a first server, with a check after every step.
+- [Try it on your server](try-on-your-server.md): the demo in `examples/demo-server/` on a real host.
+- [Examples (cookbook)](examples.md): complete inventory + state + secrets for common scenarios.
+
+**Connecting**
+
+- [Connection overview](connection/README.md)
+- [Direct SSH](connection/direct.md)
+- [Cloudflare Access (cloudflared)](connection/cloudflared.md)
+- [Bastion (jump host)](connection/bastion.md)
+- [Password login (bootstrap)](connection/password-login.md)
+- [sudo and privileges (`become`)](connection/sudo.md)
+
+**Reference**
+
+- [CLI reference](cli.md): `plan`, `apply`, `tui`, `secrets`, flags, environment variables, exit codes.
+- [Inventory reference](inventory.md): hosts, `defaults`, `groups`, `vars`, `os`, `container_runtime`.
+- [State reference](state/README.md), one page per section:
+  [packages, Flatpak and AppImages](state/packages.md) ·
+  [users and groups](state/users-and-groups.md) ·
+  [files and directories](state/files.md) ·
+  [templates](state/templates.md) ·
+  [git repositories](state/repos.md) ·
+  [sudo rules](state/sudoers.md) ·
+  [containers and compose](state/containers.md)
+- [Templating language](templating.md): `.Vars`, `.Host`, `secret`, `has`, per-host values in the state.
+- [Secrets](secrets.md): plain and age-encrypted files, `nxgans secrets`, team workflow.
+- [Windows hosts](windows.md): `os: windows`, winget, files and templates.
+- [Terminal UI](tui.md): `nxgans tui`.
+
+**Operating it safely**
+
+- [Security model](security.md): what nxgans protects and what it cannot.
+- [Troubleshooting](troubleshooting.md): every known error, grouped by area.
+
+**Developing nxgans**
+
+- [Architecture](architecture.md): hexagonal layout, ports, how to add a module or a transport, tests.
+- [Roadmap](../ROADMAP.md): what is done and what comes next.
+- [Handoff](handoff.md): where the work stands and how Windows is tested from WSL.

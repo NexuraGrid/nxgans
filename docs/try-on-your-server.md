@@ -41,6 +41,10 @@ Your server is reached through Cloudflare. The demo inventory already has the sa
 proxy_command: cloudflared access ssh --hostname %h
 ```
 
+Log in to Cloudflare Access first (`cloudflared access login https://sshhouse.nexuragrid.com`, or a plain
+`ssh sshhouse true`): nxgans does not show the browser login. Everything about this case is in
+[connection/cloudflared.md](connection/cloudflared.md).
+
 ### 1.3 Trust the server's host key
 
 nxgans always verifies the server identity against `~/.ssh/known_hosts`. The server is behind Cloudflare, so

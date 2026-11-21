@@ -1,0 +1,99 @@
+# Architecture
+
+nxgans follows a **hexagonal (ports and adapters)** layout: the core decides *what* to change and never
+knows *how* a host is reached or where secrets come from.
+
+```mermaid
+flowchart TB
+  CLI[internal/cli] --> APP[internal/app]
+  TUI[internal/tui] --> APP
+  APP --> YAML[adapters/yaml<br/>inventory + state]
+  APP --> SEC[adapters/secretsfile<br/>+ agecrypt]
+  APP --> ENG[internal/engine]
+  ENG --> MOD[internal/modules]
+  MOD --> PORTS[(ports.Transport<br/>ports.Resource<br/>ports.Secrets)]
+  SSH[adapters/ssh] -.implements.-> PORTS
+  BEC[adapters/become] -.wraps.-> SSH
+  YAML --> TPL[internal/templating]
+```
+
+## Packages
+
+| Package | Responsibility |
+|---------|----------------|
+| `cmd/nxgans/` | entry point; wires the SSH adapter into the CLI |
+| `internal/domain/` | `Change` (summary, commands, uploads) and reports |
+| `internal/ports/` | interfaces: `Transport` (run a command, with stdin), `Resource` (plan a resource), `Secrets` (look up a key); `porttest` has a fake transport for tests |
+| `internal/engine/` | `Plan` and `Apply` over a list of resources; atomic uploads (temp file + rename) |
+| `internal/modules/` | one file per resource type: `package`, `flatpak`, `appimage`, `user`, `group`, `repo`, `repo_key(s)`, `file`, `template`, `sudoers`, `container`, `compose`, and Windows `winget`, `winfile` |
+| `internal/adapters/ssh/` | `Transport` over SSH: keys, password, `known_hosts`, `proxy_command`, `jump`, POSIX `sh` and PowerShell payloads |
+| `internal/adapters/become/` | wraps a transport so commands run through `sudo -n`, with the password on stdin |
+| `internal/adapters/yaml/` | loads the inventory and the state, renders per-host values, builds resources in the safe order |
+| `internal/adapters/secretsfile/` | `Secrets` from plain or age-encrypted YAML files, layered |
+| `internal/adapters/agecrypt/` | age encryption and key handling |
+| `internal/templating/` | template rendering (`.Vars`, `.Host`, `secret`, `has`, `missingkey=error`) |
+| `internal/app/` | plan/apply orchestration shared by the CLI and the TUI: load, select hosts, render, connect, reconcile; never prints |
+| `internal/cli/` | argument parsing, prompts, output, `secrets` subcommands |
+| `internal/tui/` | optional terminal UI (Bubble Tea) |
+
+## The ports
+
+```go
+type Transport interface {
+	Run(ctx context.Context, cmd string) (Output, error)
+	RunInput(ctx context.Context, cmd string, stdin []byte) (Output, error)
+	Close() error
+}
+
+type Resource interface {
+	ID() string
+	Plan(ctx context.Context, t Transport) ([]domain.Change, error)
+}
+
+type Secrets interface {
+	Secret(ctx context.Context, key string) (string, error)
+}
+```
+
+## The contract of a module
+
+A module implements `ports.Resource`:
+
+- `ID()` returns the name shown in the output (`package[nginx]`).
+- `Plan(ctx, transport)` **only inspects** the host and returns the `[]domain.Change` needed, each with its
+  shell commands and uploads. It must not modify anything.
+
+The engine runs the commands of each change. `apply` calls `Plan` right before applying each resource, so a
+resource sees the effects of the previous ones.
+
+## Adding things
+
+| To add | Do |
+|--------|----|
+| a capability (a new resource type) | a module in `internal/modules/` implementing `ports.Resource`, a section in `adapters/yaml` (with its place in the order), tests with `porttest`, and docs in `docs/state/` |
+| a way to reach hosts (for example an agent) | a new `ports.Transport` adapter; modules do not change |
+| a secrets backend (SOPS, Vault) | a new `ports.Secrets` adapter |
+| a front end (web UI) | call `internal/app` like the CLI and the TUI do |
+
+## Design rules visible in the code
+
+- Commands quote every value (`q(...)`) and contents go over stdin, never in arguments.
+- Every user-facing error names the resource and, when possible, the fix.
+- Unknown YAML fields are rejected everywhere.
+- Rendering happens for every host before connecting to any host.
+- Anything that could follow a symlink as root is refused or run as the owning user.
+
+## Development
+
+```sh
+go test ./...                 # all tests
+go vet ./...
+GOOS=windows go vet ./...     # Unix-only code must stay behind build tags
+go build -o nxgans ./cmd/nxgans
+```
+
+- Tests use the fake transport in `internal/ports/porttest`: they assert the exact commands and changes a
+  module produces.
+- Real-host checks (Ubuntu containers, Podman, nerdctl, Windows from WSL) are recorded in `odd/tasks/*.md`
+  and in the [handoff](handoff.md).
+- Planned work: [ROADMAP.md](../ROADMAP.md).

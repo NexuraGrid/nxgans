@@ -1,0 +1,120 @@
+# CLI reference
+
+```
+nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
+nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
+nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
+```
+
+Running `nxgans` with no arguments prints the usage.
+
+## Build and install
+
+```sh
+git clone <repo-url> nxgans && cd nxgans
+go build -o nxgans ./cmd/nxgans
+install -m 755 nxgans ~/.local/bin/nxgans   # optional: put it in your PATH
+```
+
+Rebuild after every `git pull`.
+
+## `plan` and `apply`
+
+| Command | Does |
+|---------|------|
+| `plan` | shows what would change on each host, without modifying anything |
+| `apply` | applies the changes needed to reach the desired state |
+
+| Flag | Meaning |
+|------|---------|
+| `-i <file>` | inventory file (**required**) |
+| `-s <file>` | desired state file (**required**); `src`, `file` and `known_hosts` paths inside it are relative to it |
+| `--secrets <file>` | secrets file: plain YAML (mode `0600`) or age-encrypted. Repeatable; later files override earlier ones |
+| `--age-key <file>` | age private key for encrypted secrets (default: `$NXGANS_AGE_KEY_FILE`, then `~/.config/nxgans/age.key`) |
+| `--host <name>` | run only against this inventory host |
+| `--group <name>` | run only against the hosts of this inventory group (cannot be combined with `--host`) |
+| `--ask-ssh-pass` | prompt once for an SSH login password used for every selected host; the key is still tried first ([password login](connection/password-login.md)) |
+| `--ask-become-pass` | prompt once for the sudo password of hosts with `become: true` ([sudo](connection/sudo.md)) |
+| `-v` | print the shell commands and uploads of each change |
+
+Examples:
+
+```sh
+# The everyday cycle
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age -v
+nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age
+nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age   # must print: no changes
+
+# Only one host, sudo with password
+nxgans apply -i inventory.yaml -s state.yaml --host web1 --ask-become-pass
+
+# Only a group, secrets layered (later wins)
+nxgans apply -i inventory.yaml -s state.yaml --group web \
+  --secrets base.secrets.yaml.age --secrets prod.secrets.yaml.age
+
+# A brand-new server whose key is not installed yet
+nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host new1 --ask-ssh-pass --ask-become-pass
+```
+
+> Write every argument out in full. A variable such as `$ARGS` is not split into words by zsh or fish, so
+> nxgans would receive all of them as one argument (`flag provided but not defined: -i inventory.yaml ...`).
+
+## `tui`
+
+Optional terminal UI: pick hosts, review the plan and apply it. Same flags as `plan`/`apply` except `--host`,
+`--group` and `-v` (you pick hosts inside the UI). Needs an interactive terminal. See [Terminal UI](tui.md).
+
+```sh
+nxgans tui -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass
+```
+
+Exits `1` if an apply failed or was interrupted, `0` otherwise.
+
+## `secrets`
+
+Manage age-encrypted secrets files. Full workflow in [Secrets](secrets.md).
+
+| Command | Does |
+|---------|------|
+| `nxgans secrets keygen [-o <key file>]` | creates an age private key (default `~/.config/nxgans/age.key`, mode `0600`) and prints its public key (`age1...`) |
+| `nxgans secrets encrypt (-r <age1...> \| -R <recipients file>)... -o <out.age> <plain.yaml>` | validates a plain secrets file and encrypts it for the recipients |
+| `nxgans secrets decrypt [--age-key <key file>] <file.age>` | prints the decrypted file to stdout |
+| `nxgans secrets edit [--age-key <key file>] [-r ... \| -R ...]... <file.age>` | decrypts into a private temp file, opens `$VISUAL`/`$EDITOR`, validates and re-encrypts if changed |
+| `nxgans secrets rekey [--age-key <key file>] [-r ... \| -R ...]... <file.age>...` | re-encrypts files for the current recipients (after adding or removing a person) |
+
+- `-r` takes one public key, `-R` a file with one public key per line; both are repeatable.
+- `edit` and `rekey` default to the `.age-recipients` file next to each encrypted file.
+- `rekey` stops at the first file it cannot rekey; the files before it are already rekeyed (each one is reported).
+
+```sh
+nxgans secrets keygen > .age-recipients
+nxgans secrets encrypt -R .age-recipients -o prod.secrets.yaml.age prod.secrets.yaml
+nxgans secrets decrypt prod.secrets.yaml.age
+nxgans secrets edit prod.secrets.yaml.age
+nxgans secrets rekey *.age
+```
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+|----------|---------|---------|
+| `NXGANS_SSH_PASS` | `plan`, `apply`, `tui` | SSH login password, instead of `--ask-ssh-pass` |
+| `NXGANS_BECOME_PASS` | `plan`, `apply`, `tui` | sudo password, instead of `--ask-become-pass` |
+| `NXGANS_AGE_KEY_FILE` | all | age private key, when `--age-key` is not given |
+| `VISUAL`, `EDITOR` | `secrets edit`, `tui` (`e`) | editor to open; run through `sh` (`EDITOR="code --wait"` works); falls back to `vi` |
+
+`NXGANS_SSH_PASS` and `NXGANS_BECOME_PASS` are **not** passed to a `proxy_command` (for example
+`cloudflared`). Keep them out of your shell history (for example, read them from a password manager in a
+script).
+
+## Exit codes
+
+| Code | `plan` / `apply` | `tui` | `secrets` |
+|------|------------------|-------|-----------|
+| `0` | success | no failed or interrupted apply | success |
+| `1` | a host was unreachable or a resource failed | an apply failed or was interrupted | the operation failed |
+| `2` | usage error, or a file could not be loaded | usage error | usage error |
+
+## Output
+
+See [How it works: reading the output](how-it-works.md#reading-the-output).
