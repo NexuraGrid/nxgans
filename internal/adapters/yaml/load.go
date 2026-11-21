@@ -257,6 +257,15 @@ type stateFile struct {
 		Comment  string `yaml:"comment"`
 		Position string `yaml:"position"` // top or bottom (default)
 	} `yaml:"blocks"`
+	Commands []struct {
+		Name     string   `yaml:"name"`
+		Run      string   `yaml:"run"`
+		Dir      string   `yaml:"dir"`
+		User     string   `yaml:"user"`
+		Unless   string   `yaml:"unless"`
+		OnChange []string `yaml:"on_change"` // resource IDs as plan prints them
+		Always   bool     `yaml:"always"`
+	} `yaml:"commands"`
 	Compose []struct {
 		Name  string            `yaml:"name"`
 		State string            `yaml:"state"`
@@ -303,7 +312,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if host.OS == OSWindows {
 		return windowsState(path, f, secrets, host, render)
 	}
-	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, edits, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, edits, sudoers, containers, stacks, commands []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
 	var keep []string                           // paths of every repo in the state
 	repoByPath := map[string]modules.Repo{}     // for compose stacks that run from a repo
@@ -457,11 +466,43 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		stacks = append(stacks, stack)
 	}
+	for _, c := range f.Commands {
+		commands = append(commands, modules.Command{Name: c.Name, Run: c.Run, Dir: c.Dir, User: c.User,
+			Unless: c.Unless, OnChange: c.OnChange, Always: c.Always})
+	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, edits, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, edits, sudoers, containers, stacks, commands, removed} {
 		all = append(all, part...)
 	}
+	if err := checkTriggers(path, all); err != nil {
+		return nil, err
+	}
 	return all, nil
+}
+
+// checkTriggers rejects an on_change that names no resource of the state, or
+// one that runs later: it could never have changed yet.
+func checkTriggers(path string, all []ports.Resource) error {
+	at := map[string]int{}
+	for i, r := range all {
+		at[r.ID()] = i
+	}
+	for i, r := range all {
+		c, ok := r.(modules.Command)
+		if !ok {
+			continue
+		}
+		for _, id := range c.OnChange {
+			j, found := at[id]
+			switch {
+			case !found:
+				return fmt.Errorf("%s: commands %s: on_change %q is not a resource in this state (use the IDs plan prints, like repo[/srv/app] or compose[shop])", path, c.Name, id)
+			case j >= i:
+				return fmt.Errorf("%s: commands %s: on_change %q runs after it", path, c.Name, id)
+			}
+		}
+	}
+	return nil
 }
 
 // containingRepo returns the index of the deepest repo whose working tree
@@ -477,7 +518,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)},
 		{"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
 		{"containers", len(f.Containers)}, {"compose", len(f.Compose)},
-		{"env_files", len(f.EnvFiles)}, {"blocks", len(f.Blocks)},
+		{"env_files", len(f.EnvFiles)}, {"blocks", len(f.Blocks)}, {"commands", len(f.Commands)},
 	}
 	for _, s := range sections {
 		if s.n > 0 {
@@ -668,6 +709,11 @@ func checkDuplicates(path string, f stateFile) error {
 	}
 	for _, s := range f.Compose {
 		if err := check("compose", s.Name); err != nil {
+			return err
+		}
+	}
+	for _, c := range f.Commands {
+		if err := check("command", c.Name); err != nil {
 			return err
 		}
 	}
