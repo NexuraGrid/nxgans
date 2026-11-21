@@ -8,6 +8,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Container runtime per host**: `container_runtime: docker|podman|nerdctl` in the inventory; containers and compose stacks use that CLI (containerd through nerdctl), with the differences checked on Podman 6.2 and nerdctl 2.4.2.
 - **Compose stacks built from a repo**: `compose` with `repo:` runs the compose file of a `repos` working tree (build contexts work) and rebuilds it with `up -d --build` when the repo moves to another commit (README "Stacks built from a repo").
+- **Editing existing files**: `env_files` sets only the listed variables of an existing `.env`; `blocks` keeps a marked block in an existing file such as `.htaccess`. The rest of the file is never touched (README "Editing existing files").
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.

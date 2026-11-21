@@ -192,6 +192,8 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
 | `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`: below a folder owned by a regular user (for example `/home/inre/Documentos/.env`) the file is inspected and written as that user, owned by it, with the same `owner`/`group` limits. A path can be managed by `files` or `templates`, not both. When its directory is missing but a `files` entry with `state: directory` creates exactly that directory, `plan` shows the template as "(after its directory is created)" instead of failing; `apply` creates the directory first. A `path` inside a `repos` working tree (the deepest one) is written as that repo's `owner` instead (with `runuser`): `owner` must be empty or that user, `group` a group it belongs to, only the directories above the repo are checked, with the `repos` rule (owned by root or by the repo `owner`), and a path inside `.git` is an error. The repo lists these files in `.git/info/exclude` (a `# BEGIN nxgans templates` block, other lines are kept), so git ignores them; a file the repo tracks is an error in `plan`, and `apply` refuses to check out a `ref` that tracks one. `files` inside a repo are still refused. |
+| `env_files` | `path`, `set` | Sets only the listed variables of a dotenv file that already exists (an app's `.env`); every other line is kept. See [Editing existing files](#editing-existing-files). |
+| `blocks` | `path`, `name`, `content`, `comment`, `position` | Keeps `content` between `# BEGIN nxgans <name>` and `# END nxgans <name>` in a file that already exists (an `.htaccess`); the rest of the file is kept. See [Editing existing files](#editing-existing-files). |
 | `containers` | `name`, `state`, `image`, `restart`, `ports`, `volumes`, `env`, `command` | Like a declarative `docker run`. Recreated when any field changes, started when stopped. |
 | `compose` | `name`, `state`, `file`, `env`, `repo` | Uploads `file` (relative to the state file) to `/opt/nxgans/compose/<name>/compose.yaml` and runs `docker compose up -d`. `env` becomes the `.env` used for `${VAR}` interpolation. Re-applied when the file or env changes; stopped services are started. `absent` runs `down` and removes the directory. With `repo` (the `path` of a `repos` entry) the stack runs from `file` inside that working tree instead, so build contexts work, and it is rebuilt (`up -d --build`) whenever the repo moves to another commit; see [Stacks built from a repo](#stacks-built-from-a-repo). |
 
@@ -292,7 +294,7 @@ web3: {db: {password: "ccc"}}
 ```
 
 - `{{ secret }}` is only allowed in `env` values (of `containers` and `compose`), which reach the host as a
-  `0600` file. Anywhere else it fails with `secrets are only allowed in env values`, because other values can
+  `0600` file, and in `env_files` `set` values (never shown; written into the existing file). Anywhere else it fails with `secrets are only allowed in env values`, because other values can
   show up in commands, `plan -v` output or resource IDs.
 - A missing variable or secret fails before any host is contacted, and the error names the host and the field
   (for example `host web1: state.yaml: template containers[0].image: ... "api_tag"`).
@@ -334,6 +336,50 @@ templates:
   cannot be a template.
 - The full step-by-step guide, with checks, is in [docs/setup-guide.md, step 10](docs/setup-guide.md#10-clone-a-project-from-git).
   Verified end to end on a real server (a private GitHub repo cloned under `/home/<user>/Documentos/...`).
+
+### Editing existing files
+
+Servers already in production often have a configured `.env` or `.htaccess`. `env_files` and `blocks` change only
+the part you declare and leave the rest of the file as it is, so nxgans can manage a new variable or a block of
+rules without owning the whole file (use `templates` for that).
+
+```yaml
+env_files:
+  - path: /home/inre/Documentos/Containers/Proyects/shop/.env
+    set:
+      MAIL_HOST: smtp.example.com
+      MAIL_PASSWORD: '{{ secret "shop.mail_password" }}'
+blocks:
+  - path: /var/www/site/.htaccess
+    name: cache                # markers: # BEGIN nxgans cache / # END nxgans cache
+    position: top              # where a new block goes: top or bottom (default)
+    content: |
+      <IfModule mod_expires.c>
+        ExpiresActive On
+      </IfModule>
+```
+
+- `env_files`: a missing variable is appended (`add MAIL_HOST`), a different value is replaced in place, keeping
+  `export ` and indentation (`update MAIL_HOST`). A value already equal, however it is quoted (`'x'`, `"x"`, `x`),
+  is left as written. Comment lines, blank lines, order and other variables are never touched; an inline comment
+  at the end of an updated line (`A=old # note`) is dropped with the old value. `plan` never shows values.
+  New values are written as is when they only use `A-Z a-z 0-9 _ . / : @ % + , = -`, otherwise single-quoted;
+  values with `'` or a line break are refused. A variable that appears twice is an error: fix it by hand first.
+- `blocks`: `comment` is the marker prefix (default `#`; `;` for ini files, `//` for others). Only the lines between
+  the markers are replaced. Broken markers (a `BEGIN` without `END`, repeated, out of order) are an error, never
+  guessed. `content` cannot use `{{ secret }}`.
+- The file must exist (`does not exist (env_files only edits an existing file; create it with templates)`), be a
+  regular file, not a symlink. The write keeps its owner, group and mode, is atomic (a copy next to it, then `mv`),
+  and fails with `<path> changed after plan read it; run apply again` when someone changed the file in between.
+- In a folder owned by a user (`/home/inre/...`) or inside a `repos` working tree, the file is read and written as
+  that user, and must belong to it. Its group must be one of that user's groups (else `has group <g>, and <user> is
+  not in it`), because the copy would lose it. Parents follow the same rules as `files` and `templates`.
+- Inside a `repos` working tree, a file git tracks is refused (`<file> is tracked by repo <path>; change it in the
+  repo instead`): editing it would block the repo update.
+- A path can be in `env_files` or `blocks`, not in `files` or `templates` too; one file may have several blocks.
+- Secrets in `set` end up in the file with the mode it already has: check that a `.env` is not world-readable.
+- A compose stack that reads the host `.env` (repo stack without `env`) notices the edit and is applied again in
+  the same run.
 
 ### Docker
 
@@ -417,7 +463,7 @@ compose:
 Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
 runtime's containers keep running until you remove them.
 
-Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, sudo rules, containers, compose stacks, groups to remove.
+Resources run in this order: packages, groups to create, users, group memberships, repo deploy keys, repos, files, templates, env files and blocks, sudo rules, containers, compose stacks, groups to remove.
 `apply` plans each resource right before applying it, so it sees earlier changes; `plan` cannot, so it may list
 a change that `apply` will find already done (for example a membership added by `useradd -G`).
 

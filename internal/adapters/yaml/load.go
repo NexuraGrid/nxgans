@@ -246,6 +246,17 @@ type stateFile struct {
 		Mode  string            `yaml:"mode"`
 		Vars  map[string]string `yaml:"vars"`
 	} `yaml:"templates"`
+	EnvFiles []struct {
+		Path string            `yaml:"path"`
+		Set  map[string]string `yaml:"set"` // may use {{ secret }}
+	} `yaml:"env_files"`
+	Blocks []struct {
+		Path     string `yaml:"path"`
+		Name     string `yaml:"name"`
+		Content  string `yaml:"content"`
+		Comment  string `yaml:"comment"`
+		Position string `yaml:"position"` // top or bottom (default)
+	} `yaml:"blocks"`
 	Compose []struct {
 		Name  string            `yaml:"name"`
 		State string            `yaml:"state"`
@@ -292,7 +303,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if host.OS == OSWindows {
 		return windowsState(path, f, secrets, host, render)
 	}
-	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
+	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, edits, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
 	var keep []string                           // paths of every repo in the state
 	repoByPath := map[string]modules.Repo{}     // for compose stacks that run from a repo
@@ -388,6 +399,29 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	for _, x := range f.Files {
 		files = append(files, modules.File{Path: x.Path, Owner: x.Owner, Group: x.Group, Mode: x.Mode, State: x.State})
 	}
+	for _, e := range f.EnvFiles {
+		if len(e.Set) == 0 {
+			return nil, fmt.Errorf("%s: env_files %s: needs set", path, e.Path)
+		}
+		edit := modules.EnvFile{Path: e.Path, Set: e.Set}
+		if i := containingRepo(f, e.Path); i >= 0 {
+			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
+		}
+		edits = append(edits, edit)
+	}
+	for _, b := range f.Blocks {
+		if b.Name == "" {
+			return nil, fmt.Errorf("%s: blocks %s: needs name", path, b.Path)
+		}
+		if b.Position != "" && b.Position != "top" && b.Position != "bottom" {
+			return nil, fmt.Errorf("%s: blocks %s: position must be top or bottom, got %q", path, b.Path, b.Position)
+		}
+		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: b.Position == "top"}
+		if i := containingRepo(f, b.Path); i >= 0 {
+			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
+		}
+		edits = append(edits, edit)
+	}
 	for _, s := range f.Sudoers {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
 	}
@@ -424,7 +458,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		stacks = append(stacks, stack)
 	}
 	var all []ports.Resource
-	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, sudoers, containers, stacks, removed} {
+	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, edits, sudoers, containers, stacks, removed} {
 		all = append(all, part...)
 	}
 	return all, nil
@@ -443,6 +477,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)},
 		{"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
 		{"containers", len(f.Containers)}, {"compose", len(f.Compose)},
+		{"env_files", len(f.EnvFiles)}, {"blocks", len(f.Blocks)},
 	}
 	for _, s := range sections {
 		if s.n > 0 {
@@ -601,6 +636,23 @@ func checkDuplicates(path string, f stateFile) error {
 	}
 	for _, tp := range f.Templates {
 		if err := check("file", tp.Path); err != nil { // a path is managed by one entry only
+			return err
+		}
+	}
+	// Edits change part of a file; a files or templates entry would rewrite it whole.
+	for _, e := range f.EnvFiles {
+		if seen["file["+e.Path+"]"] {
+			return fmt.Errorf("%s: env_files %s: the path is also written by files or templates", path, e.Path)
+		}
+		if err := check("env_files", e.Path); err != nil {
+			return err
+		}
+	}
+	for _, b := range f.Blocks {
+		if seen["file["+b.Path+"]"] {
+			return fmt.Errorf("%s: blocks %s: the path is also written by files or templates", path, b.Path)
+		}
+		if err := check("block", b.Path+"#"+b.Name); err != nil {
 			return err
 		}
 	}

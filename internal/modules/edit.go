@@ -1,0 +1,190 @@
+package modules
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/ports"
+)
+
+// EnvFile sets some variables of a dotenv file that already exists on the
+// host (an app's .env), leaving every other line as it is. See setEnv.
+type EnvFile struct {
+	Path      string
+	Set       map[string]string
+	Repo      string // working tree that contains Path, if any
+	RepoOwner string // owner of Repo
+}
+
+func (e EnvFile) ID() string { return "env-file[" + e.Path + "]" }
+
+func (e EnvFile) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	return fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t,
+		func(old string) (string, string, error) {
+			content, changed, err := setEnv(old, e.Set)
+			return content, strings.Join(changed, ", "), err
+		})
+}
+
+var blockName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// Block keeps Content between "<Comment> BEGIN nxgans <Name>" and
+// "<Comment> END nxgans <Name>" lines of a file that already exists on the
+// host (an .htaccess, a config), leaving the rest of the file as it is.
+type Block struct {
+	Path      string
+	Name      string
+	Content   string
+	Comment   string // marker prefix, default "#"
+	Top       bool   // a new block goes first instead of last
+	Repo      string
+	RepoOwner string
+}
+
+func (b Block) ID() string { return "block[" + b.Path + "#" + b.Name + "]" }
+
+func (b Block) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	comment := b.Comment
+	if comment == "" {
+		comment = "#"
+	}
+	if !blockName.MatchString(b.Name) {
+		return nil, fmt.Errorf("%s: invalid block name %q (letters, digits, _, . and -)", b.ID(), b.Name)
+	}
+	if strings.ContainsAny(comment, " \t\n\r\x00") {
+		return nil, fmt.Errorf("%s: comment must be a marker without spaces, like # or //", b.ID())
+	}
+	return fileEdit{id: b.ID(), path: b.Path, repo: b.Repo, repoOwner: b.RepoOwner, kind: "blocks"}.plan(ctx, t,
+		func(old string) (string, string, error) {
+			content, err := setBlock(old, b.Name, comment, b.Content, b.Top)
+			if err != nil || content == old {
+				return content, "", err
+			}
+			if strings.Contains(old, comment+" BEGIN nxgans "+b.Name+"\n") {
+				return content, "update block " + b.Name, nil
+			}
+			return content, "add block " + b.Name, nil
+		})
+}
+
+// fileEdit changes part of an existing file. It is read and written as the
+// user who owns a folder above it (a home, a repo), or as root when every
+// parent belongs to root, with the same parent rules as files and templates.
+// Symlinks, files that are not regular and files tracked by a repo are
+// refused. The write keeps owner, group and mode (cp -p to a temporary file,
+// then mv), and fails when the file changed after plan read it.
+type fileEdit struct {
+	id, path, repo, repoOwner string
+	kind                      string // section name, for messages
+}
+
+const (
+	editMissing    = 3
+	editSymlink    = 5
+	editNotRegular = 6
+)
+
+func (f fileEdit) plan(ctx context.Context, t ports.Transport, edit func(string) (string, string, error)) ([]domain.Change, error) {
+	if !path.IsAbs(f.path) || path.Clean(f.path) != f.path || strings.ContainsAny(f.path, "\n\x00") {
+		return nil, fmt.Errorf("%s: path must be absolute and canonical", f.id)
+	}
+	user, err := f.user(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	read := "p=" + q(f.path) + `; if [ -L "$p" ]; then exit 5; fi; if [ ! -e "$p" ]; then exit 3; fi; if [ ! -f "$p" ]; then exit 6; fi; stat -c '%f:%U:%G' -- "$p" && cat -- "$p"`
+	out, err := run(ctx, t, f.as(user, read), editMissing, editSymlink, editNotRegular)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read the file: %w", f.id, err)
+	}
+	switch out.ExitCode {
+	case editMissing:
+		return nil, fmt.Errorf("%s: does not exist (%s only edits an existing file; create it with templates)", f.id, f.kind)
+	case editSymlink:
+		return nil, fmt.Errorf("%s: is a symbolic link; refusing to edit it", f.id)
+	case editNotRegular: // checked before cat, which would hang on a FIFO
+		return nil, fmt.Errorf("%s: is not a regular file; refusing to edit it", f.id)
+	}
+	head, old, _ := strings.Cut(out.Stdout, "\n")
+	attrs := strings.SplitN(head, ":", 3)
+	if len(attrs) != 3 {
+		return nil, fmt.Errorf("%s: unexpected stat output", f.id)
+	}
+	if kind := fileType(attrs[0]); kind != "regular file" {
+		return nil, fmt.Errorf("%s: refusing to edit a %s", f.id, kind)
+	}
+	if user != "" && attrs[1] != user {
+		return nil, fmt.Errorf("%s: owned by %s, not %s (files in a folder owned by %s are edited as that user; fix it with chown %s %s)",
+			f.id, attrs[1], user, user, user, f.path)
+	}
+	if user != "" && attrs[2] != user {
+		// cp -p run as user silently drops a group the user is not in.
+		groups, err := run(ctx, t, "id -Gn -- "+q(user))
+		if err != nil {
+			return nil, fmt.Errorf("%s: cannot read the groups of %s: %w", f.id, user, err)
+		}
+		if !slices.Contains(strings.Fields(groups.Stdout), attrs[2]) {
+			return nil, fmt.Errorf("%s: has group %s, and %s is not in it: editing it as %s would lose that group (add %s to %s, or change the file by hand)",
+				f.id, attrs[2], user, user, user, attrs[2])
+		}
+	}
+	content, summary, err := edit(old)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", f.id, err)
+	}
+	if content == old {
+		return nil, nil
+	}
+	tmp := f.path + ".nxgans-tmp"
+	write := "f=" + q(f.path) + "; t=" + q(tmp) + `; [ "$(sha256sum < "$f" | cut -d' ' -f1)" = ` + q(hashHex([]byte(old))) +
+		` ] || { echo "$f changed after plan read it; run apply again" >&2; exit 1; }; ` +
+		`rm -f -- "$t" && cp -p -- "$f" "$t" && cat > "$t" && mv -f -- "$t" "$f" || { rm -f -- "$t"; exit 1; }`
+	return []domain.Change{{
+		Resource: f.id,
+		Summary:  summary,
+		Uploads:  []domain.Upload{{Path: f.path, Content: []byte(content), Command: f.as(user, write)}},
+	}}, nil
+}
+
+// user returns who reads and writes the file: the repo owner inside a repo,
+// the user who owns a parent folder, or "" for root.
+func (f fileEdit) user(ctx context.Context, t ports.Transport) (string, error) {
+	if f.repo == "" {
+		user, err := File{Path: f.path}.parentUser(ctx, t)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", f.id, stripID(err, "file["+f.path+"]"))
+		}
+		return user, nil
+	}
+	rel, inside := strings.CutPrefix(f.path, f.repo+"/")
+	switch {
+	case !inside:
+		return "", fmt.Errorf("%s: not inside repo %s", f.id, f.repo)
+	case rel == ".git" || strings.HasPrefix(rel, ".git/"):
+		return "", fmt.Errorf("%s: cannot edit inside .git of repo %s", f.id, f.repo)
+	}
+	if _, err := checkOwnedParentDirs(ctx, t, f.id, f.repo, f.repoOwner); err != nil {
+		return "", err
+	}
+	// The repo would refuse to update over an edited tracked file.
+	out, err := run(ctx, t, asUser(f.repoOwner, "git -C "+q(f.repo)+" ls-files -- "+q(":(literal)"+rel)))
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot list the files tracked by repo %s: %w", f.id, f.repo, err)
+	}
+	if strings.TrimSpace(out.Stdout) != "" {
+		return "", fmt.Errorf("%s: %s is tracked by repo %s; change it in the repo instead", f.id, rel, f.repo)
+	}
+	return f.repoOwner, nil
+}
+
+func (f fileEdit) as(user, script string) string {
+	if user == "" {
+		return script
+	}
+	return asUser(user, "sh -c "+q(script))
+}
