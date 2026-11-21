@@ -406,9 +406,63 @@ defaults.vars  →  each group's vars (in the order the host lists them)  →  h
 
 So with the example above, `web1` sees `env=prod`, `force_https=true`, `server_name=web1.example.com`.
 
-**Containers with Podman or containerd?** `containers` and `compose` use Docker unless the host says otherwise.
-Add `container_runtime: podman` or `container_runtime: nerdctl` (containerd through nerdctl) to the host, or to
-`defaults` for every host. The state stays the same; see "Docker" in the README for what each runtime needs.
+### 6.3 Choose the container runtime (Docker, Podman or containerd)
+
+**Why:** `containers` and `compose` use Docker unless the host says otherwise. A server that runs Podman or
+containerd needs its own CLI, and the state should not change because of that. The runtime is a property of the
+**server**, so it goes in the inventory, not in `state.yaml`.
+
+| Value | Runtime | What the server needs |
+|-------|---------|-----------------------|
+| `docker` (default) | Docker | `docker` with the compose plugin (`docker compose`) |
+| `podman` | Podman | `podman` and a compose provider: the `docker-compose` plugin (then also `systemctl enable --now podman.socket`) or `podman-compose` |
+| `nerdctl` | containerd | `nerdctl` (containerd has no docker-style CLI of its own; `ctr` is not supported) |
+
+**Do it.** Set it in `defaults` for every host, and override it on the hosts that differ:
+
+```yaml
+defaults:
+  container_runtime: docker          # optional: docker is already the default
+hosts:
+  - {name: web1, address: 10.0.0.5}                              # docker
+  - {name: web2, address: 10.0.0.6, container_runtime: podman}
+  - {name: web3, address: 10.0.0.7, container_runtime: nerdctl}  # containerd
+```
+
+The same `state.yaml` serves the three:
+
+```yaml
+containers:
+  - name: api
+    image: ghcr.io/org/api:1.4.0
+    ports: ["127.0.0.1:8080:80"]
+```
+
+**Check it:**
+
+```sh
+nxgans plan -i inventory.yaml -s state.yaml
+```
+
+Each host plans its containers with its own CLI. Add `-v` to see the commands: `podman run ...` on `web2`,
+`nerdctl run ...` on `web3`.
+
+**If it fails:**
+
+| You see | Meaning | Fix |
+|---------|---------|-----|
+| `host web3: container_runtime must be docker, podman or nerdctl, got "containerd"` | containerd is used through nerdctl | write `container_runtime: nerdctl` |
+| `exited 127: ... podman: not found` or `podman: command not found` (or `nerdctl`, `docker`) | the CLI is not installed on that server | install it (the `packages` section can do it) or fix the host's `container_runtime` |
+| `failed to connect to the docker API at unix:///run/podman/podman.sock` | Podman with the `docker-compose` provider, but the Podman socket is not running | `systemctl enable --now podman.socket` on the server |
+| `env variable X ends with whitespace, which nerdctl's --env-file trims` | nerdctl would silently cut the end of that value | remove the trailing space from the value |
+| `compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)` | nerdctl prints env values (secrets) when it starts a stack, so nxgans hides its output | run `nerdctl compose -p <name> -f /opt/nxgans/compose/<name>/compose.yaml up -d` on the server to see the real error |
+
+Good to know:
+
+- Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
+  ones keep running until you remove them with the old CLI.
+- With `podman-compose`, a service you delete from the compose file is not removed by `up`; remove it by hand.
+- See "Docker" in the README for the full list of differences.
 
 ## 7. Write the desired state
 
