@@ -11,6 +11,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 - **`nxgans secrets edit` and `rekey`**: edit encrypted files in `$EDITOR` and re-encrypt them for the current recipients.
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
+- **Per-host values in the state**: any state value with `{{` is rendered per host (`.Host.Vars`, `.Host.Name`, ...), so one state serves several servers running the same service with different values; per-host secrets with `{{ secret }}` only in `containers`/`compose` env values (README "Per-host values in the state", `docs/setup-guide.md` step 8.4).
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
 - **Password SSH login**: `--ask-ssh-pass` / `NXGANS_SSH_PASS`, a fallback offered after the key while it is not installed.
