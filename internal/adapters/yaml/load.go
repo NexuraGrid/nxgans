@@ -249,7 +249,8 @@ type stateFile struct {
 	Compose []struct {
 		Name  string            `yaml:"name"`
 		State string            `yaml:"state"`
-		File  string            `yaml:"file"` // relative to the state file
+		File  string            `yaml:"file"` // relative to the state file, or to repo when set
+		Repo  string            `yaml:"repo"` // path of a repos entry the stack runs from
 		Env   map[string]string `yaml:"env"`
 	} `yaml:"compose"`
 }
@@ -294,6 +295,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, sudoers, containers, stacks []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
 	var keep []string                           // paths of every repo in the state
+	repoByPath := map[string]modules.Repo{}     // for compose stacks that run from a repo
 	for _, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
@@ -377,6 +379,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		// The key goes first: it is installed before the repo plans again.
 		repos = append(repos, key, repo)
+		repoByPath[r.Path] = repo
 		keep = append(keep, r.Path) // an absent repo's own repo-key removes its key
 	}
 	if f.Repos != nil { // "repos: []" keeps removing keys after the last entry is gone
@@ -394,6 +397,20 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	for _, s := range f.Compose {
 		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime}
+		if s.Repo != "" {
+			repo, ok := repoByPath[s.Repo]
+			switch {
+			case !ok:
+				return nil, fmt.Errorf("%s: compose stack %q: repo %s is not in repos", path, s.Name, s.Repo)
+			case repo.State == modules.StateAbsent:
+				return nil, fmt.Errorf("%s: compose stack %q: repo %s has state: absent (remove the stack first, then the repo)", path, s.Name, s.Repo)
+			case s.File == "":
+				return nil, fmt.Errorf("%s: compose stack %q needs file (relative to the repo)", path, s.Name)
+			}
+			stack.Repo, stack.File = &repo, s.File
+			stacks = append(stacks, stack)
+			continue
+		}
 		if s.State != modules.StateAbsent {
 			if s.File == "" {
 				return nil, fmt.Errorf("%s: compose stack %q needs file", path, s.Name)
