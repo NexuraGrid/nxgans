@@ -1,4 +1,4 @@
-# Handoff (2026-11-17, second session; updated after the container runtime work)
+# Handoff (2026-11-17, second session; updated 2026-11-21 after the compose deploy work)
 
 Where the work stands, what is waiting, and how to test Windows support from a WSL machine against its own
 Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
@@ -17,7 +17,17 @@ Windows host. This replaces the handoff on the `docs/handoff-2026-11-17` branch.
 | #38 | Roadmap and handoff updated for #37 |
 | #40 | Per-host values in the state: any state value with `{{` is rendered per host, so one state serves several servers with different values. `{{ secret }}` only in `containers`/`compose` env values (0600 file); elsewhere it fails with `secrets are only allowed in env values`. A literal `{{` in a state value now needs `{{"{{"}}`. Verifier: no secret leak; one blocker (templated `src`/compose `file` broke `CheckState`) fixed and rechecked. Docs: README and `docs/setup-guide.md` step 8.4 |
 
+| #41, #42 | Container runtime per host (`container_runtime: docker\|podman\|nerdctl`) and its guide step |
+| #43 | Compose stacks built from a repo (`compose[].repo`): run the repo's compose file, rebuild with `up -d --build` when the repo moves to another commit |
+| #44 | A repo stack without `env` uses the server's own `.env` and notices edits to it (hash in `.nxgans-spec`) |
+| #45 | `env_files` (set only listed variables of an existing `.env`) and `blocks` (a marked block in a file like `.htaccess`). Verifier: two blockers fixed (unchanged files without a final newline were rewritten; `cp -p` as a user silently dropped a group it is not in) |
+| #46 | `commands` with `on_change`, `unless` or `always: true`; engine `ports.Triggered` |
+
 Nothing is waiting: no PRs are open.
+
+**nxgnotes on nexuragrid (2026-11-21)** is deployed with these features, from `deploy/nxgans/` in the nxgnotes
+repo: project `nxgnotes`, volumes kept, deploy key "nxgans nexuragrid" (deploy keys had to be enabled for the
+NexuraGrid org: `deploy_keys_enabled_for_repositories`). Guide: `docs/setup-guide.md` step 11.
 
 ## Next
 
