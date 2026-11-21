@@ -33,6 +33,9 @@ a [troubleshooting table](#troubleshooting) and a [checklist](#checklist-for-a-n
 A complete working example lives in [`examples/demo-server/`](../examples/demo-server/), and
 [`try-on-your-server.md`](try-on-your-server.md) walks through it on a real server.
 
+The full documentation index is [docs/README.md](README.md); each connection case (direct,
+[Cloudflare Access](connection/cloudflared.md), [bastion](connection/bastion.md)) has its own page.
+
 ---
 
 ## 0. The big picture
