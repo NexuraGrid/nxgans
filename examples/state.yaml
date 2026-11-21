@@ -66,4 +66,4 @@ compose:
   - name: shop
     file: stacks/shop/compose.yaml
     env:
-      DB_PASSWORD: change-me # prefer a template with {{ secret "..." }} for real secrets
+      DB_PASSWORD: change-me # for real secrets: '{{ secret "shop.db_password" }}' with --secrets

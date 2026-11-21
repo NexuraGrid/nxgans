@@ -259,6 +259,49 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 A missing variable or secret fails the run. Rendered content is compared by SHA-256 and never printed.
 See [`examples/templates/`](examples/templates/).
 
+#### Per-host values in the state
+
+One state can serve hosts that run the same service with different values. Any string value in the state
+that contains `{{` is rendered per host with the same syntax as templates (`.Host.Name`, `.Host.Address`,
+`.Host.Groups`, `.Host.OS`, `.Host.Vars`), and every host gets its own resources in the same run:
+
+```yaml
+# state.yaml: defined once
+containers:
+  - name: api
+    image: "ghcr.io/org/api:{{ .Host.Vars.api_tag }}"
+    ports: ["{{ .Host.Vars.port }}:8080"]
+    env:
+      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+```
+
+```yaml
+# inventory.yaml: plain values, next to each host
+hosts:
+  - {name: web1, address: 10.0.0.5, vars: {api_tag: "1.4.0", port: "8080"}}
+  - {name: web2, address: 10.0.0.6, vars: {api_tag: "1.4.0", port: "9090"}}
+  - {name: web3, address: 10.0.0.7, vars: {api_tag: "1.5.0", port: "8080"}}
+```
+
+```yaml
+# prod.secrets.yaml: secrets, one key per host
+web1: {db: {password: "aaa"}}
+web2: {db: {password: "bbb"}}
+web3: {db: {password: "ccc"}}
+```
+
+- `{{ secret }}` is only allowed in `env` values (of `containers` and `compose`), which reach the host as a
+  `0600` file. Anywhere else it fails with `secrets are only allowed in env values`, because other values can
+  show up in commands, `plan -v` output or resource IDs.
+- A missing variable or secret fails before any host is contacted, and the error names the host and the field
+  (for example `host web1: state.yaml: template containers[0].image: ... "api_tag"`).
+- Map keys (such as `env` names) are not rendered. Duplicates are checked after rendering, so two entries that
+  render to the same name on one host are rejected.
+- A value that needs literal braces escapes them: `'{{"{{"}}.Name}}'` becomes `{{.Name}}`.
+- Values shared by all hosts belong in `defaults.vars` or a group's `vars`; a host overrides only what differs.
+- Whoever runs `apply` needs every secret of the selected hosts. To keep people away from the secrets of hosts
+  they don't manage, split them into age files with different recipients and pass only the ones they need.
+
 ### Git repositories
 
 ```yaml

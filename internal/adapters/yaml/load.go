@@ -272,6 +272,11 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	if err := decode(path, &f); err != nil {
 		return nil, err
 	}
+	// Values are rendered first, so duplicates are checked on what each host
+	// actually gets.
+	if err := renderStateValues(path, &f, host, secrets, render); err != nil {
+		return nil, err
+	}
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
@@ -285,7 +290,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
 		}
-		src, err := os.ReadFile(relativeTo(path, tp.Src))
+		src, err := readLocal(path, tp.Src, render)
 		if err != nil {
 			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
 		}
@@ -385,7 +390,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 			if s.File == "" {
 				return nil, fmt.Errorf("%s: compose stack %q needs file", path, s.Name)
 			}
-			content, err := os.ReadFile(relativeTo(path, s.File))
+			content, err := readLocal(path, s.File, render)
 			if err != nil {
 				return nil, fmt.Errorf("%s: compose stack %q: %w", path, s.Name, err)
 			}
@@ -464,7 +469,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		if err := inherited("template", canon, tp.Group, tp.Mode); err != nil {
 			return nil, err
 		}
-		src, err := os.ReadFile(relativeTo(path, tp.Src))
+		src, err := readLocal(path, tp.Src, render)
 		if err != nil {
 			return nil, fmt.Errorf("%s: template for %s: %w", path, tp.Path, err)
 		}
@@ -602,7 +607,7 @@ func repoKey(state, repo, url, secret, knownHosts string, secrets ports.Secrets,
 		return nil, nil, fmt.Errorf("%s: url must be ssh (git@host:org/app.git or ssh://git@host/org/app.git) when deploy_key is set", where)
 	}
 	if knownHosts != "" {
-		if hosts, err = os.ReadFile(relativeTo(state, knownHosts)); err != nil {
+		if hosts, err = readLocal(state, knownHosts, render); err != nil {
 			return nil, nil, fmt.Errorf("%s: known_hosts: %w", where, err)
 		}
 	} else if host, ok := modules.RepoSSHHost(url); ok && host == "github.com" {
@@ -624,6 +629,16 @@ func repoKey(state, repo, url, secret, knownHosts string, secrets ports.Secrets,
 		value += "\n"
 	}
 	return []byte(value), hosts, nil
+}
+
+// readLocal reads a file referenced by the state, relative to it. Without
+// render (CheckState) a path that depends on the host ("{{" in it) is not read:
+// it is read for each host once the state is rendered.
+func readLocal(state, p string, render bool) ([]byte, error) {
+	if !render && strings.Contains(p, "{{") {
+		return nil, nil
+	}
+	return os.ReadFile(relativeTo(state, p))
 }
 
 // relativeTo resolves p against the directory of the file base.
