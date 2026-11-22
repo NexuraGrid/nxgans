@@ -92,7 +92,8 @@ services:
 |-------|---------|
 | `name` | project name; files live in `/opt/nxgans/compose/<name>/` |
 | `state` | `present` (default) or `absent` |
-| `file` | compose file, relative to the state file |
+| `file` | compose file, relative to the state file (or to the repo, with `repo`) |
+| `repo` | path of a `repos` entry the stack runs from; see [stacks built from a repo](#stacks-built-from-a-repo) |
 | `env` | values written to the stack's `.env` (mode `0600`) |
 
 | On the host | `plan` shows |
@@ -108,10 +109,60 @@ Rules and limits:
   ending with `\` or containing `\'` cannot be represented and are rejected.
 - Changes are detected through a `.nxgans-spec` file in the stack directory.
 - **Only `compose.yaml` is uploaded**: files it references with relative paths (configs, build contexts) are
-  not copied yet.
+  not copied. For those, run the stack [from a repo](#stacks-built-from-a-repo).
 - `state: absent` deletes `/opt/nxgans/compose/<name>/`, **including data in relative bind mounts**
   (`./data:/var/lib/postgresql/data`). Use named volumes or absolute paths for data you want to keep.
 - One-shot services (migrations, init jobs) are reported as stopped on every plan.
+
+### Stacks built from a repo
+
+A stack can run from the compose file of a [`repos`](repos.md) working tree, so `build: context: .` and other
+relative paths resolve in the tree. Each `apply` then keeps the code and the containers in step: `repos` moves
+the tree to the newest commit of `ref`, and the stack is rebuilt from it.
+
+```yaml
+repos:
+  - path: /srv/notes
+    url: git@github.com:acme/notes.git
+    ref: main
+    owner: deploy
+    deploy_key: notes_deploy_key
+compose:
+  - name: notes
+    repo: /srv/notes                # the path of a repos entry
+    file: docker-compose.yml        # relative to the repo
+    env:
+      POSTGRES_PASSWORD: '{{ secret "notes_postgres_password" }}'
+```
+
+```
+  ~ compose[notes]: create stack from repo /srv/notes at <commit>
+  ~ compose[notes]: rebuild stack: repo /srv/notes <old> -> <new>
+```
+
+The command it runs:
+
+```
+$ docker compose -p notes -f /srv/notes/docker-compose.yml --env-file /opt/nxgans/compose/notes/.env up -d --build --remove-orphans
+```
+
+- Only the services whose image or config changed are recreated. There is no `down` first, so the app is only
+  replaced once the new image is built. Starting a stopped service does not rebuild.
+- **With `env`**, the values go to `/opt/nxgans/compose/<name>/.env` (outside the tree, mode `0600`) and are
+  passed with `--env-file`, so a `.env` in the repo is not read.
+- **Without `env`** (or with `env: {}`), nxgans never writes an env file: compose reads the `.env` already on
+  the host, next to the compose file (`<repo>/<dir of file>/.env`), as it does when run by hand. Use it for
+  servers whose `.env` is already configured. nxgans records a hash of that file (never its values), so editing
+  it on the host shows `update stack (<path>/.env changed on the host)` on the next `plan`. Keep that `.env`
+  out of git (`.gitignore`): a tracked file edited on the host blocks the repo update. To change single
+  variables in it, use [`env_files`](edits.md#env_files).
+- The commit is resolved like `repos` resolves it. When it cannot be known yet (git or the deploy key is
+  installed later in the same run), `plan` shows `rebuild stack (after the repo <path> is updated)`.
+- `state: absent` runs `down` with the repo's file, so the repo must still be there: remove the stack in one
+  `apply`, then the repo.
+- The compose file runs with the runtime's privileges (root for docker): whoever can push to `ref` controls the
+  host. Protect that branch, or pin a tag or a commit.
+- To run a migration after a rebuild, add a [command](commands.md) with `on_change: ["compose[notes]"]`.
 
 ## Container runtimes
 
@@ -154,3 +205,6 @@ hosts:
 | `env variable X ends with whitespace, which nerdctl's --env-file trims` | remove the trailing space |
 | `compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)` | run `nerdctl compose -p <name> -f /opt/nxgans/compose/<name>/compose.yaml up -d` on the host |
 | `secrets are only allowed in env values` | move `{{ secret }}` into `env` |
+| `compose stack "x": repo <path> is not in repos` | add the repo to `repos`, or fix `repo` to its exact `path` |
+| `compose stack "x": repo <path> has state: absent (remove the stack first, then the repo)` | remove the stack in one `apply`, then the repo |
+| `compose stack "x" needs file (relative to the repo)` | add `file` |

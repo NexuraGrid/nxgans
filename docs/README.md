@@ -13,7 +13,7 @@ what you want to do; every page links to the next one.
 | Copy a complete, working setup for my case | [Examples (cookbook)](examples.md) |
 | Look up a command or flag | [CLI reference](cli.md) |
 | Look up an inventory field | [Inventory reference](inventory.md) |
-| Look up a state section (packages, users, repos, containers...) | [State reference](state/README.md) |
+| Look up a state section (packages, users, repos, containers, commands...) | [State reference](state/README.md) |
 | Fix an error | [Troubleshooting](troubleshooting.md) |
 
 ## How do I connect to my server?
@@ -57,9 +57,11 @@ table is in [connection/README.md](connection/README.md).
   [users and groups](state/users-and-groups.md) ·
   [files and directories](state/files.md) ·
   [templates](state/templates.md) ·
+  [editing existing files](state/edits.md) ·
   [git repositories](state/repos.md) ·
   [sudo rules](state/sudoers.md) ·
-  [containers and compose](state/containers.md)
+  [containers and compose](state/containers.md) ·
+  [commands](state/commands.md)
 - [Templating language](templating.md): `.Vars`, `.Host`, `secret`, `has`, per-host values in the state.
 - [Secrets](secrets.md): plain and age-encrypted files, `nxgans secrets`, team workflow.
 - [Windows hosts](windows.md): `os: windows`, winget, files and templates.
