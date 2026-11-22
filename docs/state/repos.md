@@ -1,8 +1,9 @@
 # Git repositories (`repos`)
 
 `repos` clones a project from git onto the server and keeps it checked out (detached) at a tag, branch or
-commit. Combined with [templates](templates.md) inside the repo, one `apply` deploys the code and its
-configuration (`.env`, `.htaccess`...). Step by step with checks:
+commit. Combined with [templates](templates.md) or [edits](edits.md) inside the repo, one `apply` deploys the
+code and its configuration (`.env`, `.htaccess`...). A compose stack can also be
+[built from the repo](containers.md#stacks-built-from-a-repo). Step by step with checks:
 [setup guide, step 10](../setup-guide.md#10-clone-a-project-from-git).
 
 ```yaml
@@ -134,8 +135,8 @@ nxgans templates wrote (uploads, `storage/`, logs and other ignored files count)
 
 ## Order
 
-Deploy keys, then repos, run after `users` and before `files` and `templates`, so those can write into the
-working tree.
+Deploy keys, then repos, run after `users` and before `files`, `templates`, `env_files` and `blocks`, so those
+can write into the working tree, and before `compose`, so a stack built from the repo uses the new commit.
 
 ## Errors
 

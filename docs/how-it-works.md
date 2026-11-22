@@ -9,7 +9,7 @@ really there, and changes **only what differs**.
 | File | Answers | Contains |
 |------|---------|----------|
 | **Inventory** (`inventory.yaml`) | *Where* and *how*? | hosts, SSH user, key, proxy or bastion, sudo, OS, container runtime, variables, groups |
-| **State** (`state.yaml`) | *What*? | packages, users, groups, files, templates, git repos, sudo rules, containers, compose stacks |
+| **State** (`state.yaml`) | *What*? | packages, users, groups, files, templates, edits of existing files, git repos, sudo rules, containers, compose stacks, commands |
 
 Optional extras next to them:
 
@@ -108,10 +108,12 @@ ones:
 | 8 | `repos` | the owner exists; files and templates may write into the working tree |
 | 9 | `files` | directories that templates write into |
 | 10 | `templates` | |
-| 11 | `sudoers` | |
-| 12 | `containers` | can mount files and templates written above |
-| 13 | `compose` | |
-| 14 | `groups` to remove (`state: absent`) | after the users that referenced them |
+| 11 | `env_files` and `blocks` | edit files the repos and templates above may have written |
+| 12 | `sudoers` | |
+| 13 | `containers` | can mount files and templates written above |
+| 14 | `compose` | a stack built from a repo runs after the repo is updated |
+| 15 | `commands` | can react to any resource above (`on_change`) |
+| 16 | `groups` to remove (`state: absent`) | after the users that referenced them |
 
 ## Reading the output
 

@@ -280,7 +280,9 @@ type stateFile struct {
 // itself may be one of those packages), AppImages (curl or wget may be one
 // too), groups to create,
 // users, group memberships, git repositories (git may be a package, the owner
-// a user, and files and templates may write into them), files, templates, sudo rules, containers, compose stacks, and
+// a user, and files and templates may write into them), files, templates,
+// edits of existing files (env_files and blocks), sudo rules, containers,
+// compose stacks, commands (they may react to any earlier resource), and
 // finally groups to remove (after users that may reference them were handled).
 // Compose files and template sources are relative to the state file.
 // Templates are rendered here for host, with secrets, which may be nil when

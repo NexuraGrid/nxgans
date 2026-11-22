@@ -14,9 +14,12 @@ host and changes only what differs.
 | `repos` | git working trees at a tag, branch or commit, with deploy keys | [repos.md](repos.md) |
 | `files` | owner, group, mode of files; directory creation | [files.md](files.md) |
 | `templates` | files rendered from templates with vars and secrets | [templates.md](templates.md) |
+| `env_files` | listed variables of an existing `.env` | [edits.md](edits.md#env_files) |
+| `blocks` | a marked block inside an existing file (`.htaccess`, ini) | [edits.md](edits.md#blocks) |
 | `sudoers` | sudo rules in `/etc/sudoers.d/` | [sudoers.md](sudoers.md) |
 | `containers` | declarative `docker run` (docker, podman, nerdctl) | [containers.md](containers.md) |
-| `compose` | compose stacks | [containers.md](containers.md#compose) |
+| `compose` | compose stacks, uploaded or built from a repo | [containers.md](containers.md#compose) |
+| `commands` | shell commands run on change, unless a check passes, or always | [commands.md](commands.md) |
 
 Every section is optional. A complete example is [`examples/state.yaml`](../../examples/state.yaml).
 
@@ -28,7 +31,8 @@ Every section is optional. A complete example is [`examples/state.yaml`](../../e
   stack.
 - **Order does not matter** inside the file: resources always run in the
   [fixed order](../how-it-works.md#resource-order).
-- **Relative paths** (`templates.src`, `compose.file`, `repos.known_hosts`) are relative to the state file.
+- **Relative paths** (`templates.src`, `compose.file`, `repos.known_hosts`) are relative to the state file;
+  `compose.file` is relative to the repo when the stack has `repo`.
 - **Per-host values:** any string value containing `{{` is rendered per host
   ([templating](../templating.md#per-host-values-in-the-state)). A literal `{{` must be written
   `{{"{{"}}`.
