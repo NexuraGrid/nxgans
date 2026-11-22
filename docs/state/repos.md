@@ -89,8 +89,10 @@ How nxgans handles the key:
 - git uses **only** that key, with no ssh config or agent, and strict host key checking.
 - The first `plan` shows `install deploy key for <owner>`, then `clone ... (deploy key is installed first)`.
 - Removing `deploy_key` from the entry removes the key from the host.
-- While the state has a `repos` section (`repos: []` is enough), deploy keys of repos no longer in it are
-  removed.
+- A state only touches the keys of the repos it lists, so several states (one per project) can deploy to the
+  same host without removing each other's keys. Deleting an entry from the state leaves its key on the host:
+  to remove a repo and its key, set `state: absent` first (this also deletes the working tree), apply, then
+  delete the entry. To keep the tree and drop only the key, remove `deploy_key` first instead.
 - Anyone who can run code as `owner` can read the key: give it read access to that one repository only.
 
 Another git server than github.com:

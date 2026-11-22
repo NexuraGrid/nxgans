@@ -88,29 +88,3 @@ func TestRepoAbsentListsAtMostTenFiles(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
-
-const listKeys = "if [ -d '/etc/nxgans/repos' ] && [ ! -L '/etc/nxgans/repos' ]; then ls -A -- '/etc/nxgans/repos'; fi"
-
-func TestRepoKeysRemovesKeysOfReposNotInTheState(t *testing.T) {
-	keep := modules.RepoKey{Repo: "/srv/shop"}.Dir()
-	keepName := keep[strings.LastIndex(keep, "/")+1:]
-	fake := porttest.NewFake().On(listKeys, ports.Output{Stdout: keepName + "\n0123456789abcdef\nnotes\n"}).
-		On("for d in '/' '/etc' '/etc/nxgans' '/etc/nxgans/repos'; do if [ -e \"$d\" ] || [ -L \"$d\" ]; then stat -c '%U:%G:%a:%n' -- \"$d\" || exit 1; fi; done",
-			ports.Output{Stdout: "root:root:755:/\nroot:root:755:/etc\nroot:root:711:/etc/nxgans\nroot:root:711:/etc/nxgans/repos\n"})
-
-	changes, err := modules.RepoKeys{Keep: []string{"/srv/shop"}}.Plan(context.Background(), fake)
-
-	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, []string{"rm -rf -- '/etc/nxgans/repos/0123456789abcdef'"}) {
-		t.Fatalf("got %+v err=%v", changes, err)
-	}
-	if changes[0].Resource != "repo-keys[/etc/nxgans/repos]" || !strings.Contains(changes[0].Summary, "no longer in the state") {
-		t.Fatalf("got %+v", changes[0])
-	}
-}
-
-func TestRepoKeysWithNothingToRemoveHasNoChanges(t *testing.T) {
-	changes, err := modules.RepoKeys{}.Plan(context.Background(), porttest.NewFake().On(listKeys, ports.Output{}))
-	if err != nil || len(changes) != 0 {
-		t.Fatalf("got %+v err=%v", changes, err)
-	}
-}

@@ -145,7 +145,7 @@ Resource names in the output:
 | `appimage[<name>]` | `appimages` |
 | `group[<name>]`, `membership[<group>]` | `groups` |
 | `user[<name>]` | `users` |
-| `repo-key[<path>]`, `repo-keys[/etc/nxgans/repos]` | deploy keys of `repos` |
+| `repo-key[<path>]` | deploy keys of `repos` |
 | `repo[<path>]` | `repos` |
 | `file[<path>]` | `files` |
 | `template[<path>]` | `templates` |
