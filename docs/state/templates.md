@@ -49,8 +49,8 @@ DB_PASSWORD={{ secret "db.password" }}
 ## Rules
 
 - The same symlink and parent-directory rules as [files](files.md#safety-rules), and the same
-  [user-folder rule](files.md#paths-below-a-users-folder): below `/home/inre/...` the file is inspected and
-  written as `inre`, owned by it.
+  [user-folder rule](files.md#paths-below-a-users-folder): below `/home/<user>/...` the file is inspected and
+  written as `<user>`, owned by it.
 - The directory must exist. When a `files` entry with `state: directory` creates **exactly** that directory,
   `plan` shows `(after its directory is created)` and `apply` creates the directory first.
 - A path can be managed by `files` or `templates`, not both.

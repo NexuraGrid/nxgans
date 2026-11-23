@@ -75,13 +75,13 @@ nxgans plan  -i inventory.yaml -s state.yaml          # vps1: no changes
 
 ## 2. A home server behind Cloudflare: private repo + .env + container
 
-The server is reached through Cloudflare Access, the user `inre` has sudo with a password, and the app
+The server is reached through Cloudflare Access, the user `<user>` has sudo with a password, and the app
 lives in the user's own folders. Full connection guide: [connection/cloudflared.md](connection/cloudflared.md).
 
 ```yaml
 # inventory.yaml
 defaults:
-  user: inre
+  user: <user>
   key: ~/.ssh/id_ed25519
   known_hosts: ~/.ssh/known_hosts
   become: true
@@ -100,14 +100,14 @@ packages:
   - name: git
 
 repos:
-  - path: /home/inre/Documentos/Containers/Proyects/my-app
+  - path: /home/<user>/Documentos/Containers/Proyects/my-app
     url: git@github.com:acme/my-app.git
     ref: main
-    owner: inre
+    owner: <user>
     deploy_key: my_app.deploy_key
 
 templates:
-  - path: /home/inre/Documentos/Containers/Proyects/my-app/.env   # written as inre, ignored by git
+  - path: /home/<user>/Documentos/Containers/Proyects/my-app/.env   # written as <user>, ignored by git
     src: templates/my-app.env.tmpl
     mode: "0640"
 
@@ -116,7 +116,7 @@ containers:
     image: ghcr.io/acme/my-app:1.0.0
     restart: unless-stopped
     ports: ["127.0.0.1:3000:3000"]
-    volumes: ["/home/inre/Documentos/Containers/Proyects/my-app/.env:/app/.env:ro"]
+    volumes: ["/home/<user>/Documentos/Containers/Proyects/my-app/.env:/app/.env:ro"]
 ```
 
 ```
@@ -147,7 +147,7 @@ nxgans plan  -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --a
 nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --ask-become-pass
 ```
 
-The first `plan` shows `install deploy key for inre`, `clone ... (deploy key is installed first)` and the
+The first `plan` shows `install deploy key for <user>`, `clone ... (deploy key is installed first)` and the
 template `(after the repo is cloned)`. Deploy key setup: [repos](state/repos.md#private-repositories-deploy-keys).
 
 ---

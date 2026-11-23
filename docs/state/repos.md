@@ -12,10 +12,10 @@ repos:
     url: https://github.com/acme/shop.git        # public: https
     ref: v1.2.0                                  # tag, branch or full commit hash
     owner: deploy
-  - path: /home/inre/Documentos/Containers/Proyects/admin   # ...or under the owner's folders
+  - path: /home/<user>/Documentos/Containers/Proyects/admin   # ...or under the owner's folders
     url: git@github.com:acme/admin.git           # private: ssh + read-only deploy key
     ref: main
-    owner: inre
+    owner: <user>
     deploy_key: admin.deploy_key                 # secret key holding the private key
 ```
 
@@ -42,7 +42,7 @@ repos:
 | How the server is used | Example `path` | Folders above it owned by |
 |---|---|---|
 | Managed from root | `/srv/my-app` | root |
-| Used like a normal PC | `/home/inre/Documentos/Containers/Proyects/my-app` | the repo `owner` |
+| Used like a normal PC | `/home/<user>/Documentos/Containers/Proyects/my-app` | the repo `owner` |
 
 - Each existing parent directory must be owned by root or by `owner`, and not writable by another group or
   by everyone. A parent owned by any other user is refused.
@@ -54,7 +54,7 @@ repos:
 Check the parents:
 
 ```sh
-ssh myserver stat -c '%U:%G %a %n' /home/inre /home/inre/Documentos   # no 'w' for group/others
+ssh myserver stat -c '%U:%G %a %n' /home/<user> /home/<user>/Documentos   # no 'w' for group/others
 ```
 
 ## Private repositories: deploy keys
