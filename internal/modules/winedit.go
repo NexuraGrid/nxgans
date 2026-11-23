@@ -14,7 +14,8 @@ import (
 
 // winEdit changes part of an existing file on a Windows host (env_files and
 // blocks). The path and its parents must not be symbolic links or junctions.
-// UTF-8 is edited with or without a BOM (kept); CRLF files keep CRLF. The write
+// UTF-8 is edited with or without a BOM (kept); CRLF files keep CRLF, and mixed
+// line endings are made the same as most lines when the file is written. The write
 // goes over stdin to a temporary file that replaces the original (keeping its
 // ACL), the owner it had is set back, and it fails when the file changed after
 // plan read it.
@@ -61,6 +62,9 @@ try { [Convert]::ToBase64String([IO.File]::ReadAllBytes(` + psv(f.path) + `)) } 
 	if content == text {
 		return nil, nil
 	}
+	if note := enc.normalized(); note != "" {
+		summary += ", " + note
+	}
 	write := `$ErrorActionPreference = 'Stop'
 $p = ` + psv(f.path) + `
 $tmp = $p + '.nxgans-tmp'
@@ -83,14 +87,19 @@ $in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.Copy
 }
 
 // winText is how a Windows text file was written: with a UTF-8 BOM, and with
-// CRLF line endings.
-type winText struct{ bom, crlf bool }
+// CRLF line endings. odd counts the lines that had the other line ending and
+// are written with this one.
+type winText struct {
+	bom, crlf bool
+	odd       int
+}
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // decodeWinText returns the content of raw with LF line endings and without a
-// BOM, and how to write it back. UTF-16 and mixed line endings are refused:
-// editing them would change lines nobody asked to change.
+// BOM, and how to write it back. UTF-16 is refused. Mixed line endings (a line
+// appended with echo >> on the host, for example) are written back as most of
+// the lines are, CRLF when there are as many of each; plan says so.
 func decodeWinText(raw []byte) (string, winText, error) {
 	var enc winText
 	if bytes.HasPrefix(raw, []byte{0xFF, 0xFE}) || bytes.HasPrefix(raw, []byte{0xFE, 0xFF}) {
@@ -100,14 +109,29 @@ func decodeWinText(raw []byte) (string, winText, error) {
 		enc.bom, raw = true, raw[len(utf8BOM):]
 	}
 	s := string(raw)
-	crlf, lf := strings.Count(s, "\r\n"), strings.Count(s, "\n")
-	if crlf > 0 && crlf != lf {
-		return "", enc, errors.New("has mixed line endings (CRLF and LF); make them all the same first")
-	}
+	crlf := strings.Count(s, "\r\n")
+	lf := strings.Count(s, "\n") - crlf
 	if crlf > 0 {
-		enc.crlf, s = true, strings.ReplaceAll(s, "\r\n", "\n")
+		enc.crlf, s = crlf >= lf, strings.ReplaceAll(s, "\r\n", "\n")
+		enc.odd = min(crlf, lf)
 	}
 	return s, enc, nil
+}
+
+// normalized describes the line endings the write changes, "" when none.
+func (e winText) normalized() string {
+	if e.odd == 0 {
+		return ""
+	}
+	to, from := "LF", "CRLF"
+	if e.crlf {
+		to, from = "CRLF", "LF"
+	}
+	lines := "line"
+	if e.odd > 1 {
+		lines = "lines"
+	}
+	return fmt.Sprintf("normalize line endings to %s (%d %s %s)", to, e.odd, from, lines)
 }
 
 func (e winText) encode(s string) []byte {

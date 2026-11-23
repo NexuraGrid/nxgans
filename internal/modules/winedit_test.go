@@ -104,6 +104,46 @@ func TestWinEnvFileWithTheValuesAlreadySetHasNoChanges(t *testing.T) {
 	}
 }
 
+func TestWinEnvFileNormalizesMixedLineEndings(t *testing.T) {
+	for name, tc := range map[string]struct{ old, want, summary string }{
+		"mostly LF (a line appended with echo >>)": {"A=1\nB=2\nC=3\r\n", "A=1\nB=2\nC=3\nD=4\n",
+			"add D, normalize line endings to LF (1 CRLF line)"},
+		"mostly CRLF": {"A=1\r\nB=2\r\nC=3\n", "A=1\r\nB=2\r\nC=3\r\nD=4\r\n",
+			"add D, normalize line endings to CRLF (1 LF line)"},
+		"as many of each": {"A=1\r\nB=2\nC=3\r\nE=5\n", "A=1\r\nB=2\r\nC=3\r\nE=5\r\nD=4\r\n",
+			"add D, normalize line endings to CRLF (2 LF lines)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ch := onlyChange(t, modules.EnvFile{Path: winEnv, Windows: true, Set: map[string]string{"D": "4"}}, winFileWith(tc.old))
+			if ch.Summary != tc.summary {
+				t.Fatalf("summary = %q, want %q", ch.Summary, tc.summary)
+			}
+			if got := string(ch.Uploads[0].Content); got != tc.want {
+				t.Fatalf("content = %q\nwant      %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWinEnvFileLeavesMixedLineEndingsWhenNothingElseChanges(t *testing.T) {
+	changes, err := modules.EnvFile{Path: winEnv, Windows: true, Set: map[string]string{"A": "1"}}.Plan(context.Background(), winFileWith("A=1\nB=2\r\n"))
+	if err != nil || len(changes) != 0 {
+		t.Fatalf("changes=%v err=%v", changes, err)
+	}
+}
+
+func TestWinBlockNormalizesMixedLineEndings(t *testing.T) {
+	ch := onlyChange(t, modules.Block{Path: `C:\inetpub\orbis\.htaccess`, Name: "cache", Windows: true, Content: "ExpiresActive On\n"},
+		winFileWith("Options -Indexes\r\nDirectoryIndex index.php\r\nRewriteEngine On\n"))
+	if ch.Summary != "add block cache, normalize line endings to CRLF (1 LF line)" {
+		t.Fatalf("summary = %q", ch.Summary)
+	}
+	want := "Options -Indexes\r\nDirectoryIndex index.php\r\nRewriteEngine On\r\n# BEGIN nxgans cache\r\nExpiresActive On\r\n# END nxgans cache\r\n"
+	if got := string(ch.Uploads[0].Content); got != want {
+		t.Fatalf("content = %q\nwant      %q", got, want)
+	}
+}
+
 func TestWinBlockUpdatesItsBlockInACRLFFile(t *testing.T) {
 	old := "Options -Indexes\r\n# BEGIN nxgans cache\r\nExpiresActive Off\r\n# END nxgans cache\r\n"
 	ch := onlyChange(t, modules.Block{Path: `C:\inetpub\orbis\.htaccess`, Name: "cache", Windows: true, Content: "ExpiresActive On\n"}, winFileWith(old))
@@ -138,8 +178,6 @@ func TestWinEditErrors(t *testing.T) {
 			"is not a regular file; refusing to edit it"},
 		"junction": {&winEditFS{inspect: ports.Output{ExitCode: 5}}, "refusing to manage a symbolic link or junction"},
 		"utf-16":   {winFileWith("\xFF\xFEA\x00=\x001\x00"), "is UTF-16; only UTF-8 files can be edited (save it as UTF-8 first)"},
-		"mixed line endings": {winFileWith("A=1\r\nB=2\n"),
-			"has mixed line endings (CRLF and LF); make them all the same first"},
 		"changed while read": {&winEditFS{inspect: file.inspect, read: ports.Output{Stdout: base64.StdEncoding.EncodeToString([]byte("A=2\r\n"))}},
 			"changed while plan read it; run plan again"},
 		"read fails": {&winEditFS{inspect: file.inspect, read: ports.Output{ExitCode: 1, Stderr: "Access to the path is denied."}},
