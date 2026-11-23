@@ -1,0 +1,23 @@
+# Two Windows servers run the same modular PHP project (orbis) under Apache.
+# Values that change between them live here and reach the state as {{ .Host.Vars.x }}.
+defaults:
+  os: windows
+  user: Administrator          # an account in the Administrators group
+  key: ~/.ssh/id_ed25519
+  known_hosts: ~/.ssh/known_hosts
+  vars:
+    root: C:\xampp\htdocs\orbis
+
+hosts:
+  - name: orbis-prod
+    address: 203.0.113.30
+    vars:
+      env: production
+      domain: orbis.example.com
+      db_host: 10.0.10.5
+  - name: orbis-staging
+    address: 203.0.113.31
+    vars:
+      env: staging
+      domain: staging.orbis.example.com
+      db_host: 10.0.20.5
