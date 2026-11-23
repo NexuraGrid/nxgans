@@ -134,7 +134,9 @@ security`). On Windows:
 - UTF-8 files are edited, with or without a BOM (the BOM is kept). A UTF-16 file is refused (`is UTF-16; only
   UTF-8 files can be edited (save it as UTF-8 first)`).
 - Line endings are kept: in a CRLF file the changed and new lines get CRLF, an LF file stays LF. A file with both
-  is refused (`has mixed line endings (CRLF and LF); make them all the same first`).
+  (for example a line added on the server with `echo ... >> .env`) is written with the line ending most of its
+  lines have (CRLF when there are as many of each), and `plan` says so: `add MAIL_HOST, normalize line endings
+  to LF (1 CRLF line)`. Nothing else in the file changes. When the state changes nothing, the file is left as is.
 - The new content goes over stdin to a temporary file next to it, which replaces the file, so it keeps its
   permissions, and the owner it had is set back. If someone changed the file after `plan` read it, the write
   fails with `<path> changed after plan read it; run apply again`.
