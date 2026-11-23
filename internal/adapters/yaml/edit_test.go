@@ -85,9 +85,9 @@ func TestLoadStateSecretsAreRefusedInBlocks(t *testing.T) {
 	}
 }
 
-func TestLoadStateEditsAreRefusedOnWindows(t *testing.T) {
+func TestLoadStateEditsNeedWindowsPathsOnWindows(t *testing.T) {
 	_, err := nxyaml.LoadState(write(t, "env_files:\n  - {path: /a/.env, set: {A: '1'}}\n"), nil, templating.Host{OS: nxyaml.OSWindows})
-	if err == nil || !strings.Contains(err.Error(), "env_files is not supported on windows hosts") {
+	if err == nil || !strings.Contains(err.Error(), "env_files /a/.env: path must be an absolute Windows path with a drive letter") {
 		t.Fatalf("got err=%v", err)
 	}
 }

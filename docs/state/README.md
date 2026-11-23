@@ -155,5 +155,6 @@ compose:
 
 ## Linux and Windows
 
-A Windows host (`os: windows`) accepts only `packages` (winget), `files` and `templates`, with different
-rules. Use a separate state file for Windows hosts. See [Windows hosts](../windows.md).
+A Windows host (`os: windows`) accepts only `packages` (winget), `files`, `templates`, `env_files` and
+`blocks`, with different rules. Use a separate state file for Windows hosts; `include` works the same for
+both. See [Windows hosts](../windows.md).

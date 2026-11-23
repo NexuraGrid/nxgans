@@ -41,7 +41,7 @@ from WSL against its own Windows host is in the [handoff](handoff.md#testing-win
 
 ## What the state can contain
 
-Only `packages`, `files` and `templates`. Any other section is refused
+Only `packages`, `files`, `templates`, `env_files` and `blocks`. Any other section is refused
 (`users is not supported on windows hosts yet`), and so is `manager: flatpak`. Use a **separate state file**
 for Windows hosts, and select them with `--group` or `--host`:
 
@@ -105,6 +105,39 @@ templates:
   permissions and gets `owner` again.
 - The folder must exist, or be created by a `files` entry with `state: directory` in the same state (`plan`
   shows `(after its directory is created)`).
+
+## Editing existing files (`env_files`, `blocks`)
+
+```yaml
+env_files:
+  - path: C:\inetpub\orbis\api\.env
+    set:
+      MAIL_HOST: smtp.example.com
+      DB_PASSWORD: '{{ secret "orbis.db_password" }}'
+blocks:
+  - path: C:\inetpub\orbis\.htaccess
+    name: security
+    position: top
+    content: |
+      Options -Indexes
+```
+
+They work as on Linux ([editing existing files](state/edits.md)): only the listed variables, or the lines
+between the block's markers, change, and `plan` prints the same lines (`add MAIL_HOST`, `update block
+security`). On Windows:
+
+- `path` follows the same rules as `files` (absolute, drive letter, no symbolic link or junction in it or its
+  parents). Two entries that differ only in letter case are duplicates, and a path in `files` or `templates`
+  cannot be edited too.
+- The file must exist and be a file (`does not exist (env_files only edits an existing file; create it with
+  templates)`).
+- UTF-8 files are edited, with or without a BOM (the BOM is kept). A UTF-16 file is refused (`is UTF-16; only
+  UTF-8 files can be edited (save it as UTF-8 first)`).
+- Line endings are kept: in a CRLF file the changed and new lines get CRLF, an LF file stays LF. A file with both
+  is refused (`has mixed line endings (CRLF and LF); make them all the same first`).
+- The new content goes over stdin to a temporary file next to it, which replaces the file, so it keeps its
+  permissions, and the owner it had is set back. If someone changed the file after `plan` read it, the write
+  fails with `<path> changed after plan read it; run apply again`.
 
 ## Complete example
 

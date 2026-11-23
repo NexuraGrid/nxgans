@@ -417,13 +417,11 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		edits = append(edits, edit)
 	}
 	for _, b := range f.Blocks {
-		if b.Name == "" {
-			return nil, fmt.Errorf("%s: blocks %s: needs name", path, b.Path)
+		top, err := blockTop(path, b.Path, b.Name, b.Position)
+		if err != nil {
+			return nil, err
 		}
-		if b.Position != "" && b.Position != "top" && b.Position != "bottom" {
-			return nil, fmt.Errorf("%s: blocks %s: position must be top or bottom, got %q", path, b.Path, b.Position)
-		}
-		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: b.Position == "top"}
+		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top}
 		if i := containingRepo(f, b.Path); i >= 0 {
 			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
 		}
@@ -506,7 +504,8 @@ func checkTriggers(path string, all []ports.Resource) error {
 // containingRepo returns the index of the deepest repo whose working tree
 // contains p, or -1.
 // windowsState returns the resources of a Windows host: packages (winget),
-// then files, then templates (rendered like on Linux). Any other section is refused rather than skipped, so nothing in
+// then files, then templates (rendered like on Linux), then env_files and
+// blocks. Any other section is refused rather than skipped, so nothing in
 // the state is silently ignored.
 func windowsState(path string, f stateFile, secrets ports.Secrets, host templating.Host, render bool) ([]ports.Resource, error) {
 	sections := []struct {
@@ -515,12 +514,11 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 	}{
 		{"users", len(f.Users)}, {"groups", len(f.Groups)}, {"repos", len(f.Repos)},
 		{"sudoers", len(f.Sudoers)}, {"appimages", len(f.AppImages)},
-		{"containers", len(f.Containers)}, {"compose", len(f.Compose)},
-		{"env_files", len(f.EnvFiles)}, {"blocks", len(f.Blocks)}, {"commands", len(f.Commands)},
+		{"containers", len(f.Containers)}, {"compose", len(f.Compose)}, {"commands", len(f.Commands)},
 	}
 	for _, s := range sections {
 		if s.n > 0 {
-			return nil, fmt.Errorf("%s: %s is not supported on windows hosts yet (only packages, files and templates; use a separate state file for Windows hosts)", path, s.name)
+			return nil, fmt.Errorf("%s: %s is not supported on windows hosts yet (only packages, files, templates, env_files and blocks; use a separate state file for Windows hosts)", path, s.name)
 		}
 	}
 	// Windows paths are case-insensitive: C:\App and c:\app are one entry.
@@ -580,6 +578,10 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		}
 		templates = append(templates, modules.WinTemplate{Path: canon, Owner: tp.Owner, Content: content, Source: tp.Src, Dir: winCreatedDir(f, canon)})
 	}
+	edits, err := windowsEdits(path, f, seen)
+	if err != nil {
+		return nil, err
+	}
 	var res []ports.Resource
 	for _, p := range f.Packages {
 		switch p.Manager {
@@ -589,7 +591,65 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 			return nil, fmt.Errorf("%s: package %q: manager %s is not available on windows hosts (packages there are installed with winget)", path, p.Name, p.Manager)
 		}
 	}
-	return append(append(res, files...), templates...), nil
+	return append(append(append(res, files...), templates...), edits...), nil
+}
+
+// blockTop checks the name and position of a blocks entry and reports
+// whether a new block goes at the top.
+func blockTop(path, file, name, position string) (bool, error) {
+	if name == "" {
+		return false, fmt.Errorf("%s: blocks %s: needs name", path, file)
+	}
+	if position != "" && position != "top" && position != "bottom" {
+		return false, fmt.Errorf("%s: blocks %s: position must be top or bottom, got %q", path, file, position)
+	}
+	return position == "top", nil
+}
+
+// windowsEdits returns the env_files and blocks of a Windows host. written
+// holds the lower-case paths of files and templates: an edit of one of them
+// is refused, as on Linux, and so are entries that differ only in case.
+func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.Resource, error) {
+	var edits []ports.Resource
+	seen := map[string]string{}
+	canon := func(kind, p, key string) (string, error) {
+		c, err := modules.WindowsPath(p)
+		if err != nil {
+			return "", fmt.Errorf("%s: %s %s: %w", path, kind, p, err)
+		}
+		if _, ok := written[strings.ToLower(c)]; ok {
+			return "", fmt.Errorf("%s: %s %s: the path is also written by files or templates", path, kind, p)
+		}
+		k := kind + "\x00" + strings.ToLower(c) + key // names keep their case, as on Linux
+		if first, ok := seen[k]; ok {
+			entry := map[string]string{"env_files": "env_files", "blocks": "block"}[kind]
+			return "", fmt.Errorf("%s: duplicate %s entry %q (Windows paths are case-insensitive; same as %q)", path, entry, p+key, first)
+		}
+		seen[k] = p + key
+		return c, nil
+	}
+	for _, e := range f.EnvFiles {
+		if len(e.Set) == 0 {
+			return nil, fmt.Errorf("%s: env_files %s: needs set", path, e.Path)
+		}
+		c, err := canon("env_files", e.Path, "")
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, modules.EnvFile{Path: c, Set: e.Set, Windows: true})
+	}
+	for _, b := range f.Blocks {
+		top, err := blockTop(path, b.Path, b.Name, b.Position)
+		if err != nil {
+			return nil, err
+		}
+		c, err := canon("blocks", b.Path, "#"+b.Name)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, modules.Block{Path: c, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Windows: true})
+	}
+	return edits, nil
 }
 
 // winCreatedDir returns the folder that contains the Windows path p when a

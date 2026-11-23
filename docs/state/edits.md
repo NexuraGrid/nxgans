@@ -259,7 +259,8 @@ Each server gets its own values in the same run: `shop-prod` writes `APP_ENV=pro
 - A path can be in `env_files` or `blocks`, not in `files` or `templates` too.
 - A [compose stack built from a repo](containers.md#stacks-built-from-a-repo) without `env` reads the host
   `.env`. It notices the edit and is applied again in the same run.
-- Not supported on Windows hosts yet.
+- On Windows hosts they work the same, with Windows paths; the encoding and line-ending rules are in
+  [Windows hosts](../windows.md#editing-existing-files-env_files-blocks).
 
 ## Errors
 

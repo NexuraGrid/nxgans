@@ -19,16 +19,20 @@ type EnvFile struct {
 	Set       map[string]string
 	Repo      string // working tree that contains Path, if any
 	RepoOwner string // owner of Repo
+	Windows   bool   // Path is a canonical Windows path on a Windows host
 }
 
 func (e EnvFile) ID() string { return "env-file[" + e.Path + "]" }
 
 func (e EnvFile) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
-	return fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t,
-		func(old string) (string, string, error) {
-			content, changed, err := setEnv(old, e.Set)
-			return content, strings.Join(changed, ", "), err
-		})
+	edit := func(old string) (string, string, error) {
+		content, changed, err := setEnv(old, e.Set)
+		return content, strings.Join(changed, ", "), err
+	}
+	if e.Windows {
+		return winEdit{id: e.ID(), path: e.Path, kind: "env_files"}.plan(ctx, t, edit)
+	}
+	return fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t, edit)
 }
 
 var blockName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -44,6 +48,7 @@ type Block struct {
 	Top       bool   // a new block goes first instead of last
 	Repo      string
 	RepoOwner string
+	Windows   bool // Path is a canonical Windows path on a Windows host
 }
 
 func (b Block) ID() string { return "block[" + b.Path + "#" + b.Name + "]" }
@@ -59,17 +64,20 @@ func (b Block) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, er
 	if strings.ContainsAny(comment, " \t\n\r\x00") {
 		return nil, fmt.Errorf("%s: comment must be a marker without spaces, like # or //", b.ID())
 	}
-	return fileEdit{id: b.ID(), path: b.Path, repo: b.Repo, repoOwner: b.RepoOwner, kind: "blocks"}.plan(ctx, t,
-		func(old string) (string, string, error) {
-			content, err := setBlock(old, b.Name, comment, b.Content, b.Top)
-			if err != nil || content == old {
-				return content, "", err
-			}
-			if strings.Contains(old, comment+" BEGIN nxgans "+b.Name+"\n") {
-				return content, "update block " + b.Name, nil
-			}
-			return content, "add block " + b.Name, nil
-		})
+	edit := func(old string) (string, string, error) {
+		content, err := setBlock(old, b.Name, comment, b.Content, b.Top)
+		if err != nil || content == old {
+			return content, "", err
+		}
+		if strings.Contains(old, comment+" BEGIN nxgans "+b.Name+"\n") {
+			return content, "update block " + b.Name, nil
+		}
+		return content, "add block " + b.Name, nil
+	}
+	if b.Windows {
+		return winEdit{id: b.ID(), path: b.Path, kind: "blocks"}.plan(ctx, t, edit)
+	}
+	return fileEdit{id: b.ID(), path: b.Path, repo: b.Repo, repoOwner: b.RepoOwner, kind: "blocks"}.plan(ctx, t, edit)
 }
 
 // fileEdit changes part of an existing file. It is read and written as the
