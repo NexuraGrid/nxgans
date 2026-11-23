@@ -26,6 +26,7 @@ blocks:
 |-------|---------|
 | `path` | absolute path of a dotenv file that already exists |
 | `set` | variables to set; may use `{{ secret }}` |
+| `ignore` | variables of the file the state leaves alone and does not report ([below](#variables-and-lines-the-state-does-not-manage)) |
 
 ```
   ~ env-file[/srv/shop/.env]: add MAIL_HOST, update MAIL_PASSWORD
@@ -51,6 +52,7 @@ blocks:
 | `content` | | lines between the markers; cannot use `{{ secret }}` |
 | `comment` | `#` | marker prefix (`;` for ini files, `//` for others) |
 | `position` | `bottom` | where a **new** block goes: `top` or `bottom` |
+| `ignore` | | lines outside the blocks that the state leaves alone and does not report ([below](#variables-and-lines-the-state-does-not-manage)) |
 
 ```
   ~ block[/var/www/site/.htaccess#cache]: add block cache
@@ -243,6 +245,40 @@ shop-staging: {db_password: "..."}
 
 Each server gets its own values in the same run: `shop-prod` writes `APP_ENV=production`, and
 `shop-staging` writes `APP_ENV=staging`.
+
+## Variables and lines the state does not manage
+
+Someone may add a variable to a `.env` or a line to an `.htaccess` on the server by hand. nxgans never touches
+them, and `plan` says they are there, without counting them as changes or stopping:
+
+```
+  ? env-file[/srv/shop/.env]: 2 variables are not managed: MAIL_PORT, MAIL_USER (run nxgans adopt)
+  ? block[/var/www/site/.htaccess#cache]: 3 lines are not managed (run nxgans adopt)
+web1: no changes
+```
+
+- For `env_files`: every variable of the file that is in neither `set` nor `ignore` (at most five are named).
+- For `blocks`: every line outside **all** the nxgans blocks of the file that is not blank, not a comment and not
+  in `ignore`. Lines are only counted, never shown: they may hold passwords (`SetEnv DB_PASSWORD ...`). The
+  first `blocks` entry of a file reports them, and the `ignore` lists of every entry of that file count.
+- `ignore` stops the note for what is listed:
+
+```yaml
+env_files:
+  - path: /srv/shop/.env
+    set: {APP_ENV: production}
+    ignore: [MAIL_USER, DEBUG]        # variable names
+blocks:
+  - path: /var/www/site/.htaccess
+    name: cache
+    content: |
+      ExpiresActive On
+    ignore:                           # whole lines, as written (spaces around them do not count)
+      - RewriteEngine On
+      - RewriteRule ^api/(.*)$ index.php [L]
+```
+
+- A variable cannot be in `set` and `ignore` at once (`env_files <path>: <name> is in both set and ignore`).
 
 ## Rules for both
 

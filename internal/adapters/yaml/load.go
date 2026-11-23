@@ -9,6 +9,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -248,15 +249,17 @@ type stateFile struct {
 		Vars  map[string]string `yaml:"vars"`
 	} `yaml:"templates"`
 	EnvFiles []struct {
-		Path string            `yaml:"path"`
-		Set  map[string]string `yaml:"set"` // may use {{ secret }}
+		Path   string            `yaml:"path"`
+		Set    map[string]string `yaml:"set"`    // may use {{ secret }}
+		Ignore []string          `yaml:"ignore"` // variables not reported as unmanaged
 	} `yaml:"env_files"`
 	Blocks []struct {
-		Path     string `yaml:"path"`
-		Name     string `yaml:"name"`
-		Content  string `yaml:"content"`
-		Comment  string `yaml:"comment"`
-		Position string `yaml:"position"` // top or bottom (default)
+		Path     string   `yaml:"path"`
+		Name     string   `yaml:"name"`
+		Content  string   `yaml:"content"`
+		Comment  string   `yaml:"comment"`
+		Position string   `yaml:"position"` // top or bottom (default)
+		Ignore   []string `yaml:"ignore"`   // lines outside the blocks not reported as unmanaged
 	} `yaml:"blocks"`
 	Commands []struct {
 		Name     string   `yaml:"name"`
@@ -410,7 +413,10 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		if len(e.Set) == 0 {
 			return nil, fmt.Errorf("%s: env_files %s: needs set", path, e.Path)
 		}
-		edit := modules.EnvFile{Path: e.Path, Set: e.Set}
+		if err := checkIgnore(path, e.Path, e.Set, e.Ignore); err != nil {
+			return nil, err
+		}
+		edit := modules.EnvFile{Path: e.Path, Set: e.Set, Ignore: e.Ignore}
 		if i := containingRepo(f, e.Path); i >= 0 {
 			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
 		}
@@ -421,12 +427,13 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		if err != nil {
 			return nil, err
 		}
-		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top}
+		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Ignore: b.Ignore}
 		if i := containingRepo(f, b.Path); i >= 0 {
 			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
 		}
 		edits = append(edits, edit)
 	}
+	reportBlocks(edits, func(p string) string { return p })
 	for _, s := range f.Sudoers {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
 	}
@@ -632,11 +639,14 @@ func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.
 		if len(e.Set) == 0 {
 			return nil, fmt.Errorf("%s: env_files %s: needs set", path, e.Path)
 		}
+		if err := checkIgnore(path, e.Path, e.Set, e.Ignore); err != nil {
+			return nil, err
+		}
 		c, err := canon("env_files", e.Path, "")
 		if err != nil {
 			return nil, err
 		}
-		edits = append(edits, modules.EnvFile{Path: c, Set: e.Set, Windows: true})
+		edits = append(edits, modules.EnvFile{Path: c, Set: e.Set, Ignore: e.Ignore, Windows: true})
 	}
 	for _, b := range f.Blocks {
 		top, err := blockTop(path, b.Path, b.Name, b.Position)
@@ -647,9 +657,51 @@ func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.
 		if err != nil {
 			return nil, err
 		}
-		edits = append(edits, modules.Block{Path: c, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Windows: true})
+		edits = append(edits, modules.Block{Path: c, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Ignore: b.Ignore, Windows: true})
 	}
+	reportBlocks(edits, strings.ToLower) // Windows paths ignore case
 	return edits, nil
+}
+
+// checkIgnore refuses an empty ignore item and a variable both set and ignored.
+func checkIgnore(path, file string, set map[string]string, ignore []string) error {
+	for _, k := range ignore {
+		if strings.TrimSpace(k) == "" {
+			return fmt.Errorf("%s: env_files %s: ignore has an empty item", path, file)
+		}
+		if _, ok := set[k]; ok {
+			return fmt.Errorf("%s: env_files %s: %s is in both set and ignore", path, file, k)
+		}
+	}
+	return nil
+}
+
+// reportBlocks makes the first block of each file (paths compared after key)
+// report the lines outside every block, ignoring the lines that any block of
+// that file lists in ignore; the other blocks of the file report nothing.
+func reportBlocks(edits []ports.Resource, key func(string) string) {
+	first := map[string]int{}
+	for i, r := range edits {
+		b, ok := r.(modules.Block)
+		if !ok {
+			continue
+		}
+		k := key(b.Path)
+		j, seen := first[k]
+		if !seen {
+			first[k] = i
+			b.Report, b.Ignore = true, append([]string{}, b.Ignore...)
+			edits[i] = b
+			continue
+		}
+		head := edits[j].(modules.Block)
+		for _, line := range b.Ignore {
+			if !slices.Contains(head.Ignore, line) {
+				head.Ignore = append(head.Ignore, line)
+			}
+		}
+		edits[j] = head
+	}
 }
 
 // winCreatedDir returns the folder that contains the Windows path p when a

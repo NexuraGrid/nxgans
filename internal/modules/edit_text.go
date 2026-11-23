@@ -159,3 +159,71 @@ func joinLines(lines []string) string {
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
+
+// unmanagedEnvNote names the variables of a dotenv file that are neither set
+// nor ignored, or returns nil.
+func unmanagedEnvNote(content string, set map[string]string, ignore []string) []string {
+	seen := map[string]bool{}
+	var keys []string
+	for _, line := range splitLines(content) {
+		k, _, _, ok := parseEnvLine(line)
+		if !ok || seen[k] || hasKey(set, k) || slices.Contains(ignore, k) || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		seen[k] = true
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	names := strings.Join(keys, ", ")
+	if len(keys) > 5 {
+		names = strings.Join(keys[:5], ", ") + fmt.Sprintf(" and %d more", len(keys)-5)
+	}
+	if len(keys) == 1 {
+		return []string{"1 variable is not managed: " + names + " (run nxgans adopt)"}
+	}
+	return []string{fmt.Sprintf("%d variables are not managed: %s (run nxgans adopt)", len(keys), names)}
+}
+
+// unmanagedLinesNote counts the lines outside every nxgans block that are not
+// blank, not comments and not ignored, or returns nil. It never shows them.
+func unmanagedLinesNote(content, comment string, ignore []string) []string {
+	n := 0
+	for _, line := range unmanagedLines(content, comment) {
+		if !slices.Contains(ignore, line) {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return nil
+	case 1:
+		return []string{"1 line is not managed (run nxgans adopt)"}
+	}
+	return []string{fmt.Sprintf("%d lines are not managed (run nxgans adopt)", n)}
+}
+
+// unmanagedLines returns the lines, trimmed, outside every
+// "<comment> BEGIN nxgans <name>" ... "<comment> END nxgans <name>" pair,
+// without blank lines and comments.
+func unmanagedLines(content, comment string) []string {
+	var out []string
+	inside := ""
+	for _, line := range splitLines(content) {
+		l := strings.TrimSpace(line)
+		switch {
+		case inside == "" && strings.HasPrefix(l, comment+" BEGIN nxgans "):
+			inside = strings.TrimPrefix(l, comment+" BEGIN nxgans ")
+		case inside != "":
+			if l == comment+" END nxgans "+inside {
+				inside = ""
+			}
+		case l == "" || strings.HasPrefix(l, comment):
+		default:
+			out = append(out, l)
+		}
+	}
+	return out
+}

@@ -28,6 +28,7 @@ type Upload struct {
 type ResourceReport struct {
 	Resource string
 	Changes  []Change
+	Notes    []string // worth knowing, not changes (e.g. variables nxgans does not manage)
 	Applied  bool
 	Err      error
 }

@@ -329,6 +329,9 @@ func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
 			failed++
 			fmt.Fprintf(w, "  ! %s: %s\n", r.Resource, strings.TrimPrefix(r.Err.Error(), r.Resource+": "))
 		}
+		for _, note := range r.Notes {
+			fmt.Fprintf(w, "  ? %s: %s\n", r.Resource, note) // not a change: not counted
+		}
 		for _, c := range r.Changes {
 			if r.Err != nil && cmd == "apply" {
 				continue // already reported as failed
