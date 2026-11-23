@@ -390,6 +390,8 @@ blocks:
 - Secrets in `set` end up in the file with the mode it already has: check that a `.env` is not world-readable.
 - A compose stack that reads the host `.env` (repo stack without `env`) notices the edit and is applied again in
   the same run.
+- A project with several `.env` and `.htaccess` files gets one entry per file, each with its own values: see
+  [several files in one project](docs/state/edits.md#several-files-in-one-project).
 
 ### Commands
 

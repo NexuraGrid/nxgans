@@ -61,6 +61,189 @@ blocks:
 - Broken markers (a `BEGIN` without `END`, repeated, out of order) are an error, never guessed.
 - One file may have several blocks.
 
+## Several files in one project
+
+A project often has more than one `.env` and `.htaccess`: an API, a web front end, an admin panel. Each file
+is its own entry, with its own variables or blocks, so every file gets exactly what it needs.
+
+- `env_files`: one entry per file. The same `path` cannot appear twice; put all the variables of a file in
+  its one `set`.
+- `blocks`: a block is identified by its `path` and `name`. One file can hold several blocks, and the same
+  name (`cache`) can be used in different files.
+
+The examples below use this project:
+
+```text
+/srv/shop/
+├── api/.env                  # Laravel API
+├── web/.env                  # front end
+├── web/public/.htaccess
+├── admin/.env
+├── admin/public/.htaccess
+└── php/php.ini               # mounted into the PHP container
+```
+
+The same works for a project under a user's home, such as `/home/<user>/Documentos/Containers/Proyects/shop/`:
+only the paths change. `<user>` stands for the account that owns the folder.
+
+### Example 1: a different `.env` for each app
+
+Each app needs its own variables, and some names repeat with different values:
+
+```yaml
+env_files:
+  - path: /srv/shop/api/.env
+    set:
+      APP_URL: https://api.shop.example.com
+      DB_DATABASE: shop
+      MAIL_HOST: smtp.example.com
+      MAIL_PASSWORD: '{{ secret "shop.api.mail_password" }}'
+  - path: /srv/shop/web/.env
+    set:
+      APP_URL: https://shop.example.com              # same name, another value: each file is separate
+      API_URL: https://api.shop.example.com
+  - path: /srv/shop/admin/.env
+    set:
+      APP_URL: https://admin.shop.example.com
+      SESSION_LIFETIME: "30"
+```
+
+`plan` prints one line per file and only the variables that change, never the values:
+
+```text
+== myserver (203.0.113.10)
+  ~ env-file[/srv/shop/api/.env]: add MAIL_HOST, add MAIL_PASSWORD
+  ~ env-file[/srv/shop/web/.env]: add API_URL, update APP_URL
+  ~ env-file[/srv/shop/admin/.env]: add SESSION_LIFETIME
+```
+
+Lines follow the order of the state. Only what changes is listed: `api/.env` already had `APP_URL` and
+`DB_DATABASE` with these values, and `admin/.env` already had its `APP_URL`. A file where nothing changes does
+not appear at all, and the variables you do not list are never touched.
+
+### Example 2: several blocks in one `.htaccess`
+
+The front end needs a redirect at the top and cache rules at the bottom. Two blocks in the same file, each
+with its own name:
+
+```yaml
+blocks:
+  - path: /srv/shop/web/public/.htaccess
+    name: redirects
+    position: top                       # a new block goes before the existing rules
+    content: |
+      RewriteEngine On
+      RewriteRule ^old-catalog$ /catalog [R=301,L]
+  - path: /srv/shop/web/public/.htaccess
+    name: cache                         # same file, another block
+    content: |
+      <IfModule mod_expires.c>
+        ExpiresActive On
+        ExpiresByType image/webp "access plus 1 month"
+      </IfModule>
+```
+
+Before, the file only had its own rules:
+
+```apache
+Options -Indexes
+DirectoryIndex index.php
+```
+
+After `apply`, those rules stay as they were, between the two blocks:
+
+```apache
+# BEGIN nxgans redirects
+RewriteEngine On
+RewriteRule ^old-catalog$ /catalog [R=301,L]
+# END nxgans redirects
+Options -Indexes
+DirectoryIndex index.php
+# BEGIN nxgans cache
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType image/webp "access plus 1 month"
+</IfModule>
+# END nxgans cache
+```
+
+To change a rule later, edit its `content`: only the lines between that block's markers are replaced.
+
+### Example 3: the same block name in different files
+
+The front end caches images, and the admin panel must never be cached. Both blocks are called `cache`,
+because they live in different files:
+
+```yaml
+blocks:
+  - path: /srv/shop/web/public/.htaccess
+    name: cache
+    content: |
+      <IfModule mod_expires.c>
+        ExpiresActive On
+        ExpiresByType image/webp "access plus 1 month"
+      </IfModule>
+  - path: /srv/shop/admin/public/.htaccess
+    name: cache
+    content: |
+      Header set Cache-Control "no-store"
+  - path: /srv/shop/php/php.ini
+    name: limits
+    comment: ";"                        # ini files use ; for comments
+    content: |
+      upload_max_filesize = 20M
+      post_max_size = 20M
+```
+
+```text
+  ~ block[/srv/shop/web/public/.htaccess#cache]: update block cache
+  ~ block[/srv/shop/admin/public/.htaccess#cache]: add block cache
+  ~ block[/srv/shop/php/php.ini#limits]: add block limits
+```
+
+The `cache` block of the front end already existed and its content changed (`update`); the other two are new
+(`add`). In `php.ini` the markers are `; BEGIN nxgans limits` and `; END nxgans limits`.
+
+### Example 4: the same files on several servers, with different values
+
+When the same project runs on more than one server, write the entries once and take the values from the
+inventory with `{{ .Host.Vars.x }}` ([per-host values](../templating.md#per-host-values-in-the-state)).
+`path`, `set` and `content` can all use them. `{{ secret }}` works only in `set`.
+
+```yaml
+# inventory.yaml
+hosts:
+  - {name: shop-prod,    address: 203.0.113.10, vars: {domain: shop.example.com,         env: production}}
+  - {name: shop-staging, address: 203.0.113.20, vars: {domain: staging.shop.example.com, env: staging}}
+```
+
+```yaml
+# state.yaml
+env_files:
+  - path: /srv/shop/api/.env
+    set:
+      APP_ENV: "{{ .Host.Vars.env }}"
+      APP_URL: "https://api.{{ .Host.Vars.domain }}"
+      DB_PASSWORD: '{{ secret (printf "%s.db_password" .Host.Name) }}'
+  - path: /srv/shop/web/.env
+    set:
+      APP_URL: "https://{{ .Host.Vars.domain }}"
+blocks:
+  - path: /srv/shop/web/public/.htaccess
+    name: environment
+    content: |
+      SetEnv APP_ENV {{ .Host.Vars.env }}
+```
+
+```yaml
+# secrets: one password per server
+shop-prod: {db_password: "..."}
+shop-staging: {db_password: "..."}
+```
+
+Each server gets its own values in the same run: `shop-prod` writes `APP_ENV=production`, and
+`shop-staging` writes `APP_ENV=staging`.
+
 ## Rules for both
 
 - The file must exist, be a regular file and not a symlink.

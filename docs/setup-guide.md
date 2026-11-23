@@ -921,7 +921,8 @@ env_files:
 again in the same run. Comments, order and the other variables stay as they are. For files that are not
 `KEY=value` (an Apache `.htaccess`), `blocks` keeps a block between `# BEGIN nxgans <name>` and
 `# END nxgans <name>` and leaves the rest. Both only edit files that already exist (README, "Editing existing
-files").
+files"). With several `.env` or `.htaccess` files, give each one its own entry: see
+[several files in one project](state/edits.md#several-files-in-one-project).
 
 > 💡 Check the `.env` is not readable by everyone: `ssh myserver stat -c '%a' <path>` should print `600` or
 > `640`. nxgans keeps whatever mode the file has.
