@@ -144,6 +144,45 @@ func TestWinBlockNormalizesMixedLineEndings(t *testing.T) {
 	}
 }
 
+const nulRefused = `has NUL bytes that nxgans cannot repair (it repairs only lines added at the end in UTF-16, as PowerShell 5.1 ">>" writes them); fix the file by hand`
+
+// utf16le encodes s, whose characters are all below U+0100, as UTF-16LE
+// without a BOM: what PowerShell 5.1 ">>" appends.
+func utf16le(s string) string {
+	var b []byte
+	for _, r := range s {
+		b = append(b, byte(r), 0)
+	}
+	return string(b)
+}
+
+func TestWinEnvFileRepairsLinesAppendedAsUTF16(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old, want, summary string
+		set                map[string]string
+	}{
+		"with another change": {"A=1\nB=2\n" + utf16le("MAIL_PORT=587\r\n"), "A=1\nB=2\nMAIL_PORT=587\nD=4\n",
+			"add D, repair lines written as UTF-16 (1 line), normalize line endings to LF (1 CRLF line)",
+			map[string]string{"D": "4"}},
+		"the appended variable is adopted": {"A=1\nB=2\n" + utf16le("MAIL_PORT=587\r\n"), "A=1\nB=2\nMAIL_PORT=587\n",
+			"repair lines written as UTF-16 (1 line), normalize line endings to LF (1 CRLF line)",
+			map[string]string{"MAIL_PORT": "587"}},
+		"accents, a BOM before the tail, two lines": {"\xEF\xBB\xBFA=1\r\n" + "\xFF\xFE" + utf16le("CITY=Peñol\r\nZ=9\r\n"),
+			"\xEF\xBB\xBFA=1\r\nCITY=Peñol\r\nZ=9\r\nD=4\r\n",
+			"add D, repair lines written as UTF-16 (2 lines)", map[string]string{"D": "4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ch := onlyChange(t, modules.EnvFile{Path: winEnv, Windows: true, Set: tc.set}, winFileWith(tc.old))
+			if ch.Summary != tc.summary {
+				t.Fatalf("summary = %q, want %q", ch.Summary, tc.summary)
+			}
+			if got := string(ch.Uploads[0].Content); got != tc.want {
+				t.Fatalf("content = %q\nwant      %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWinBlockUpdatesItsBlockInACRLFFile(t *testing.T) {
 	old := "Options -Indexes\r\n# BEGIN nxgans cache\r\nExpiresActive Off\r\n# END nxgans cache\r\n"
 	ch := onlyChange(t, modules.Block{Path: `C:\inetpub\orbis\.htaccess`, Name: "cache", Windows: true, Content: "ExpiresActive On\n"}, winFileWith(old))
@@ -176,10 +215,10 @@ func TestWinEditErrors(t *testing.T) {
 			"does not exist (env_files only edits an existing file; create it with templates)"},
 		"directory": {&winEditFS{inspect: ports.Output{Stdout: "directory|" + userSID + "|x|||yes\r\n"}},
 			"is not a regular file; refusing to edit it"},
-		"junction": {&winEditFS{inspect: ports.Output{ExitCode: 5}}, "refusing to manage a symbolic link or junction"},
-		"utf-16":   {winFileWith("\xFF\xFEA\x00=\x001\x00"), "is UTF-16; only UTF-8 files can be edited (save it as UTF-8 first)"},
-		"utf-16 appended without a BOM": {winFileWith("A=1\r\nM\x00A\x00I\x00L\x00=\x001\x00\r\x00\n\x00"),
-			`has NUL bytes: part of it was written as UTF-16 (PowerShell 5.1 ">>" does this); rewrite those lines as UTF-8`},
+		"junction":              {&winEditFS{inspect: ports.Output{ExitCode: 5}}, "refusing to manage a symbolic link or junction"},
+		"utf-16":                {winFileWith("\xFF\xFEA\x00=\x001\x00"), "is UTF-16; only UTF-8 files can be edited (save it as UTF-8 first)"},
+		"utf-16 in the middle":  {winFileWith("A=1\r\n" + utf16le("M=1\r\n") + "B=2\r\n"), nulRefused},
+		"utf-16 beyond latin-1": {winFileWith("A=1\r\nP=\xAC\x20\r\x00\n\x00"), nulRefused},
 		"changed while read": {&winEditFS{inspect: file.inspect, read: ports.Output{Stdout: base64.StdEncoding.EncodeToString([]byte("A=2\r\n"))}},
 			"changed while plan read it; run plan again"},
 		"read fails": {&winEditFS{inspect: file.inspect, read: ports.Output{ExitCode: 1, Stderr: "Access to the path is denied."}},
