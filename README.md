@@ -197,10 +197,10 @@ See [`examples/state.yaml`](examples/state.yaml). Unknown fields are rejected, s
 | `groups` | `name`, `state`, `members`, `not_members` | Users listed in neither set are left untouched. |
 | `users` | `name`, `state`, `shell`, `groups` | `groups` are added, never removed; use `not_members` on the group to remove. `absent` runs `userdel` and keeps the home directory. |
 | `repos` | `path`, `url`, `ref`, `owner`, `deploy_key`, `known_hosts` | Clones `url` (`https://` for public repos) into `path` and keeps it checked out (detached) at `ref`: a tag, a branch or a full commit hash. A tag or commit pins the code; a branch is resolved with `git ls-remote` on every `plan`, which shows `update <old> -> <new>` when it moved. git runs as `owner` (with `runuser`, so connect as root or use `become`), so the files belong to the app user; an existing `path` owned by another user, or that is not a git repository, is an error. Each existing parent directory must be owned by root or by `owner`, and not writable by another group or by everyone; a parent owned by any other user is refused. So `path` can be under a root-owned directory such as `/srv/<app>`, or under the owner's home (`/home/<owner>/projects/<app>`). Under a directory owned by `owner`, that user could swap anything below it, so nxgans runs every command for the repo as `owner` there, including the `mkdir` of the clone and the delete of `state: absent`. Edits made on the host to tracked files are never discarded: while one exists, an update fails with `modified on the host: <files>` until you commit, stash or discard it by hand (untracked files are left to git, which refuses a checkout that would overwrite them). Runs after `users` and before `files` and `templates`, so those can write into the working tree. A private repo sets `deploy_key` to a secret key (from `--secrets`) holding a read-only deploy key (OpenSSH private key, no passphrase) and uses an ssh `url` (`git@github.com:org/app.git` or `ssh://git@host:port/org/app.git`). nxgans keeps it in `/etc/nxgans/repos/<id>/deploy_key` (owned by `owner`, 0600; the key travels over stdin and never appears in commands or `plan`), and git uses only that key, with no ssh config or agent and strict host key checking. github.com's published host keys are built in; any other host needs `known_hosts`, a file (relative to the state file) with its host keys. On the first `apply` `plan` shows the clone "(deploy key is installed first)". Removing `deploy_key` removes the key from the host. Anyone who can run code as `owner` can read the key, so give it read access to that one repo only. `state: absent` (needs `path` and `owner`) deletes the working tree and its deploy key, only when nothing would be lost: a tracked file edited on the host, or any file outside git except the ones nxgans `templates` wrote, makes it fail with the list of files to move away first (uploads, `storage/`, logs and other ignored files count). A template inside an absent repo is an error. Stop the app that writes into the tree before setting `absent`: the checks run when the change is planned, right before the delete, and a file written in between is deleted too. A state only touches the keys of the repos it lists, so several states (one per project) can deploy to the same host; deleting an entry leaves its key on the host, so remove a repo with `state: absent` (apply, then delete the entry). |
-| `files` | `path`, `owner`, `group`, `mode`, `state` | Manages existing files and directories. With `state: directory` the directory is created when missing (missing parents too, like `mkdir -p`; with `become` they belong to root, mode 0755, or to the folder's user below a user's folder) and a path that exists but is not a directory is an error. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are writable by a group other than root or by everyone (otherwise someone could swap the file for a symlink). Below a folder owned by a regular user (a home such as `/home/inre`, or `/srv/app` owned by `deploy`), every command runs as that user (`runuser`), because that user could swap anything there: `owner` must then be empty or that user, `group` one of its groups, and the path must belong to it. A folder of that user that only its own private group can also write (775 from Ubuntu's SSH umask 0002) is accepted when that group has no other members. Parents owned by two different regular users are refused. `runuser` needs root: connect as root or use `become`. |
+| `files` | `path`, `owner`, `group`, `mode`, `state` | Manages existing files and directories. With `state: directory` the directory is created when missing (missing parents too, like `mkdir -p`; with `become` they belong to root, mode 0755, or to the folder's user below a user's folder) and a path that exists but is not a directory is an error. Empty fields are left as is. Refuses symlinks, and refuses any path whose parent directories are writable by a group other than root or by everyone (otherwise someone could swap the file for a symlink). Below a folder owned by a regular user (a home such as `/home/<user>`, or `/srv/app` owned by `deploy`), every command runs as that user (`runuser`), because that user could swap anything there: `owner` must then be empty or that user, `group` one of its groups, and the path must belong to it. A folder of that user that only its own private group can also write (775 from Ubuntu's SSH umask 0002) is accepted when that group has no other members. Parents owned by two different regular users are refused. `runuser` needs root: connect as root or use `become`. |
 | `sudoers` | `name`, `state`, `user` or `group`, `commands`, `nopasswd` | Writes `/etc/sudoers.d/nxgans-<name>`, validated with `visudo` before install. Commands must be absolute paths; `,` `:` `=` `\` `#` are escaped. |
 
-| `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`: below a folder owned by a regular user (for example `/home/inre/Documentos/.env`) the file is inspected and written as that user, owned by it, with the same `owner`/`group` limits. A path can be managed by `files` or `templates`, not both. When its directory is missing but a `files` entry with `state: directory` creates exactly that directory, `plan` shows the template as "(after its directory is created)" instead of failing; `apply` creates the directory first. A `path` inside a `repos` working tree (the deepest one) is written as that repo's `owner` instead (with `runuser`): `owner` must be empty or that user, `group` a group it belongs to, only the directories above the repo are checked, with the `repos` rule (owned by root or by the repo `owner`), and a path inside `.git` is an error. The repo lists these files in `.git/info/exclude` (a `# BEGIN nxgans templates` block, other lines are kept), so git ignores them; a file the repo tracks is an error in `plan`, and `apply` refuses to check out a `ref` that tracks one. `files` inside a repo are still refused. |
+| `templates` | `path`, `src`, `owner`, `group`, `mode`, `vars` | Renders `src` (relative to the state file) and writes it to `path`. `mode` defaults to `0600`. Same symlink and parent-directory rules as `files`: below a folder owned by a regular user (for example `/home/<user>/Documentos/.env`) the file is inspected and written as that user, owned by it, with the same `owner`/`group` limits. A path can be managed by `files` or `templates`, not both. When its directory is missing but a `files` entry with `state: directory` creates exactly that directory, `plan` shows the template as "(after its directory is created)" instead of failing; `apply` creates the directory first. A `path` inside a `repos` working tree (the deepest one) is written as that repo's `owner` instead (with `runuser`): `owner` must be empty or that user, `group` a group it belongs to, only the directories above the repo are checked, with the `repos` rule (owned by root or by the repo `owner`), and a path inside `.git` is an error. The repo lists these files in `.git/info/exclude` (a `# BEGIN nxgans templates` block, other lines are kept), so git ignores them; a file the repo tracks is an error in `plan`, and `apply` refuses to check out a `ref` that tracks one. `files` inside a repo are still refused. |
 | `commands` | `name`, `run`, `dir`, `user`, `unless`, `on_change`, `always` | Runs a shell command only when needed: after a resource of the same run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`). See [Commands](#commands). |
 | `env_files` | `path`, `set` | Sets only the listed variables of a dotenv file that already exists (an app's `.env`); every other line is kept. See [Editing existing files](#editing-existing-files). |
 | `blocks` | `path`, `name`, `content`, `comment`, `position` | Keeps `content` between `# BEGIN nxgans <name>` and `# END nxgans <name>` in a file that already exists (an `.htaccess`); the rest of the file is kept. See [Editing existing files](#editing-existing-files). |
@@ -323,13 +323,13 @@ repos:
     url: https://github.com/acme/shop.git    # public: https
     ref: v1.2.0                              # tag, branch or full commit hash
     owner: deploy
-  - path: /home/inre/Documentos/Containers/Proyects/admin   # ...or under the owner's own folders
+  - path: /home/<user>/Documentos/Containers/Proyects/admin   # ...or under the owner's own folders
     url: git@github.com:acme/admin.git       # private: ssh + a read-only deploy key
     ref: main
-    owner: inre
+    owner: <user>
     deploy_key: admin.deploy_key             # secret holding the OpenSSH private key
 templates:
-  - path: /home/inre/Documentos/Containers/Proyects/admin/.env   # inside the repo: written as inre
+  - path: /home/<user>/Documentos/Containers/Proyects/admin/.env   # inside the repo: written as <user>
     src: templates/admin.env.tmpl
     mode: "0640"
 ```
@@ -355,7 +355,7 @@ rules without owning the whole file (use `templates` for that).
 
 ```yaml
 env_files:
-  - path: /home/inre/Documentos/Containers/Proyects/shop/.env
+  - path: /home/<user>/Documentos/Containers/Proyects/shop/.env
     set:
       MAIL_HOST: smtp.example.com
       MAIL_PASSWORD: '{{ secret "shop.mail_password" }}'
@@ -381,7 +381,7 @@ blocks:
 - The file must exist (`does not exist (env_files only edits an existing file; create it with templates)`), be a
   regular file, not a symlink. The write keeps its owner, group and mode, is atomic (a copy next to it, then `mv`),
   and fails with `<path> changed after plan read it; run apply again` when someone changed the file in between.
-- In a folder owned by a user (`/home/inre/...`) or inside a `repos` working tree, the file is read and written as
+- In a folder owned by a user (`/home/<user>/...`) or inside a `repos` working tree, the file is read and written as
   that user, and must belong to it. Its group must be one of that user's groups (else `has group <g>, and <user> is
   not in it`), because the copy would lose it. Parents follow the same rules as `files` and `templates`.
 - Inside a `repos` working tree, a file git tracks is refused (`<file> is tracked by repo <path>; change it in the
@@ -400,7 +400,7 @@ it runs, so `plan` keeps showing only what will really happen:
 commands:
   - name: migrate
     run: docker compose -p nxgnotes exec -T app node dist-server/migrate.js
-    dir: /home/inre/Documentos/Containers/Proyects/nxgnotes
+    dir: /home/<user>/Documentos/Containers/Proyects/nxgnotes
     on_change:                       # IDs exactly as plan prints them
       - compose[nxgnotes]
   - name: seed
@@ -478,7 +478,7 @@ repos:
   - path: /srv/notes
     url: git@github.com:acme/notes.git
     ref: main
-    owner: inre
+    owner: <user>
     deploy_key: notes_deploy_key
 compose:
   - name: notes

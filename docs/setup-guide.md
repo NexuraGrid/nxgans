@@ -743,7 +743,7 @@ The project can go wherever the client organizes things:
 | How the server is used | Example `path` | Who owns the folders |
 |---|---|---|
 | Managed from root | `/srv/my-app` | root |
-| Used like a normal PC | `/home/inre/Documentos/Containers/Proyects/my-app` | the repo `owner` (`inre`) |
+| Used like a normal PC | `/home/<user>/Documentos/Containers/Proyects/my-app` | the repo `owner` (`<user>`) |
 
 Every folder above `path` must be owned by root or by `owner`, and no other group or user may write to
 it. Under the owner's own folders nxgans runs everything for that repo **as `owner`**, never as root, so
@@ -752,7 +752,7 @@ the user cannot trick root into touching other files.
 **Check it:**
 
 ```sh
-ssh myserver stat -c '%U:%G %a %n' /home/inre /home/inre/Documentos   # owner, and no 'w' for group/others (755, 750 or 700)
+ssh myserver stat -c '%U:%G %a %n' /home/<user> /home/<user>/Documentos   # owner, and no 'w' for group/others (755, 750 or 700)
 ```
 
 ### 10.2 Public repository
@@ -803,10 +803,10 @@ compromised, nothing else of yours is exposed.
 
    ```yaml
    repos:
-     - path: /home/inre/Documentos/Containers/Proyects/my-app
+     - path: /home/<user>/Documentos/Containers/Proyects/my-app
        url: git@github.com:acme/my-app.git
        ref: main
-       owner: inre
+       owner: <user>
        deploy_key: my_app.deploy_key
    ```
 
@@ -820,7 +820,7 @@ ignore it (in `.git/info/exclude`, the project itself is not changed):
 
 ```yaml
 templates:
-  - path: /home/inre/Documentos/Containers/Proyects/my-app/.env
+  - path: /home/<user>/Documentos/Containers/Proyects/my-app/.env
     src: templates/my-app.env.tmpl
     mode: "0640"
 ```
@@ -846,7 +846,7 @@ must be on the server before git can ask GitHub for the commit.
 
 ```sh
 ssh myserver sh -s <<'EOF'
-R=/home/inre/Documentos/Containers/Proyects/my-app
+R=/home/<user>/Documentos/Containers/Proyects/my-app
 stat -c '%U:%G %a %n' "$R" "$R/.env"     # owner's files; .env 640
 git -C "$R" log --oneline -1             # the commit of your ref
 git -C "$R" check-ignore -v .env         # ignored through .git/info/exclude
@@ -877,7 +877,7 @@ Point a `compose` entry at the `repos` entry of step 10. `file` is relative to t
 ```yaml
 compose:
   - name: my-app                 # the compose project name
-    repo: /home/inre/Documentos/Containers/Proyects/my-app
+    repo: /home/<user>/Documentos/Containers/Proyects/my-app
     file: docker-compose.yml
 ```
 
@@ -911,7 +911,7 @@ To add or change one variable of the server's `.env` without touching the rest, 
 
 ```yaml
 env_files:
-  - path: /home/inre/Documentos/Containers/Proyects/my-app/.env
+  - path: /home/<user>/Documentos/Containers/Proyects/my-app/.env
     set:
       MAIL_HOST: smtp.example.com
       MAIL_PASSWORD: '{{ secret "my_app.mail_password" }}'
@@ -934,7 +934,7 @@ A migration, a cache clear, a script of the project. Each command must say **whe
 commands:
   - name: clear-cache
     run: docker compose -p my-app exec -T app php artisan cache:clear
-    dir: /home/inre/Documentos/Containers/Proyects/my-app
+    dir: /home/<user>/Documentos/Containers/Proyects/my-app
     on_change:                     # only when the stack changed in this run
       - compose[my-app]
 ```

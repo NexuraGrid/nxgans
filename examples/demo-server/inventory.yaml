@@ -1,7 +1,7 @@
 # Inventory for trying nxgans on your own server behind Cloudflare Access
 # (see docs/try-on-your-server.md). nxgans runs cloudflared itself.
 defaults:
-  user: inre
+  user: <user>          # your SSH user on the server
   key: ~/.ssh/id_ed25519
   known_hosts: ~/.ssh/known_hosts
   become: true          # needs --ask-become-pass because sudo asks for a password

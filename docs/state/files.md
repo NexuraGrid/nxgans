@@ -49,7 +49,7 @@ Fix a refused parent directory with `sudo chown root:root <dir> && sudo chmod 75
 
 ## Paths below a user's folder
 
-Below a folder owned by a **regular user** (a home such as `/home/inre`, or `/srv/app` owned by `deploy`),
+Below a folder owned by a **regular user** (a home such as `/home/<user>`, or `/srv/app` owned by `deploy`),
 that user could swap anything there. So nxgans runs **every command as that user** (`runuser`), never as
 root:
 
@@ -61,9 +61,9 @@ root:
 
 ```yaml
 files:
-  - path: /home/inre/Documentos/Containers/app
+  - path: /home/<user>/Documentos/Containers/app
     state: directory
-    mode: "0750"                    # owner left empty: it will be inre
+    mode: "0750"                    # owner left empty: it will be <user>
 ```
 
 Known limits: `plan` does not say which user will write; below a root-owned subfolder inside a user's folder,
