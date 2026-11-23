@@ -132,7 +132,10 @@ security`). On Windows:
 - The file must exist and be a file (`does not exist (env_files only edits an existing file; create it with
   templates)`).
 - UTF-8 files are edited, with or without a BOM (the BOM is kept). A UTF-16 file is refused (`is UTF-16; only
-  UTF-8 files can be edited (save it as UTF-8 first)`).
+  UTF-8 files can be edited (save it as UTF-8 first)`), and so is a file with NUL bytes, which is what a line
+  appended with `>>` in Windows PowerShell 5.1 leaves in a UTF-8 file (`has NUL bytes: part of it was written as
+  UTF-16 (PowerShell 5.1 ">>" does this); rewrite those lines as UTF-8`). Add lines on the server with
+  `Add-Content`, or better, in the state.
 - Line endings are kept: in a CRLF file the changed and new lines get CRLF, an LF file stays LF. A file with both
   (for example a line added on the server with `echo ... >> .env`) is written with the line ending most of its
   lines have (CRLF when there are as many of each), and `plan` says so: `add MAIL_HOST, normalize line endings
