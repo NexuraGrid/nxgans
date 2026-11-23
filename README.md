@@ -138,7 +138,7 @@ refused with an error.
   `state: directory` in the same state (`plan` then shows "(after its directory is created)"). `mode` and `group`
   are refused.
 - `env_files` and `blocks` edit existing files as on Linux, with Windows paths (same rules as `files`). UTF-8
-  files are edited with or without a BOM (kept); UTF-16 files are refused; a
+  files are edited with or without a BOM (kept); UTF-16 files (and files with NUL bytes) are refused; a
   CRLF file keeps CRLF, and mixed line endings are made the same as most lines. The write replaces the file through a temporary file next to it (permissions kept, the
   owner set back) and fails when the file changed after `plan` read it. See
   [docs/windows.md](docs/windows.md#editing-existing-files-env_files-blocks).

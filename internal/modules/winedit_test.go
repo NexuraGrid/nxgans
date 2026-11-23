@@ -178,6 +178,8 @@ func TestWinEditErrors(t *testing.T) {
 			"is not a regular file; refusing to edit it"},
 		"junction": {&winEditFS{inspect: ports.Output{ExitCode: 5}}, "refusing to manage a symbolic link or junction"},
 		"utf-16":   {winFileWith("\xFF\xFEA\x00=\x001\x00"), "is UTF-16; only UTF-8 files can be edited (save it as UTF-8 first)"},
+		"utf-16 appended without a BOM": {winFileWith("A=1\r\nM\x00A\x00I\x00L\x00=\x001\x00\r\x00\n\x00"),
+			`has NUL bytes: part of it was written as UTF-16 (PowerShell 5.1 ">>" does this); rewrite those lines as UTF-8`},
 		"changed while read": {&winEditFS{inspect: file.inspect, read: ports.Output{Stdout: base64.StdEncoding.EncodeToString([]byte("A=2\r\n"))}},
 			"changed while plan read it; run plan again"},
 		"read fails": {&winEditFS{inspect: file.inspect, read: ports.Output{ExitCode: 1, Stderr: "Access to the path is denied."}},

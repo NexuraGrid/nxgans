@@ -97,13 +97,17 @@ type winText struct {
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // decodeWinText returns the content of raw with LF line endings and without a
-// BOM, and how to write it back. UTF-16 is refused. Mixed line endings (a line
+// BOM, and how to write it back. UTF-16 is refused, and so is a NUL byte:
+// UTF-16 appended to a UTF-8 file has no BOM to tell it apart. Mixed line endings (a line
 // appended with echo >> on the host, for example) are written back as most of
 // the lines are, CRLF when there are as many of each; plan says so.
 func decodeWinText(raw []byte) (string, winText, error) {
 	var enc winText
 	if bytes.HasPrefix(raw, []byte{0xFF, 0xFE}) || bytes.HasPrefix(raw, []byte{0xFE, 0xFF}) {
 		return "", enc, errors.New("is UTF-16; only UTF-8 files can be edited (save it as UTF-8 first)")
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return "", enc, errors.New(`has NUL bytes: part of it was written as UTF-16 (PowerShell 5.1 ">>" does this); rewrite those lines as UTF-8`)
 	}
 	if bytes.HasPrefix(raw, utf8BOM) {
 		enc.bom, raw = true, raw[len(utf8BOM):]
