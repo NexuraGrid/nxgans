@@ -179,6 +179,7 @@ const (
 var groupName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type stateFile struct {
+	Include  []string `yaml:"include"` // other state files, relative to this one
 	Packages []struct {
 		Name    string `yaml:"name"`
 		State   string `yaml:"state"`
@@ -300,7 +301,7 @@ func CheckState(path string) error {
 
 func loadState(path string, secrets ports.Secrets, host templating.Host, render bool) ([]ports.Resource, error) {
 	var f stateFile
-	if err := decode(path, &f); err != nil {
+	if err := decodeState(path, &f); err != nil {
 		return nil, err
 	}
 	// Values are rendered first, so duplicates are checked on what each host
