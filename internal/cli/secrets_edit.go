@@ -202,22 +202,7 @@ func encryptTo(file string, plain []byte, recipients []string, stderr io.Writer)
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".nxgans-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return secretsfile.WriteAtomic(path, data, mode)
 }
 
 // runEditor opens path with $VISUAL, then $EDITOR, then vi. Like git, the
