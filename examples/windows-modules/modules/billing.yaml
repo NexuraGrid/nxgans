@@ -1,0 +1,17 @@
+# billing: invoices and payments. Its API has its own .env.
+env_files:
+  - path: '{{ .Host.Vars.root }}\billing\api\.env'
+    set:
+      APP_URL: "https://{{ .Host.Vars.domain }}/billing"
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_DATABASE: orbis_billing
+      PAYMENTS_API_KEY: '{{ secret (printf "%s.billing.payments_key" .Host.Name) }}'
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\billing\.htaccess'
+    name: cache
+    content: |
+      <IfModule mod_expires.c>
+        ExpiresActive On
+        ExpiresByType application/pdf "access plus 1 hour"
+      </IfModule>

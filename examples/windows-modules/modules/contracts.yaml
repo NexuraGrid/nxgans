@@ -1,0 +1,18 @@
+# contracts: a backend API plus an automation worker, each with its own .env,
+# and a storage folder that must never be served.
+env_files:
+  - path: '{{ .Host.Vars.root }}\contracts\backend\api\.env'
+    set:
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_DATABASE: orbis_contracts
+      STORAGE_PATH: '{{ .Host.Vars.root }}\contracts\automation\storage'
+  - path: '{{ .Host.Vars.root }}\contracts\automation\.env'
+    set:
+      API_URL: "https://{{ .Host.Vars.domain }}/contracts/api"
+      WORKER_TOKEN: '{{ secret (printf "%s.contracts.worker_token" .Host.Name) }}'
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\contracts\automation\storage\.htaccess'
+    name: deny-all
+    content: |
+      Require all denied

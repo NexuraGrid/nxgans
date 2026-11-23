@@ -1,0 +1,26 @@
+# reports: exports to PDF and Excel. Two blocks in the same .htaccess, plus a
+# block in the PHP ini that ships with the server (";" is its comment marker).
+env_files:
+  - path: '{{ .Host.Vars.root }}\reports\.env'
+    set:
+      EXPORT_PATH: '{{ .Host.Vars.root }}\reports\exports'
+      REPORTS_TIMEZONE: America/Bogota
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\reports\.htaccess'
+    name: downloads
+    position: top
+    content: |
+      <FilesMatch "\.(pdf|xlsx)$">
+        Header set Content-Disposition attachment
+      </FilesMatch>
+  - path: '{{ .Host.Vars.root }}\reports\.htaccess'
+    name: cache
+    content: |
+      Header set Cache-Control "no-store"
+  - path: C:\xampp\php\php.ini
+    name: reports-limits
+    comment: ";"
+    content: |
+      memory_limit = 512M
+      max_execution_time = 120

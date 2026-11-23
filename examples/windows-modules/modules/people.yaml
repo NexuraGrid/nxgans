@@ -1,0 +1,16 @@
+# people: staff records. Users upload documents, so the upload folder must
+# never run scripts.
+env_files:
+  - path: '{{ .Host.Vars.root }}\people\.env'
+    set:
+      UPLOAD_MAX_MB: "20"
+      MAIL_FROM: "people@{{ .Host.Vars.domain }}"
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\people\uploads\.htaccess'
+    name: no-scripts
+    content: |
+      <FilesMatch "\.(php|phtml|phar|cgi|pl|py)$">
+        Require all denied
+      </FilesMatch>
+      Options -ExecCGI

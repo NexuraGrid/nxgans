@@ -13,8 +13,9 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 6 | [A new server with only a password](#6-a-new-server-with-only-a-password) | direct + password | bootstrap the key |
 | 7 | [A Windows workstation](#7-a-windows-workstation) | direct | winget, files, templates |
 | 8 | [A Podman host with a compose stack](#8-a-podman-host-with-a-compose-stack) | direct | `container_runtime`, compose |
+| 9 | [A Windows server with a modular project](#9-a-windows-server-with-a-modular-project-include-env-and-htaccess) | direct | `include`, `env_files` and `blocks` on Windows, five modules |
 
-Working examples in the repository: [`examples/`](../examples/) and [`examples/demo-server/`](../examples/demo-server/).
+Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
 
 ---
 
@@ -376,3 +377,260 @@ nxgans apply -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --a
 
 With `podman-compose`, services you delete from the file are not removed by `up`: remove them by hand.
 Details: [containers and compose](state/containers.md).
+
+## 9. A Windows server with a modular project: `include`, `.env` and `.htaccess`
+
+A PHP project (`orbis`) runs under Apache on two Windows servers, production and staging. It has five
+modules, and each one has its own `.env` and `.htaccess` that already exist on the servers. nxgans only adds
+or changes what the state lists: every other variable and rule stays as it is.
+
+The state is split with [`include`](state/README.md#splitting-the-state-include): `state.yaml` keeps what
+every module shares, and each module has its own file. Values that change between the two servers live in
+the inventory, and the passwords in the secrets, one set per server.
+
+```text
+examples/windows-modules/
+├── inventory.yaml
+├── secrets.example.yaml
+├── state.yaml
+└── modules/
+    ├── billing.yaml
+    ├── people.yaml
+    ├── contracts.yaml
+    ├── helpdesk.yaml
+    └── reports.yaml
+```
+
+```yaml
+# inventory.yaml
+# Two Windows servers run the same modular PHP project (orbis) under Apache.
+# Values that change between them live here and reach the state as {{ .Host.Vars.x }}.
+defaults:
+  os: windows
+  user: Administrator          # an account in the Administrators group
+  key: ~/.ssh/id_ed25519
+  known_hosts: ~/.ssh/known_hosts
+  vars:
+    root: C:\xampp\htdocs\orbis
+
+hosts:
+  - name: orbis-prod
+    address: 203.0.113.30
+    vars:
+      env: production
+      domain: orbis.example.com
+      db_host: 10.0.10.5
+  - name: orbis-staging
+    address: 203.0.113.31
+    vars:
+      env: staging
+      domain: staging.orbis.example.com
+      db_host: 10.0.20.5
+```
+
+```yaml
+# state.yaml
+# orbis: one PHP project with five modules, each with its own .env and .htaccess.
+# This file keeps what every module shares; each module has its own file.
+#
+#   C:\xampp\htdocs\orbis\
+#   ├── .env  .htaccess                      shared (this file)
+#   ├── billing\api\.env  billing\.htaccess  modules/billing.yaml
+#   ├── people\.env  people\uploads\.htaccess modules/people.yaml
+#   ├── contracts\backend\api\.env
+#   │   contracts\automation\.env
+#   │   contracts\automation\storage\.htaccess modules/contracts.yaml
+#   ├── helpdesk\.env  helpdesk\tests\.htaccess modules/helpdesk.yaml
+#   └── reports\.env  reports\.htaccess      modules/reports.yaml
+#
+# nxgans only edits files that already exist: every .env keeps the variables
+# it has, and every .htaccess keeps its own rules outside the nxgans blocks.
+include:
+  - modules/billing.yaml
+  - modules/people.yaml
+  - modules/contracts.yaml
+  - modules/helpdesk.yaml
+  - modules/reports.yaml
+
+env_files:
+  - path: '{{ .Host.Vars.root }}\.env'
+    set:
+      APP_ENV: "{{ .Host.Vars.env }}"
+      APP_URL: "https://{{ .Host.Vars.domain }}"
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_PASSWORD: '{{ secret (printf "%s.db_password" .Host.Name) }}'
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\.htaccess'
+    name: security
+    position: top
+    content: |
+      Options -Indexes
+      <FilesMatch "^\.env$">
+        Require all denied
+      </FilesMatch>
+  - path: '{{ .Host.Vars.root }}\.htaccess'
+    name: https
+    content: |
+      RewriteEngine On
+      RewriteCond %{HTTPS} off
+      RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+```
+
+```yaml
+# modules/billing.yaml
+# billing: invoices and payments. Its API has its own .env.
+env_files:
+  - path: '{{ .Host.Vars.root }}\billing\api\.env'
+    set:
+      APP_URL: "https://{{ .Host.Vars.domain }}/billing"
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_DATABASE: orbis_billing
+      PAYMENTS_API_KEY: '{{ secret (printf "%s.billing.payments_key" .Host.Name) }}'
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\billing\.htaccess'
+    name: cache
+    content: |
+      <IfModule mod_expires.c>
+        ExpiresActive On
+        ExpiresByType application/pdf "access plus 1 hour"
+      </IfModule>
+```
+
+```yaml
+# modules/people.yaml
+# people: staff records. Users upload documents, so the upload folder must
+# never run scripts.
+env_files:
+  - path: '{{ .Host.Vars.root }}\people\.env'
+    set:
+      UPLOAD_MAX_MB: "20"
+      MAIL_FROM: "people@{{ .Host.Vars.domain }}"
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\people\uploads\.htaccess'
+    name: no-scripts
+    content: |
+      <FilesMatch "\.(php|phtml|phar|cgi|pl|py)$">
+        Require all denied
+      </FilesMatch>
+      Options -ExecCGI
+```
+
+```yaml
+# modules/contracts.yaml
+# contracts: a backend API plus an automation worker, each with its own .env,
+# and a storage folder that must never be served.
+env_files:
+  - path: '{{ .Host.Vars.root }}\contracts\backend\api\.env'
+    set:
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_DATABASE: orbis_contracts
+      STORAGE_PATH: '{{ .Host.Vars.root }}\contracts\automation\storage'
+  - path: '{{ .Host.Vars.root }}\contracts\automation\.env'
+    set:
+      API_URL: "https://{{ .Host.Vars.domain }}/contracts/api"
+      WORKER_TOKEN: '{{ secret (printf "%s.contracts.worker_token" .Host.Name) }}'
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\contracts\automation\storage\.htaccess'
+    name: deny-all
+    content: |
+      Require all denied
+```
+
+```yaml
+# modules/helpdesk.yaml
+# helpdesk: tickets and email. Its tests folder lives in the web root and must
+# not be reachable from the internet.
+env_files:
+  - path: '{{ .Host.Vars.root }}\helpdesk\.env'
+    set:
+      MAIL_HOST: smtp.example.com
+      MAIL_PORT: "587"
+      MAIL_PASSWORD: '{{ secret (printf "%s.helpdesk.mail_password" .Host.Name) }}'
+      TICKETS_URL: "https://{{ .Host.Vars.domain }}/helpdesk"
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\helpdesk\tests\.htaccess'
+    name: deny-all
+    content: |
+      Require all denied
+```
+
+```yaml
+# modules/reports.yaml
+# reports: exports to PDF and Excel. Two blocks in the same .htaccess, plus a
+# block in the PHP ini that ships with the server (";" is its comment marker).
+env_files:
+  - path: '{{ .Host.Vars.root }}\reports\.env'
+    set:
+      EXPORT_PATH: '{{ .Host.Vars.root }}\reports\exports'
+      REPORTS_TIMEZONE: America/Bogota
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\reports\.htaccess'
+    name: downloads
+    position: top
+    content: |
+      <FilesMatch "\.(pdf|xlsx)$">
+        Header set Content-Disposition attachment
+      </FilesMatch>
+  - path: '{{ .Host.Vars.root }}\reports\.htaccess'
+    name: cache
+    content: |
+      Header set Cache-Control "no-store"
+  - path: C:\xampp\php\php.ini
+    name: reports-limits
+    comment: ";"
+    content: |
+      memory_limit = 512M
+      max_execution_time = 120
+```
+
+```yaml
+# secrets.example.yaml
+# Copy to secrets.yaml (ignored by git), fill in the values, and encrypt it:
+#   nxgans secrets encrypt -R .age-recipients -o secrets.yaml.age secrets.yaml
+# One set of values per server: the state reads them with printf "%s..." .Host.Name.
+orbis-prod:
+  db_password: change-me
+  billing: {payments_key: change-me}
+  contracts: {worker_token: change-me}
+  helpdesk: {mail_password: change-me}
+orbis-staging:
+  db_password: change-me
+  billing: {payments_key: change-me}
+  contracts: {worker_token: change-me}
+  helpdesk: {mail_password: change-me}
+```
+
+Try it on staging first:
+
+```sh
+cd examples/windows-modules
+nxgans plan  -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --host orbis-staging
+nxgans apply -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --host orbis-staging
+```
+
+`plan` lists one line per file that changes, never the values. On a server where some variables are already
+right, it looks like this:
+
+```text
+== orbis-staging (203.0.113.31)
+  ~ env-file[C:\xampp\htdocs\orbis\.env]: add DB_PASSWORD, update APP_URL
+  ~ env-file[C:\xampp\htdocs\orbis\billing\api\.env]: add PAYMENTS_API_KEY
+  ~ env-file[C:\xampp\htdocs\orbis\contracts\automation\.env]: add WORKER_TOKEN
+  ~ block[C:\xampp\htdocs\orbis\.htaccess#security]: add block security
+  ~ block[C:\xampp\htdocs\orbis\people\uploads\.htaccess#no-scripts]: add block no-scripts
+  ~ block[C:\xampp\php\php.ini#reports-limits]: update block reports-limits
+```
+
+- **Adding a module** is one new file under `modules/` and one line in `include`.
+- **The same state serves both servers:** `root`, `env`, `domain` and `db_host` come from the inventory, and
+  each server reads its own secrets (`printf "%s.db_password" .Host.Name`).
+- **Every file must exist** on the server: nxgans edits `.env` and `.htaccess` files, it does not create them
+  (use `templates` for that).
+- **Windows rules:** UTF-8 files (a BOM is kept), CRLF kept, UTF-16 refused. See
+  [Windows hosts](windows.md#editing-existing-files-env_files-blocks).

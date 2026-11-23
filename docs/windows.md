@@ -139,6 +139,9 @@ security`). On Windows:
   permissions, and the owner it had is set back. If someone changed the file after `plan` read it, the write
   fails with `<path> changed after plan read it; run apply again`.
 
+A complete project with five modules, `include` and per-server values is
+[example 9 of the cookbook](examples.md#9-a-windows-server-with-a-modular-project-include-env-and-htaccess).
+
 ## Complete example
 
 ```yaml

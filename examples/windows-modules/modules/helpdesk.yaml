@@ -1,0 +1,15 @@
+# helpdesk: tickets and email. Its tests folder lives in the web root and must
+# not be reachable from the internet.
+env_files:
+  - path: '{{ .Host.Vars.root }}\helpdesk\.env'
+    set:
+      MAIL_HOST: smtp.example.com
+      MAIL_PORT: "587"
+      MAIL_PASSWORD: '{{ secret (printf "%s.helpdesk.mail_password" .Host.Name) }}'
+      TICKETS_URL: "https://{{ .Host.Vars.domain }}/helpdesk"
+
+blocks:
+  - path: '{{ .Host.Vars.root }}\helpdesk\tests\.htaccess'
+    name: deny-all
+    content: |
+      Require all denied
