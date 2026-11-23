@@ -137,6 +137,11 @@ refused with an error.
   file keeps its permissions and gets `owner` again. The folder must exist, or be created by a `files` entry with
   `state: directory` in the same state (`plan` then shows "(after its directory is created)"). `mode` and `group`
   are refused.
+- `env_files` and `blocks` edit existing files as on Linux, with Windows paths (same rules as `files`). UTF-8
+  files are edited with or without a BOM (kept); UTF-16 files and files with mixed line endings are refused; a
+  CRLF file keeps CRLF. The write replaces the file through a temporary file next to it (permissions kept, the
+  owner set back) and fails when the file changed after `plan` read it. See
+  [docs/windows.md](docs/windows.md#editing-existing-files-env_files-blocks).
 - Any other section of the state (`users`, `groups`, ...) is refused on a Windows host
   (`users is not supported on windows hosts yet`), so use a separate state file for Windows hosts, for example
   with `--group`. `manager: flatpak` is refused too.

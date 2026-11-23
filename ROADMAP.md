@@ -10,6 +10,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Compose stacks built from a repo**: `compose` with `repo:` runs the compose file of a `repos` working tree (build contexts work) and rebuilds it with `up -d --build` when the repo moves to another commit (README "Stacks built from a repo").
 - **Editing existing files**: `env_files` sets only the listed variables of an existing `.env`; `blocks` keeps a marked block in an existing file such as `.htaccess`. The rest of the file is never touched (README "Editing existing files").
 - **`include` in the state**: one state file lists other state files (one per module of a project); relative files are relative to the file that lists them, for Linux and Windows hosts (`docs/state/README.md` "Splitting the state").
+- **`env_files` and `blocks` on Windows hosts**: edit existing UTF-8 files (BOM and CRLF kept) with the same rules as Linux (`docs/windows.md` "Editing existing files").
 - **Commands**: `commands` runs a shell command only when another resource of the run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`) (README "Commands").
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.

@@ -91,7 +91,7 @@ func TestLoadStateRefusesSectionsWithoutWindowsSupport(t *testing.T) {
 
 		_, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
 
-		want := section + " is not supported on windows hosts yet (only packages, files and templates; use a separate state file for Windows hosts)"
+		want := section + " is not supported on windows hosts yet (only packages, files, templates, env_files and blocks; use a separate state file for Windows hosts)"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: err=%v, want %q", section, err, want)
 		}
@@ -238,5 +238,77 @@ func TestLoadStateWindowsTemplatesErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err=%v\nwant %s", body, err, want)
 		}
+	}
+}
+
+func TestLoadStateWindowsEdits(t *testing.T) {
+	state := writeState(t, `files:
+  - path: C:\inetpub\orbis
+    owner: Administradores
+env_files:
+  - path: c:/inetpub/orbis/api/.env
+    set:
+      DB_PASSWORD: '{{ secret "orbis.db" }}'
+blocks:
+  - path: 'C:\inetpub\orbis\.htaccess'
+    name: cache
+    content: |
+      ExpiresActive On
+  - path: 'C:\inetpub\orbis\.htaccess'
+    name: security
+    comment: '#'
+    position: top
+    content: |
+      Options -Indexes
+`)
+
+	res, err := nxyaml.LoadState(state, mapSecrets{"orbis.db": "pw"}, templating.Host{Name: "orbis", OS: "windows"})
+
+	if err != nil || len(res) != 4 {
+		t.Fatalf("res=%v err=%v", res, err)
+	}
+	if _, ok := res[0].(modules.WinFile); !ok {
+		t.Fatalf("files run before edits, got %T", res[0])
+	}
+	env, ok := res[1].(modules.EnvFile)
+	if !ok || env.Path != `C:\inetpub\orbis\api\.env` || !env.Windows || env.Set["DB_PASSWORD"] != "pw" {
+		t.Fatalf("got %#v", res[1])
+	}
+	b, ok := res[3].(modules.Block)
+	if !ok || b.Path != `C:\inetpub\orbis\.htaccess` || !b.Windows || b.Name != "security" || !b.Top || b.Content != "Options -Indexes\n" {
+		t.Fatalf("got %#v", res[3])
+	}
+}
+
+func TestLoadStateWindowsEditErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"relative path": {"env_files:\n  - path: app/.env\n    set: {A: '1'}\n",
+			`env_files app/.env: path must be an absolute Windows path`},
+		"env file twice in another case": {"env_files:\n  - path: C:\\app\\.env\n    set: {A: '1'}\n  - path: c:\\APP\\.env\n    set: {B: '2'}\n",
+			`duplicate env_files entry "c:\\APP\\.env" (Windows paths are case-insensitive; same as "C:\\app\\.env")`},
+		"block twice in another case": {"blocks:\n  - {path: 'C:\\app\\.htaccess', name: cache, content: x}\n  - {path: 'c:\\app\\.HTACCESS', name: cache, content: y}\n",
+			`duplicate block entry "c:\\app\\.HTACCESS#cache" (Windows paths are case-insensitive; same as "C:\\app\\.htaccess#cache")`},
+		"env file without set": {"env_files:\n  - path: C:\\app\\.env\n",
+			`env_files C:\app\.env: needs set`},
+		"edit of a templated file": {"templates:\n  - {path: 'C:\\app\\.env', src: a.tmpl}\nenv_files:\n  - path: c:\\app\\.ENV\n    set: {A: '1'}\n",
+			`env_files c:\app\.ENV: the path is also written by files or templates`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := writeState(t, tc.body)
+			os.WriteFile(filepath.Join(filepath.Dir(state), "a.tmpl"), []byte("x"), 0o600)
+			_, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadStateWindowsBlockNamesKeepTheirCase(t *testing.T) {
+	// As on Linux, Cache and cache are two blocks; only the path ignores case.
+	state := writeState(t, "blocks:\n  - {path: 'C:\\app\\.htaccess', name: Cache, content: x}\n  - {path: 'c:\\APP\\.htaccess', name: cache, content: y}\n")
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "win1", OS: "windows"})
+	if err != nil || len(res) != 2 {
+		t.Fatalf("res=%v err=%v", res, err)
 	}
 }
