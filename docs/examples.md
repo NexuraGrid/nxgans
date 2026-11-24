@@ -15,6 +15,7 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 8 | [A Podman host with a compose stack](#8-a-podman-host-with-a-compose-stack) | direct | `container_runtime`, compose |
 | 9 | [A Windows server with a modular project](#9-a-windows-server-with-a-modular-project-include-env-and-htaccess) | direct | `include`, `env_files` and `blocks` on Windows, five modules |
 | 10 | [Adopt what was added by hand on the server](#10-adopt-what-was-added-by-hand-on-the-server) | any | `nxgans adopt`, `only`, `position: in-place`, secrets per server |
+| 11 | [Two projects from one repo on the same servers](#11-two-projects-from-one-repo-on-the-same-servers) | any | `projectSecret`, one state per project or one for both |
 
 Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
 
@@ -726,3 +727,142 @@ staging:
 - **`only:`** keeps `SENTRY_DSN` on prod; staging never gets it.
 - **`position: in-place`** wraps the lines where they are, so the order of the `RewriteRule` lines is kept.
 - The full session, every answer and the errors: [nxgans adopt](adopt.md).
+
+---
+
+## 11. Two projects from one repo on the same servers
+
+The same code runs twice on each server: `/srv/shop` and `/srv/shop-b`. Only the values of the variables
+change, and `shop-b` has one variable more (`PAYMENTS_KEY`). The goal: write each project once, never type
+its name in the state, and choose freely between one state per project or one state for both.
+
+**The trick:** name each state file after its project and use `projectSecret`. The project is the name of the
+file that holds the line, so the lines of both files are identical.
+
+```yaml
+# inventory.yaml
+hosts:
+  - name: prod
+    address: 10.0.0.1
+  - name: staging
+    address: 10.0.0.2
+```
+
+```yaml
+# shop.yaml
+env_files:
+  - path: /srv/shop/.env
+    set:
+      APP_ENV: production
+      MAIL_PORT: '{{ projectSecret "MAIL_PORT" }}'       # reads <host>.shop.MAIL_PORT
+      DB_PASSWORD: '{{ projectSecret "DB_PASSWORD" }}'
+```
+
+```yaml
+# shop-b.yaml: the same lines, its own folder, one variable more
+env_files:
+  - path: /srv/shop-b/.env
+    set:
+      APP_ENV: production
+      MAIL_PORT: '{{ projectSecret "MAIL_PORT" }}'       # reads <host>.shop-b.MAIL_PORT
+      DB_PASSWORD: '{{ projectSecret "DB_PASSWORD" }}'
+      PAYMENTS_KEY: '{{ projectSecret "PAYMENTS_KEY" }}'
+```
+
+```yaml
+# secrets.yaml: one file for both projects, grouped by server, then by project
+prod:
+  shop:
+    MAIL_PORT: "587"
+    DB_PASSWORD: "..."
+  shop-b:
+    MAIL_PORT: "2525"
+    DB_PASSWORD: "..."
+    PAYMENTS_KEY: "..."
+staging:
+  shop:
+    MAIL_PORT: "2525"
+    DB_PASSWORD: "..."
+  shop-b:
+    MAIL_PORT: "2525"
+    DB_PASSWORD: "..."
+    PAYMENTS_KEY: "..."
+```
+
+### Option A: one state per project
+
+Run each file on its own. Each team, or each pipeline, handles only its project:
+
+```
+$ nxgans plan -i inventory.yaml -s shop-b.yaml --secrets secrets.yaml
+== prod (10.0.0.1)
+  ~ env-file[/srv/shop-b/.env]: add DB_PASSWORD, add MAIL_PORT, add PAYMENTS_KEY
+prod: 1 change(s) pending
+== staging (10.0.0.2)
+  ~ env-file[/srv/shop-b/.env]: add DB_PASSWORD, add MAIL_PORT, add PAYMENTS_KEY
+staging: 1 change(s) pending
+```
+
+### Option B: one state for both
+
+Add a third file that includes the other two, and run that one. `shop.yaml` and `shop-b.yaml` do not change:
+
+```yaml
+# state.yaml
+include: [shop.yaml, shop-b.yaml]
+```
+
+```
+$ nxgans plan -i inventory.yaml -s state.yaml --secrets secrets.yaml
+== prod (10.0.0.1)
+  ~ env-file[/srv/shop/.env]: add DB_PASSWORD, add MAIL_PORT
+  ~ env-file[/srv/shop-b/.env]: add DB_PASSWORD, add MAIL_PORT, add PAYMENTS_KEY
+prod: 2 change(s) pending
+== staging (10.0.0.2)
+  ~ env-file[/srv/shop/.env]: add DB_PASSWORD, add MAIL_PORT
+  ~ env-file[/srv/shop-b/.env]: add DB_PASSWORD, add MAIL_PORT, add PAYMENTS_KEY
+staging: 2 change(s) pending
+```
+
+You can switch from A to B, or back, at any time: the keys are the same in both, so the secrets file does not
+change.
+
+### Ways to write a secret
+
+All of these work. Pick the shortest one that says what you mean:
+
+| You write | On `prod` it reads | Use it when |
+|---|---|---|
+| `'{{ secret "smtp.password" }}'` | `smtp.password` | the value is the same on every server |
+| `'{{ hostSecret "MAIL_PORT" }}'` | `prod.MAIL_PORT` | each server has its value, one project per server |
+| `'{{ projectSecret "MAIL_PORT" }}'` | `prod.shop-b.MAIL_PORT` (in `shop-b.yaml`) | several projects per server, the project from the file name |
+| `'{{ hostSecret "shop-b.MAIL_PORT" }}'` | `prod.shop-b.MAIL_PORT` | the same, with the project written by hand (the file has another name) |
+| `'{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'` | `prod.MAIL_PORT` | the long form of `hostSecret`, still valid |
+
+In a `.htaccess` block the same functions go as the whole value of a `SetEnv` line, without quotes:
+
+```yaml
+blocks:
+  - path: /srv/shop-b/public/.htaccess
+    name: app
+    content: |
+      SetEnv APP_MODE {{ projectSecret "APP_MODE" }}
+```
+
+### Adding a variable later
+
+Someone adds `NEW_FLAG=1` by hand to `/srv/shop-b/.env`. `plan` reports it, and `adopt` writes it in the
+right file with the short form:
+
+```sh
+nxgans adopt -i inventory.yaml -s state.yaml --project-per-file   # option B
+nxgans adopt -i inventory.yaml -s shop-b.yaml --project-per-file  # option A
+```
+
+Both write `NEW_FLAG: '{{ projectSecret "NEW_FLAG" }}'` in `shop-b.yaml` and the values as
+`<host>.shop-b.NEW_FLAG`. `shop.yaml` is not touched.
+
+- **The file name is the project:** letters, digits, `_` and `-` (`shop-b.yaml`, not `shop b.yaml`).
+- **Renaming a file** changes its keys: `plan` stops with `secret not found: "prod.<new name>.MAIL_PORT"`
+  and touches nothing. Rename the group in the secrets file too.
+- More about both functions: [Templating](templating.md#one-secret-per-server-hostsecret-and-projectsecret).

@@ -191,4 +191,7 @@ prod:
 - Renaming the file changes the keys: `plan` then stops with `secret not found: "prod.<new name>.MAIL_PORT"`
   and touches nothing. Rename the group in the secrets file too.
 
+A complete walk-through, with both layouts side by side and every way to write a secret:
+[Examples, 11](examples.md#11-two-projects-from-one-repo-on-the-same-servers).
+
 Step by step with checks: [setup guide, step 8.4](setup-guide.md#84-the-same-service-on-several-servers-with-different-values).
