@@ -12,6 +12,7 @@ what you want to do; every page links to the next one.
 | Try the demo on a real server behind Cloudflare | [Try it on your server](try-on-your-server.md) |
 | Copy a complete, working setup for my case | [Examples (cookbook)](examples.md) |
 | Look up a command or flag | [CLI reference](cli.md) |
+| Manage a variable or line someone added on the server by hand | [nxgans adopt](adopt.md) |
 | Look up an inventory field | [Inventory reference](inventory.md) |
 | Look up a state section (packages, users, repos, containers, commands...) | [State reference](state/README.md) |
 | Fix an error | [Troubleshooting](troubleshooting.md) |
@@ -64,6 +65,7 @@ table is in [connection/README.md](connection/README.md).
   [commands](state/commands.md)
 - [Templating language](templating.md): `.Vars`, `.Host`, `secret`, `has`, per-host values in the state.
 - [Secrets](secrets.md): plain and age-encrypted files, `nxgans secrets`, team workflow.
+- [Adopting hand-made changes](adopt.md): `nxgans adopt`, for variables and lines added on the server by hand.
 - [Windows hosts](windows.md): `os: windows`, winget, files and templates.
 - [Terminal UI](tui.md): `nxgans tui`.
 

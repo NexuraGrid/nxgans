@@ -40,6 +40,10 @@ go build -o nxgans ./cmd/nxgans
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
 
+When `plan` reports variables or lines added on a server by hand (`? ... not managed (run nxgans adopt)`),
+`nxgans adopt -i <inventory> -s <state>` asks, item by item, which ones the state manages: names go to the
+state, values to a secrets file. See [docs/adopt.md](docs/adopt.md).
+
 Running `apply` twice is safe: the second run reports `no changes`.
 
 ## Terminal UI (optional)

@@ -312,10 +312,15 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		return nil, err
 	}
 	// Values are rendered first, so duplicates are checked on what each host
-	// actually gets.
+	// actually gets. What only other hosts get is not rendered for host.
+	restore := func() {}
+	if render {
+		restore = skipOtherHosts(&f, host.Name)
+	}
 	if err := renderStateValues(path, &f, host, secrets, render); err != nil {
 		return nil, err
 	}
+	restore()
 	if err := checkDuplicates(path, f); err != nil {
 		return nil, err
 	}
@@ -667,6 +672,40 @@ func envOnly(path, file string, set map[string]string, ignore []string, only map
 		return set, ignore, nil
 	}
 	return out, ignore, nil
+}
+
+// skipOtherHosts empties, before the state is rendered for host, the set
+// values and block contents that only: gives to other hosts (they may use
+// secrets that only those hosts have), and returns a function that puts them
+// back as written; envOnly and blockOnly then leave them out for host.
+// CheckState still parses them.
+func skipOtherHosts(f *stateFile, host string) func() {
+	var held []func()
+	for i := range f.EnvFiles {
+		e := &f.EnvFiles[i]
+		for k, hosts := range e.Only {
+			v, ok := e.Set[k]
+			if !ok || len(hosts) == 0 || slices.Contains(hosts, host) {
+				continue
+			}
+			e.Set[k] = ""
+			held = append(held, func() { e.Set[k] = v })
+		}
+	}
+	for i := range f.Blocks {
+		b := &f.Blocks[i]
+		if len(b.Only) == 0 || slices.Contains(b.Only, host) {
+			continue
+		}
+		content := b.Content
+		b.Content = ""
+		held = append(held, func() { b.Content = content })
+	}
+	return func() {
+		for _, put := range held {
+			put()
+		}
+	}
 }
 
 // blockOnly checks the only list of a blocks entry and reports whether host

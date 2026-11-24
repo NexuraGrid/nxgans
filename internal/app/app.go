@@ -72,12 +72,31 @@ func (s *Session) Render(hosts []nxyaml.Host) ([][]ports.Resource, error) {
 	states := make([][]ports.Resource, len(hosts))
 	for i, h := range hosts {
 		var err error
-		states[i], err = nxyaml.LoadState(s.state, s.secrets, templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups, OS: h.OS, ContainerRuntime: h.ContainerRuntime})
+		states[i], err = nxyaml.LoadState(s.state, s.secrets, TemplateHost(h))
 		if err != nil {
 			return nil, fmt.Errorf("host %s: %w", h.Name, err)
 		}
 	}
 	return states, nil
+}
+
+// AdoptEntries returns, for every host, the env_files and blocks entries of
+// the state as written with the resources that host gets (see nxgans adopt),
+// before any connection, like Render.
+func (s *Session) AdoptEntries(hosts []nxyaml.Host) ([][]nxyaml.AdoptEntry, error) {
+	out := make([][]nxyaml.AdoptEntry, len(hosts))
+	for i, h := range hosts {
+		var err error
+		if out[i], err = nxyaml.AdoptEntries(s.state, s.secrets, TemplateHost(h)); err != nil {
+			return nil, fmt.Errorf("host %s: %w", h.Name, err)
+		}
+	}
+	return out, nil
+}
+
+// TemplateHost is what templates of the state see of h.
+func TemplateHost(h nxyaml.Host) templating.Host {
+	return templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups, OS: h.OS, ContainerRuntime: h.ContainerRuntime}
 }
 
 // SelectHosts keeps all hosts, the one named only, or the members of group.
