@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/templating"
 )
@@ -61,7 +62,7 @@ func (r valueRenderer) blockContent(s, field string) (string, error) {
 			return "", misplaced
 		}
 		used[m[2]] = true
-		v, err := setEnvValue(p.keys[n], p.values[n])
+		v, err := modules.SetEnvValue(p.keys[n], p.values[n])
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", field, err)
 		}
@@ -75,29 +76,6 @@ func (r valueRenderer) blockContent(s, field string) (string, error) {
 		return "", misplaced // a piece of a placeholder (slice, printf "%.5s")
 	}
 	return joined, nil
-}
-
-// setEnvValue writes v as one SetEnv argument: as it is when it has no space
-// and does not start with a quote, else in double quotes. Apache has no
-// escape that works for every value: a \ is refused (at the end of a line it
-// joins the next line to the directive), and so is " in a value that needs
-// quotes, like a line break or a control character.
-func setEnvValue(key, v string) (string, error) {
-	for _, c := range v {
-		if c < 0x20 || c == 0x7f {
-			return "", fmt.Errorf("the value of secret %s has a line break or a control character; SetEnv takes one line", key)
-		}
-	}
-	if strings.Contains(v, `\`) {
-		return "", errors.New(`the value of secret ` + key + ` has \, which Apache reads as an escape or as a line continuation; SetEnv cannot hold it`)
-	}
-	if v != "" && !strings.Contains(v, " ") && v[0] != '"' && v[0] != '\'' {
-		return v, nil
-	}
-	if strings.Contains(v, `"`) {
-		return "", errors.New(`the value of secret ` + key + ` needs quotes (it has a space or starts with a quote) and has "; SetEnv cannot hold it`)
-	}
-	return `"` + v + `"`, nil
 }
 
 // placeholders resolves each secret from inner and returns a placeholder for
