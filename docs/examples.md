@@ -740,6 +740,9 @@ its name in the state, and choose freely between one state per project or one st
 **The trick:** name each state file after its project and use `projectSecret`. The project is the name of the
 file that holds the line, so the lines of both files are identical.
 
+The secrets file has three levels, always in this order: **server → project → variable**.
+`projectSecret "MAIL_PORT"` in `shop-b.yaml` on `prod` reads `prod.shop-b.MAIL_PORT`.
+
 ```yaml
 # inventory.yaml
 hosts:
@@ -771,17 +774,20 @@ env_files:
 ```
 
 ```yaml
-# secrets.yaml: one file for both projects, grouped by server, then by project
-prod:
-  shop:
-    MAIL_PORT: "587"
+# secrets.yaml: one file for both projects
+# level 1: the server (host name in the inventory)
+# level 2: the project (name of the state file: shop.yaml -> shop)
+# level 3: the variables
+prod:                    # server
+  shop:                  # project (shop.yaml)
+    MAIL_PORT: "587"     # variables
     DB_PASSWORD: "..."
-  shop-b:
+  shop-b:                # project (shop-b.yaml)
     MAIL_PORT: "2525"
     DB_PASSWORD: "..."
     PAYMENTS_KEY: "..."
-staging:
-  shop:
+staging:                 # server
+  shop:                  # project
     MAIL_PORT: "2525"
     DB_PASSWORD: "..."
   shop-b:
