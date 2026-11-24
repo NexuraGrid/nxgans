@@ -54,7 +54,18 @@ func (h Host) project() (string, error) {
 // {{ .Host.Name }}, {{ .Host.Address }}, {{ .Host.Vars.name }} (inventory).
 type Data struct {
 	Vars map[string]string
-	Host Host
+	Host hostView
+}
+
+// hostView is the Host a template sees: the inventory fields only, so
+// printing {{ .Host }} gives what it always gave.
+type hostView struct {
+	Name             string
+	Address          string
+	Vars             map[string]string
+	Groups           []string
+	OS               string
+	ContainerRuntime string
 }
 
 // Render executes src (Go text/template syntax). Available functions:
@@ -79,8 +90,9 @@ func Render(ctx context.Context, name string, src []byte, vars map[string]string
 	if host.Vars == nil {
 		host.Vars = map[string]string{}
 	}
+	view := hostView{Name: host.Name, Address: host.Address, Vars: host.Vars, Groups: host.Groups, OS: host.OS, ContainerRuntime: host.ContainerRuntime}
 	var buf bytes.Buffer
-	if err := tpl.Execute(&buf, Data{Vars: vars, Host: host}); err != nil {
+	if err := tpl.Execute(&buf, Data{Vars: vars, Host: view}); err != nil {
 		return nil, fmt.Errorf("template %s: %w", name, err)
 	}
 	return buf.Bytes(), nil

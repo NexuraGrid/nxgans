@@ -93,3 +93,18 @@ func TestStateFileIsNotVisibleToTemplates(t *testing.T) {
 		t.Fatalf("got %q err=%v", got, err)
 	}
 }
+
+// The state file is never part of what templates see: printing the whole
+// .Host gives what it gave before projectSecret existed.
+func TestPrintingTheHostDoesNotShowTheStateFile(t *testing.T) {
+	h := templating.Host{Name: "h1", Address: "10.0.0.1", OS: "linux", ContainerRuntime: "docker"}
+	src := []byte(`{{ .Host }} {{ printf "%+v" .Host }}`)
+	want := "{h1 10.0.0.1 map[] [] linux docker} {Name:h1 Address:10.0.0.1 Vars:map[] Groups:[] OS:linux ContainerRuntime:docker}"
+	got, err := templating.Render(context.Background(), "t", src, nil, h.WithStateFile("shop.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
