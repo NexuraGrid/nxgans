@@ -830,13 +830,16 @@ func reportBlocks(edits []ports.Resource, leftOut []modules.Block, key func(stri
 			first[k] = i
 			b.Report, b.Ignore = true, append([]string{}, b.Ignore...)
 			edits[i] = b
-			continue
+			j = i
 		}
 		head := edits[j].(modules.Block)
-		for _, line := range b.Ignore {
-			if !slices.Contains(head.Ignore, line) {
-				head.Ignore = append(head.Ignore, line)
-			}
+		if seen {
+			head.Ignore = addIgnore(head.Ignore, b.Ignore, false)
+		}
+		if b.InPlace {
+			// Its lines are managed: until apply wraps them they are still
+			// outside every block, and must not be reported as unmanaged.
+			head.Ignore = addIgnore(head.Ignore, strings.Split(b.Content, "\n"), true)
 		}
 		edits[j] = head
 	}
@@ -846,13 +849,25 @@ func reportBlocks(edits []ports.Resource, leftOut []modules.Block, key func(stri
 			continue // no block of that file on this host: nothing reports
 		}
 		head := edits[j].(modules.Block)
-		for _, line := range b.Ignore {
-			if !slices.Contains(head.Ignore, line) {
-				head.Ignore = append(head.Ignore, line)
-			}
-		}
+		head.Ignore = addIgnore(head.Ignore, b.Ignore, false)
 		edits[j] = head
 	}
+}
+
+// addIgnore adds the lines that ignore lacks: ignore items as written, or the
+// lines of a block's content trimmed, blank ones left out.
+func addIgnore(ignore, lines []string, content bool) []string {
+	for _, line := range lines {
+		if content {
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+		}
+		if !slices.Contains(ignore, line) {
+			ignore = append(ignore, line)
+		}
+	}
+	return ignore
 }
 
 // winCreatedDir returns the folder that contains the Windows path p when a
