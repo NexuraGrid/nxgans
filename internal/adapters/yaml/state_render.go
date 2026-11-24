@@ -81,7 +81,11 @@ func (r valueRenderer) walk(v reflect.Value, field string, env bool) error {
 			v.SetMapIndex(key, reflect.ValueOf(out))
 		}
 	case reflect.String:
-		out, err := r.value(v.String(), field, false)
+		render := r.value
+		if blockContentField(field) {
+			render = func(s, field string, _ bool) (string, error) { return r.blockContent(s, field) }
+		}
+		out, err := render(v.String(), field, false)
 		if err != nil {
 			return err
 		}

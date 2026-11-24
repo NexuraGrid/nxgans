@@ -77,10 +77,10 @@ func TestLoadStateEditErrors(t *testing.T) {
 	}
 }
 
-func TestLoadStateSecretsAreRefusedInBlocks(t *testing.T) {
+func TestLoadStateSecretsAreRefusedInBlocksOutsideSetEnv(t *testing.T) {
 	body := "blocks:\n  - {path: /a/x, name: n, content: '{{ secret \"k\" }}'}\n"
 	_, err := nxyaml.LoadState(write(t, body), mapSecrets{"k": "v"}, templating.Host{})
-	if err == nil || !strings.Contains(err.Error(), "secrets are only allowed in env values") {
+	if err == nil || !strings.Contains(err.Error(), "a secret can only be the whole value of a SetEnv line") {
 		t.Fatalf("got err=%v", err)
 	}
 }

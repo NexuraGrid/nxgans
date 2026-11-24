@@ -49,7 +49,7 @@ blocks:
 |-------|---------|---------|
 | `path` | | absolute path of a file that already exists |
 | `name` | | block name: letters, digits, `_`, `.` and `-` |
-| `content` | | lines between the markers; cannot use `{{ secret }}` |
+| `content` | | lines between the markers; `{{ secret }}` only as the whole value of a `SetEnv` line ([below](#secrets-in-setenv-lines)) |
 | `comment` | `#` | marker prefix (`;` for ini files, `//` for others) |
 | `position` | `bottom` | where a **new** block goes: `top` or `bottom` |
 | `ignore` | | lines outside the blocks that the state leaves alone and does not report ([below](#variables-and-lines-the-state-does-not-manage)) |
@@ -62,6 +62,34 @@ blocks:
 - Only the lines between `# BEGIN nxgans <name>` and `# END nxgans <name>` are replaced.
 - Broken markers (a `BEGIN` without `END`, repeated, out of order) are an error, never guessed.
 - One file may have several blocks.
+
+### Secrets in `SetEnv` lines
+
+An `.htaccess` often holds values that must not be in git (`SetEnv DB_PASSWORD ...`). In a block, a
+`{{ secret }}` may be the **whole value of a `SetEnv` line**, and nowhere else:
+
+```yaml
+blocks:
+  - path: /var/www/site/.htaccess
+    name: app
+    content: |
+      RewriteEngine On
+      RewriteRule ^api/(.*)$ index.php [L]
+      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
+      SetEnv DB_PASSWORD {{ secret (printf "%s.DB_PASSWORD" .Host.Name) }}
+```
+
+- The value is written as it is; a value with a space, or that starts with a quote, is written in double
+  quotes (`SetEnv X "two words"`).
+- Refused, naming the key and never the value: a value with a line break, a control character or a `\`
+  (Apache reads it as an escape, and at the end of a line it joins the next line to the directive), and a
+  value that needs quotes and holds `"` (Apache has no escape that works for every value).
+- What the secret renders to must be, once, the whole value of a `SetEnv` line. Anywhere else (another
+  directive, the name of `SetEnv`, part of a value, a comment, a condition, `slice` or `html` of it) it fails
+  with `a secret can only be the whole value of a SetEnv line`.
+- The content of a block is never printed: `plan` shows `add block <name>` or `update block <name>`, and it
+  reaches the host over stdin. The file keeps the mode it already has: check that it is not world-readable
+  when it holds secrets (Apache only needs to read it).
 
 ## Several files in one project
 
@@ -210,7 +238,8 @@ The `cache` block of the front end already existed and its content changed (`upd
 
 When the same project runs on more than one server, write the entries once and take the values from the
 inventory with `{{ .Host.Vars.x }}` ([per-host values](../templating.md#per-host-values-in-the-state)).
-`path`, `set` and `content` can all use them. `{{ secret }}` works only in `set`.
+`path`, `set` and `content` can all use them. `{{ secret }}` works only in `set` and in `SetEnv` values of
+`content`.
 
 ```yaml
 # inventory.yaml
@@ -311,3 +340,7 @@ blocks:
 | `the markers of block <name> are out of order or repeated; fix them by hand` | keep one `BEGIN`/`END` pair |
 | `invalid block name "x" (letters, digits, _, . and -)` | rename the block |
 | `<path> changed after plan read it; run apply again` | run `apply` again |
+| `a secret can only be the whole value of a SetEnv line` | write it as `SetEnv NAME {{ secret "key" }}` |
+| `the value of secret <key> has a line break or a control character` | keep the value on one line |
+| `the value of secret <key> has \, which Apache reads as an escape (...)` | change the value, or move it to a template |
+| `the value of secret <key> needs quotes (...) and has "` | change the value, or move it to a template |
