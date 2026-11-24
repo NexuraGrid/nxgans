@@ -27,7 +27,7 @@ func (deniedSecrets) Secret(context.Context, string) (string, error) { return ""
 // Without render (CheckState) the values are only parsed, so a syntax error
 // is still reported before any host is known.
 func renderStateValues(path string, f *stateFile, host templating.Host, secrets ports.Secrets, render bool) error {
-	r := valueRenderer{host: host, secrets: secrets, render: render}
+	r := valueRenderer{host: host.WithStateFile(path), secrets: secrets, render: render, origins: f.origins}
 	if err := r.walk(reflect.ValueOf(f).Elem(), "", false); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
@@ -35,9 +35,10 @@ func renderStateValues(path string, f *stateFile, host templating.Host, secrets 
 }
 
 type valueRenderer struct {
-	host    templating.Host
+	host    templating.Host // with the state file that holds the value
 	secrets ports.Secrets
 	render  bool
+	origins map[string][]string // see stateFile.origins
 }
 
 func (r valueRenderer) walk(v reflect.Value, field string, env bool) error {
@@ -58,8 +59,13 @@ func (r valueRenderer) walk(v reflect.Value, field string, env bool) error {
 			}
 		}
 	case reflect.Slice:
+		origins := r.origins[field] // only sections have origins
 		for i := 0; i < v.Len(); i++ {
-			if err := r.walk(v.Index(i), fmt.Sprintf("%s[%d]", field, i), false); err != nil {
+			entry := r
+			if i < len(origins) {
+				entry.host = r.host.WithStateFile(origins[i])
+			}
+			if err := entry.walk(v.Index(i), fmt.Sprintf("%s[%d]", field, i), false); err != nil {
 				return err
 			}
 		}
