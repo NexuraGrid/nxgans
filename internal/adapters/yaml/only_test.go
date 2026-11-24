@@ -151,3 +151,32 @@ func TestLoadStateWithoutOnlyKeepsEveryEntry(t *testing.T) {
 		t.Fatalf("envs=%+v blocks=%+v", envs, blocks)
 	}
 }
+
+func TestLoadStateOnlyDoesNotRenderWhatOtherHostsGet(t *testing.T) {
+	state := "env_files:\n  - path: /srv/app/.env\n    set:\n      A: '1'\n      DB_PASS: '{{ secret (printf \"%s.DB_PASS\" .Host.Name) }}'\n    only: {DB_PASS: [prod]}\n" +
+		"blocks:\n  - path: /srv/app/.htaccess\n    name: cache\n    content: \"ExpiresActive On\\n\"\n" +
+		"  - path: /srv/app/.htaccess\n    name: adopted\n    only: [prod]\n    ignore: [Options -Indexes]\n    content: |\n      SetEnv APP_MODE {{ secret (printf \"%s.APP_MODE\" .Host.Name) }}\n"
+	p := write(t, state)
+	secrets := fakeSecrets{"prod.DB_PASS": "x", "prod.APP_MODE": "live"}
+
+	// staging has neither secret: what only prod gets is not rendered there.
+	res, err := nxyaml.LoadState(p, secrets, templating.Host{Name: "staging"})
+	if err != nil || len(res) != 2 {
+		t.Fatalf("res=%v err=%v", res, err)
+	}
+	if e := res[0].(modules.EnvFile); len(e.Set) != 1 || e.Set["A"] != "1" {
+		t.Fatalf("env = %+v", e)
+	}
+	if b := res[1].(modules.Block); b.Name != "cache" || strings.Join(b.Ignore, "|") != "Options -Indexes" {
+		t.Fatalf("block = %+v", b)
+	}
+	res, err = nxyaml.LoadState(p, secrets, templating.Host{Name: "prod"})
+	if err != nil || res[0].(modules.EnvFile).Set["DB_PASS"] != "x" || res[2].(modules.Block).Content != "SetEnv APP_MODE live\n" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	// Syntax is still checked for every host.
+	bad := write(t, strings.Replace(state, "{{ secret (printf \"%s.DB_PASS\" .Host.Name) }}", "{{ secret", 1))
+	if err := nxyaml.CheckState(bad); err == nil {
+		t.Fatal("CheckState accepted a broken template")
+	}
+}
