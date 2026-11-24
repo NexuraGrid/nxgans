@@ -35,7 +35,8 @@ func (r valueRenderer) blockContent(s, field string) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	p := &placeholders{inner: r.secrets, prefix: "\x00nxgans-secret-" + hex.EncodeToString(nonce) + "-"}
+	id := hex.EncodeToString(nonce)
+	p := &placeholders{inner: r.secrets, prefix: "\x00nxgans-secret-" + id + "-"}
 	out, err := templating.Render(context.Background(), field, []byte(s), nil, r.host, p)
 	if err != nil {
 		return "", err
@@ -69,24 +70,32 @@ func (r valueRenderer) blockContent(s, field string) (string, error) {
 	if len(used) != len(p.keys) {
 		return "", misplaced // a secret used in logic or not written at all
 	}
-	return strings.Join(lines, ""), nil
+	joined := strings.Join(lines, "")
+	if strings.Contains(joined, id) {
+		return "", misplaced // a piece of a placeholder (slice, printf "%.5s")
+	}
+	return joined, nil
 }
 
 // setEnvValue writes v as one SetEnv argument: as it is when it has no space
 // and does not start with a quote, else in double quotes. Apache has no
-// escape that works for every value, so a value that needs quotes and holds
-// " or \ is refused, like a line break or a control character.
+// escape that works for every value: a \ is refused (at the end of a line it
+// joins the next line to the directive), and so is " in a value that needs
+// quotes, like a line break or a control character.
 func setEnvValue(key, v string) (string, error) {
 	for _, c := range v {
 		if c < 0x20 || c == 0x7f {
 			return "", fmt.Errorf("the value of secret %s has a line break or a control character; SetEnv takes one line", key)
 		}
 	}
+	if strings.Contains(v, `\`) {
+		return "", errors.New(`the value of secret ` + key + ` has \, which Apache reads as an escape or as a line continuation; SetEnv cannot hold it`)
+	}
 	if v != "" && !strings.Contains(v, " ") && v[0] != '"' && v[0] != '\'' {
 		return v, nil
 	}
-	if strings.ContainsAny(v, `"\`) {
-		return "", errors.New(`the value of secret ` + key + ` needs quotes (it has a space or starts with a quote) and has " or \; SetEnv cannot hold it`)
+	if strings.Contains(v, `"`) {
+		return "", errors.New(`the value of secret ` + key + ` needs quotes (it has a space or starts with a quote) and has "; SetEnv cannot hold it`)
 	}
 	return `"` + v + `"`, nil
 }

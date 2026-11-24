@@ -76,7 +76,6 @@ func TestBlockSecretValueIsQuotedWhenNeeded(t *testing.T) {
 		"":                 `SetEnv X ""`,
 		`'quoted'`:         `SetEnv X "'quoted'"`,
 		`a"b`:              `SetEnv X a"b`,
-		`a\b`:              `SetEnv X a\b`,
 		"{{ .Host.Name }}": `SetEnv X "{{ .Host.Name }}"`, // a value is never rendered again
 	}
 	for value, want := range cases {
@@ -106,6 +105,11 @@ func TestBlockSecretOutsideSetEnvValueIsRefused(t *testing.T) {
 		"SetEnv X {{ secret \"k\" }} # comment\n",
 		"SetEnvIf X {{ secret \"k\" }}\n",
 		"# SetEnv X {{ secret \"k\" }}\n",
+		"{{ $x := secret \"k\" }}SetEnv A {{ $x }}\nSetEnv B {{ slice $x 1 }}\n",
+		"{{ $x := secret \"k\" }}SetEnv A {{ $x }}\nSetEnv B {{ $x }}\n",
+		"SetEnv A {{ html (secret \"k\") }}\n",
+		"SetEnv A {{- secret \"k\" -}}\n",
+		"SetEnv A {{ secret \"k\" }}{{ secret \"j\" }}\n",
 	}
 	for _, content := range cases {
 		_, err := loadBlock(t, blockState(content), mapSecrets{"k": value}, templating.Host{})
@@ -124,9 +128,11 @@ func TestBlockSecretValueThatCannotBeWrittenIsRefused(t *testing.T) {
 		"line\nbreak": "the value of secret k has a line break or a control character",
 		"tab\there":   "the value of secret k has a line break or a control character",
 		"nul\x00":     "the value of secret k has a line break or a control character",
-		`two "words"`: `the value of secret k needs quotes (it has a space or starts with a quote) and has " or \`,
-		`two words\`:  `the value of secret k needs quotes (it has a space or starts with a quote) and has " or \`,
-		`"starts`:     `the value of secret k needs quotes (it has a space or starts with a quote) and has " or \`,
+		`two "words"`: `the value of secret k needs quotes (it has a space or starts with a quote) and has "`,
+		`"starts`:     `the value of secret k needs quotes (it has a space or starts with a quote) and has "`,
+		`abc\`:        `the value of secret k has \, which Apache reads as an escape or as a line continuation`,
+		`a\\b`:        `the value of secret k has \, which Apache reads as an escape or as a line continuation`,
+		`two words\`:  `the value of secret k has \, which Apache reads as an escape or as a line continuation`,
 	}
 	for value, want := range cases {
 		_, err := loadBlock(t, blockState("SetEnv X {{ secret \"k\" }}\n"), mapSecrets{"k": value}, templating.Host{})
