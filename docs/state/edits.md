@@ -370,7 +370,8 @@ blocks:
 - A variable cannot be in `set` and `ignore` at once (`env_files <path>: <name> is in both set and ignore`).
 
 [`nxgans adopt`](../adopt.md) asks, item by item, which of them to manage (names to the state, values to a
-secrets file) or to ignore.
+secrets file) or to ignore. Only `.env` values and `SetEnv` values become secrets; any other line it adopts is
+copied into the state as written ([what is protected](../adopt.md#what-is-protected-and-what-is-not)).
 
 ## Rules for both
 
