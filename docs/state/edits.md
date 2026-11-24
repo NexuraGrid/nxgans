@@ -117,6 +117,8 @@ blocks:
 - `blocks`: on a host that is not listed, the block is not planned. Its `ignore` lines still count for the
   other blocks of the file.
 - Every key of `only` must be in `set`, and every list needs at least one host name.
+- What a host does not get is not rendered for it, so a secret that only the listed hosts have is never
+  looked up on the others.
 
 ### Secrets in `SetEnv` lines
 
@@ -366,6 +368,9 @@ blocks:
   a value never has to be written in the state to ignore it. Other items match whole lines only. An item
   `SetEnv NAME` written before this rule existed now also hides `SetEnv NAME <value>` lines.
 - A variable cannot be in `set` and `ignore` at once (`env_files <path>: <name> is in both set and ignore`).
+
+[`nxgans adopt`](../adopt.md) asks, item by item, which of them to manage (names to the state, values to a
+secrets file) or to ignore.
 
 ## Rules for both
 

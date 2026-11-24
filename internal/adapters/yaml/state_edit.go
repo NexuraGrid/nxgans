@@ -114,13 +114,32 @@ func (f *StateFile) ignore(section, path string, items []string) (int, error) {
 	if section != "env_files" && section != "blocks" {
 		return 0, fmt.Errorf("ignore is only for env_files and blocks, not %q", section)
 	}
+	find := func(root *yaml.Node) (*yaml.Node, error) { return findEntry(root, section, path) }
+	expected := func(doc any) map[string]any { return expectedEntry(doc, section, path) }
+	return f.addIgnore(section, path, items, find, expected)
+}
+
+// IgnoreBlock adds items to the ignore list of the blocks entry with path and
+// name, for a file that has several blocks entries (Ignore finds an entry by
+// path alone), and returns how many it added (items already there are
+// skipped). Every blocks entry of a file counts its ignore list.
+func (f *StateFile) IgnoreBlock(path, name string, items ...string) (int, error) {
+	find := func(root *yaml.Node) (*yaml.Node, error) { return findBlock(root, path, name) }
+	expected := func(doc any) map[string]any { return expectedBlock(doc, path, name) }
+	n, err := f.addIgnore("blocks", path, items, find, expected)
+	return n, f.wrap(err)
+}
+
+// addIgnore adds items to the ignore list of the entry find returns;
+// expected returns that entry in the decoded document.
+func (f *StateFile) addIgnore(section, path string, items []string, find func(*yaml.Node) (*yaml.Node, error), expected func(any) map[string]any) (int, error) {
 	added := 0
 	for _, item := range items {
 		root, err := f.root()
 		if err != nil {
 			return added, err
 		}
-		entry, err := findEntry(root, section, path)
+		entry, err := find(root)
 		if err != nil {
 			return added, err
 		}
@@ -129,7 +148,7 @@ func (f *StateFile) ignore(section, path string, items []string) (int, error) {
 			continue
 		}
 		expect := func(doc any) error {
-			e := expectedEntry(doc, section, path)
+			e := expected(doc)
 			l, _ := e["ignore"].([]any)
 			e["ignore"] = append(l, item)
 			return nil
@@ -361,6 +380,9 @@ func (f *StateFile) addBlock(path, name, content string, opts BlockOptions) erro
 	}
 	return f.edit(insertAfter(end, entry(strings.Repeat(" ", entryIndent(after)-2))...), expect)
 }
+
+// Path is the file's path, as given to OpenStateFile.
+func (f *StateFile) Path() string { return f.path }
 
 // Save writes the file when an edit changed it, keeping its mode.
 func (f *StateFile) Save() error {

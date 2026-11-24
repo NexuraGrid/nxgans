@@ -19,3 +19,10 @@ func SetTUI(f func(ctx context.Context, cfg tui.Config) error) func() {
 	startTUI = f
 	return func() { startTUI = old }
 }
+
+// SetTerminal replaces the check that stdin is a terminal in tests.
+func SetTerminal(f func() bool) func() {
+	old := stdinTerminal
+	stdinTerminal = f
+	return func() { stdinTerminal = old }
+}

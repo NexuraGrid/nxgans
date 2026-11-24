@@ -32,12 +32,15 @@ type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
+       nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 
 Commands:
   plan     show what would change on each host, without modifying anything
   apply    apply the changes needed to reach the desired state
   tui      optional terminal UI: pick hosts, review the plan and apply it
+  adopt    pick, in the terminal, which variables and lines added by hand on the hosts
+           the state manages (names to the state, values to a secrets file) or ignores
   secrets  manage age-encrypted secrets files (run "nxgans secrets" for help)
 `
 
@@ -48,6 +51,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	}
 	if len(args) > 0 && args[0] == "tui" {
 		return runTUI(ctx, args[1:], stderr, dial)
+	}
+	if len(args) > 0 && args[0] == "adopt" {
+		return runAdopt(ctx, args[1:], stdout, stderr, dial)
 	}
 	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
 		fmt.Fprint(stderr, usage)
