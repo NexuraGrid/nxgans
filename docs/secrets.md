@@ -125,6 +125,8 @@ nxgans secrets edit -R staging.age-recipients staging.secrets.yaml.age
 | `templates` files | yes | uploaded over stdin, file mode of your choice (default `0600`) |
 | `containers.env`, `compose.env` | yes | over stdin into `0600` env files |
 | `repos.deploy_key` | yes (the key name) | over stdin into a `0600` key file |
+| `env_files.set` | yes | over stdin into the existing file, which keeps its mode |
+| `blocks.content` | only as the whole value of a `SetEnv` line ([how](state/edits.md#secrets-in-setenv-lines)) | over stdin into the existing file, which keeps its mode |
 | any other state value | **no** (`secrets are only allowed in env values`) | |
 | the inventory | no | |
 
@@ -143,6 +145,7 @@ Secrets are never printed by `plan` or `apply`, also with `-v`.
 | `key "x" (line N) is defined twice` | remove the duplicate |
 | `secrets file ... is accessible by other users` | `chmod 600` the plain file, or encrypt it |
 | `secrets are only allowed in env values` | move the secret to `env` or to a template |
+| `a secret can only be the whole value of a SetEnv line` | write it as `SetEnv NAME {{ secret "key" }}` in the block |
 
 Other backends (SOPS, Vault, Bitwarden) can be added behind the `ports.Secrets` interface; see the
 [roadmap](../ROADMAP.md).

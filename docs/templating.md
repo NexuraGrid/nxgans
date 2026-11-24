@@ -125,6 +125,8 @@ Rules:
 - `{{ secret }}` is **only allowed in `env` values** of `containers` and `compose`, which reach the host as a
   `0600` file. Anywhere else it fails with `secrets are only allowed in env values`, because other values can
   show up in commands, `plan -v` output or resource names. For secrets in files, use a `templates` entry.
+  Two more places take them, because their content is never shown: `set` of `env_files`, and the whole value
+  of a `SetEnv` line in a block's `content` ([details](state/edits.md#secrets-in-setenv-lines)).
 - Map **keys** (such as `env` names) are not rendered.
 - Duplicates are checked after rendering: two entries that render to the same name on one host are rejected.
 - A literal `{{` must be escaped: `'{{"{{"}}.Name}}'` becomes `{{.Name}}` (for example in a
