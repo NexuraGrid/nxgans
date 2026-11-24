@@ -17,22 +17,39 @@ import (
 type EnvFile struct {
 	Path      string
 	Set       map[string]string
-	Repo      string // working tree that contains Path, if any
-	RepoOwner string // owner of Repo
-	Windows   bool   // Path is a canonical Windows path on a Windows host
+	Ignore    []string // variables left alone and not reported as unmanaged
+	Repo      string   // working tree that contains Path, if any
+	RepoOwner string   // owner of Repo
+	Windows   bool     // Path is a canonical Windows path on a Windows host
 }
 
 func (e EnvFile) ID() string { return "env-file[" + e.Path + "]" }
 
 func (e EnvFile) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	changes, _, err := e.PlanNotes(ctx, t)
+	return changes, err
+}
+
+// PlanNotes is Plan with a note naming the variables of the file that are
+// neither set nor ignored (see nxgans adopt).
+func (e EnvFile) PlanNotes(ctx context.Context, t ports.Transport) ([]domain.Change, []string, error) {
+	var notes []string
 	edit := func(old string) (string, string, error) {
+		notes = unmanagedEnvNote(old, e.Set, e.Ignore)
 		content, changed, err := setEnv(old, e.Set)
 		return content, strings.Join(changed, ", "), err
 	}
+	var changes []domain.Change
+	var err error
 	if e.Windows {
-		return winEdit{id: e.ID(), path: e.Path, kind: "env_files"}.plan(ctx, t, edit)
+		changes, err = winEdit{id: e.ID(), path: e.Path, kind: "env_files"}.plan(ctx, t, edit)
+	} else {
+		changes, err = fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t, edit)
 	}
-	return fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t, edit)
+	if err != nil {
+		return nil, nil, err
+	}
+	return changes, notes, nil
 }
 
 var blockName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -41,11 +58,15 @@ var blockName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // "<Comment> END nxgans <Name>" lines of a file that already exists on the
 // host (an .htaccess, a config), leaving the rest of the file as it is.
 type Block struct {
-	Path      string
-	Name      string
-	Content   string
-	Comment   string // marker prefix, default "#"
-	Top       bool   // a new block goes first instead of last
+	Path    string
+	Name    string
+	Content string
+	Comment string // marker prefix, default "#"
+	Top     bool   // a new block goes first instead of last
+	// Report, set on one block of each file, notes the lines outside every
+	// nxgans block that are not in Ignore (see nxgans adopt).
+	Report    bool
+	Ignore    []string
 	Repo      string
 	RepoOwner string
 	Windows   bool // Path is a canonical Windows path on a Windows host
@@ -54,6 +75,26 @@ type Block struct {
 func (b Block) ID() string { return "block[" + b.Path + "#" + b.Name + "]" }
 
 func (b Block) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	changes, _, err := b.PlanNotes(ctx, t)
+	return changes, err
+}
+
+// PlanNotes is Plan with, when Report is set, a note counting the lines
+// outside every nxgans block (never showing them: they may hold secrets).
+func (b Block) PlanNotes(ctx context.Context, t ports.Transport) ([]domain.Change, []string, error) {
+	var notes []string
+	changes, err := b.plan(ctx, t, func(old, comment string) {
+		if b.Report {
+			notes = unmanagedLinesNote(old, comment, b.Ignore)
+		}
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return changes, notes, nil
+}
+
+func (b Block) plan(ctx context.Context, t ports.Transport, read func(old, comment string)) ([]domain.Change, error) {
 	comment := b.Comment
 	if comment == "" {
 		comment = "#"
@@ -65,6 +106,7 @@ func (b Block) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, er
 		return nil, fmt.Errorf("%s: comment must be a marker without spaces, like # or //", b.ID())
 	}
 	edit := func(old string) (string, string, error) {
+		read(old, comment)
 		content, err := setBlock(old, b.Name, comment, b.Content, b.Top)
 		if err != nil || content == old {
 			return content, "", err

@@ -131,6 +131,7 @@ web1: 3 change(s) pending, 1 resource(s) failed
 | `== <name> (<address>)` | connected to that host (proxy, key, host key and sudo all worked) |
 | `  ~ <resource>: <summary>` | a change (pending in `plan`, applied in `apply`) |
 | `  ! <resource>: <error>` | that resource failed; the others still ran |
+| `  ? <resource>: <note>` | worth knowing, not a change and not counted: variables or lines of an edited file that the state does not manage ([`ignore`](state/edits.md#variables-and-lines-the-state-does-not-manage)) |
 | `  ! connection failed: <error>` | the host could not be reached; nothing ran on it |
 | `<host>: no changes` | the host matches the state |
 | `<host>: N change(s) pending` / `applied` | summary of the host |

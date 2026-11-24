@@ -23,9 +23,9 @@ func PlanNotify(ctx context.Context, host string, t ports.Transport, resources [
 	changed := map[string]bool{}
 	for _, r := range resources {
 		r = fire(r, changed)
-		changes, err := r.Plan(ctx, t)
-		changed[r.ID()] = err == nil && len(changes) > 0
-		rr := domain.ResourceReport{Resource: r.ID(), Changes: changes, Err: err}
+		rr := domain.ResourceReport{Resource: r.ID()}
+		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
+		changed[r.ID()] = rr.Err == nil && len(rr.Changes) > 0
 		rep.Resources = append(rep.Resources, rr)
 		if notify != nil {
 			notify(rr)
@@ -50,7 +50,7 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 	for _, r := range resources {
 		r = fire(r, changed)
 		rr := domain.ResourceReport{Resource: r.ID()}
-		rr.Changes, rr.Err = r.Plan(ctx, t)
+		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
 		if rr.Err == nil && len(rr.Changes) > 0 {
 			rr.Err = applyChanges(ctx, t, rr.Changes)
 			rr.Applied = rr.Err == nil
@@ -62,6 +62,15 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 		}
 	}
 	return rep
+}
+
+// plan plans r, with its notes when it has them (see ports.Noted).
+func plan(ctx context.Context, t ports.Transport, r ports.Resource) ([]domain.Change, []string, error) {
+	if n, ok := r.(ports.Noted); ok {
+		return n.PlanNotes(ctx, t)
+	}
+	changes, err := r.Plan(ctx, t)
+	return changes, nil, err
 }
 
 // fire tells a Triggered resource which of its triggers changed earlier in
