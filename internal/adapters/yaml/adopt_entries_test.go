@@ -58,11 +58,11 @@ func TestAdoptEntriesReportLoadErrors(t *testing.T) {
 
 func TestRenderBlockRendersSecretsOnlyAsSetEnvValues(t *testing.T) {
 	content := "RewriteEngine On\nSetEnv APP_MODE {{ secret (printf \"%s.APP_MODE\" .Host.Name) }}\n"
-	got, err := nxyaml.RenderBlock(content, templating.Host{Name: "prod"}, mapSecrets{"prod.APP_MODE": "live mode"})
+	got, err := nxyaml.RenderBlock("shop.yaml", content, templating.Host{Name: "prod"}, mapSecrets{"prod.APP_MODE": "live mode"})
 	if err != nil || got != "RewriteEngine On\nSetEnv APP_MODE \"live mode\"\n" {
 		t.Fatalf("got %q err=%v", got, err)
 	}
-	_, err = nxyaml.RenderBlock("Header set X {{ secret \"k\" }}\n", templating.Host{Name: "prod"}, mapSecrets{"k": "v"})
+	_, err = nxyaml.RenderBlock("shop.yaml", "Header set X {{ secret \"k\" }}\n", templating.Host{Name: "prod"}, mapSecrets{"k": "v"})
 	if err == nil || strings.Contains(err.Error(), "v\"") {
 		t.Fatalf("err = %v", err)
 	}

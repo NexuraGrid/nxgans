@@ -56,6 +56,7 @@ type member struct {
 	file    *File
 	item    *Item
 	project string
+	perFile bool // project is the name of the file (projectSecret)
 	folder  string
 	hosts   []string
 	values  map[string]string
@@ -71,9 +72,17 @@ func (m *member) level() string {
 	return l
 }
 
-// ref is the secret reference written in the state.
+// ref is the secret reference written in the state: projectSecret when the
+// project is the name of the file that holds it, else hostSecret.
 func (m *member) ref() string {
-	return fmt.Sprintf(`{{ secret (printf "%%s.%s%s" .Host.Name) }}`, m.level(), m.item.Name)
+	if m.perFile {
+		var folder string
+		if m.folder != "" {
+			folder = m.folder + "."
+		}
+		return fmt.Sprintf(`{{ projectSecret "%s%s" }}`, folder, m.item.Name)
+	}
+	return fmt.Sprintf(`{{ hostSecret "%s%s" }}`, m.level(), m.item.Name)
 }
 
 func (m *member) key(host string) []string {
@@ -150,7 +159,7 @@ func keys(files []*File, o Options) ([]*member, error) {
 			if !it.NeedsValue() || (it.Answer != Every && it.Answer != Only) {
 				continue
 			}
-			m := &member{file: f, item: it, project: project, values: map[string]string{}}
+			m := &member{file: f, item: it, project: project, perFile: o.PerFile, values: map[string]string{}}
 			m.hosts = it.Hosts
 			if it.Answer == Every {
 				m.hosts = f.Hosts

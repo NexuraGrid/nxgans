@@ -662,7 +662,7 @@ containers:
     ports: ["{{ .Host.Vars.port }}:8080"]
     env:
       APP_ENV: "{{ .Host.Vars.env }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db.password" }}'
 ```
 
 `inventory.yaml`:

@@ -151,7 +151,7 @@ func (b *builder) block(f *File, r *run) error {
 	f.names[name] = true
 	content := strings.Join(r.content, "\n") + "\n"
 	for _, h := range r.hosts {
-		out, err := nxyaml.RenderBlock(content, b.o.Template[h], b.mem)
+		out, err := nxyaml.RenderBlock(f.Entry.File, content, b.o.Template[h], b.mem)
 		if err != nil {
 			return fmt.Errorf("%s: block %s cannot be written as the lines are on %s (%v); adopt them by hand; nothing was written", f.Entry.Path, name, h, err)
 		}

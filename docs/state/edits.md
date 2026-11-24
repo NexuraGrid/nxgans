@@ -100,7 +100,7 @@ env_files:
   - path: /srv/shop/.env
     set:
       APP_ENV: production
-      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
+      MAIL_PORT: '{{ hostSecret "MAIL_PORT" }}'
     only:
       MAIL_PORT: [shop-prod]        # the other hosts do not get MAIL_PORT
 blocks:
@@ -132,8 +132,8 @@ blocks:
     content: |
       RewriteEngine On
       RewriteRule ^api/(.*)$ index.php [L]
-      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
-      SetEnv DB_PASSWORD {{ secret (printf "%s.DB_PASSWORD" .Host.Name) }}
+      SetEnv APP_MODE {{ hostSecret "APP_MODE" }}
+      SetEnv DB_PASSWORD {{ hostSecret "DB_PASSWORD" }}
 ```
 
 - The value is written as it is; a value with a space, or that starts with a quote, is written in double
@@ -312,7 +312,7 @@ env_files:
     set:
       APP_ENV: "{{ .Host.Vars.env }}"
       APP_URL: "https://api.{{ .Host.Vars.domain }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db_password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db_password" }}'
   - path: /srv/shop/web/.env
     set:
       APP_URL: "https://{{ .Host.Vars.domain }}"

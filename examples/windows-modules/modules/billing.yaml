@@ -5,7 +5,7 @@ env_files:
       APP_URL: "https://{{ .Host.Vars.domain }}/billing"
       DB_HOST: "{{ .Host.Vars.db_host }}"
       DB_DATABASE: orbis_billing
-      PAYMENTS_API_KEY: '{{ secret (printf "%s.billing.payments_key" .Host.Name) }}'
+      PAYMENTS_API_KEY: '{{ projectSecret "payments_key" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\billing\.htaccess'

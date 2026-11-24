@@ -117,9 +117,9 @@ func writtenEntries(root string, seen map[string]bool, out *[]AdoptEntry) error 
 	return nil
 }
 
-// RenderBlock renders the content of a blocks entry for host as LoadState
-// does: a secret may only be the whole value of a SetEnv line. Errors name
-// keys, never values.
-func RenderBlock(content string, host templating.Host, secrets ports.Secrets) (string, error) {
-	return valueRenderer{host: host, secrets: secrets, render: true}.blockContent(content, "blocks[0].content")
+// RenderBlock renders the content of a blocks entry of the state file at
+// file for host as LoadState does: a secret may only be the whole value of a
+// SetEnv line. Errors name keys, never values.
+func RenderBlock(file, content string, host templating.Host, secrets ports.Secrets) (string, error) {
+	return valueRenderer{host: host.WithStateFile(file), secrets: secrets, render: true}.blockContent(content, "blocks[0].content")
 }

@@ -48,7 +48,7 @@ func includeFile(root, file string, out *stateFile, chain []string, seen map[str
 			return err
 		}
 	}
-	appendState(out, &f)
+	appendState(out, &f, file)
 	for _, p := range includes {
 		if strings.Contains(p, "{{") {
 			return fmt.Errorf("%s: include %q: include paths cannot use {{ }}", file, p)
@@ -90,12 +90,21 @@ func rebase(root, file string, f *stateFile) error {
 	return nil
 }
 
-// appendState appends every section of src to dst.
-func appendState(dst, src *stateFile) {
+// appendState appends every section of src, read from file, to dst, and
+// records file as the origin of each appended entry.
+func appendState(dst, src *stateFile, file string) {
 	d, s := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+	if dst.origins == nil {
+		dst.origins = map[string][]string{}
+	}
 	for i := 0; i < d.NumField(); i++ {
-		if d.Field(i).Kind() == reflect.Slice {
-			d.Field(i).Set(reflect.AppendSlice(d.Field(i), s.Field(i)))
+		if d.Field(i).Kind() != reflect.Slice {
+			continue
+		}
+		d.Field(i).Set(reflect.AppendSlice(d.Field(i), s.Field(i)))
+		section := strings.Split(d.Type().Field(i).Tag.Get("yaml"), ",")[0]
+		for j := 0; j < s.Field(i).Len(); j++ {
+			dst.origins[section] = append(dst.origins[section], file)
 		}
 	}
 }

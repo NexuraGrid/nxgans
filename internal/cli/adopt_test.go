@@ -159,8 +159,8 @@ env_files:
   - path: /srv/app/.env
     set:
       APP_ENV: production   # kept
-      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
-      DB_PASS: '{{ secret (printf "%s.DB_PASS" .Host.Name) }}'
+      MAIL_PORT: '{{ hostSecret "MAIL_PORT" }}'
+      DB_PASS: '{{ hostSecret "DB_PASS" }}'
     only:
       DB_PASS: [prod]
 blocks:
@@ -174,7 +174,7 @@ blocks:
     content: |
       RewriteEngine On
       RewriteRule ^api/(.*)$ index.php [L]
-      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
+      SetEnv APP_MODE {{ hostSecret "APP_MODE" }}
 `
 	if got := readFile(t, st); got != wantState {
 		t.Fatalf("state:\n%s\nwant:\n%s", got, wantState)
@@ -232,7 +232,7 @@ func TestAdoptAnswersForAnItemOnOneHostOnly(t *testing.T) {
 		t.Fatalf("code=%d\n%s%s", r.code, r.stdout, r.stderr)
 	}
 	want := "env_files:\n  - path: /srv/app/.env\n    set:\n      APP_ENV: production\n" +
-		"      A1: '{{ secret (printf \"%s.A1\" .Host.Name) }}'\n      A2: '{{ secret (printf \"%s.A2\" .Host.Name) }}'\n" +
+		"      A1: '{{ hostSecret \"A1\" }}'\n      A2: '{{ hostSecret \"A2\" }}'\n" +
 		"    only:\n      A2: [prod]\n    ignore:\n      - A3\n"
 	if got := readFile(t, st); got != want {
 		t.Fatalf("state:\n%s\nwant:\n%s", got, want)
@@ -324,7 +324,7 @@ func TestAdoptProjectLevel(t *testing.T) {
 
 	r := runAdoptWith(t, twoHosts(), "m\ns\ns\ns\ns\ny\n", nil, "adopt", "-i", inv, "-s", st, "--project", "shop")
 
-	if r.code != 0 || !strings.Contains(readFile(t, st), `MAIL_PORT: '{{ secret (printf "%s.shop.MAIL_PORT" .Host.Name) }}'`) {
+	if r.code != 0 || !strings.Contains(readFile(t, st), `MAIL_PORT: '{{ hostSecret "shop.MAIL_PORT" }}'`) {
 		t.Fatalf("code=%d\n%s%s\n%s", r.code, r.stdout, r.stderr, readFile(t, st))
 	}
 	if got := readFile(t, filepath.Join(dir, "secrets.yaml")); got != "prod:\n  shop:\n    MAIL_PORT: \"mp-prod\"\nstaging:\n  shop:\n    MAIL_PORT: \"mp-stg\"\n" {
@@ -351,10 +351,10 @@ func TestAdoptProjectPerFileEditsTheIncludedFiles(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("code=%d\n%s%s", r.code, r.stdout, r.stderr)
 	}
-	if got := readFile(t, shop); got != "env_files:\n  - path: /srv/shop/.env\n    set: {APP_ENV: production, MAIL_PORT: '{{ secret (printf \"%s.shop.MAIL_PORT\" .Host.Name) }}'}\n" {
+	if got := readFile(t, shop); got != "env_files:\n  - path: /srv/shop/.env\n    set: {APP_ENV: production, MAIL_PORT: '{{ projectSecret \"MAIL_PORT\" }}'}\n" {
 		t.Fatalf("shop.yaml:\n%s", got)
 	}
-	if got := readFile(t, shopB); !strings.Contains(got, `"%s.shop-b.MAIL_PORT"`) {
+	if got := readFile(t, shopB); !strings.Contains(got, `{{ projectSecret "MAIL_PORT" }}`) {
 		t.Fatalf("shop-b.yaml:\n%s", got)
 	}
 	if readFile(t, st) != "# both projects\ninclude: [shop.yaml, shop-b.yaml]\n" {
@@ -364,6 +364,50 @@ func TestAdoptProjectPerFileEditsTheIncludedFiles(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, "secrets.yaml")); got != want {
 		t.Fatalf("secrets:\n%s", got)
 	}
+	planHasNoEnvChange(t, hosts, inv, st, filepath.Join(dir, "secrets.yaml"))
+}
+
+// planHasNoEnvChange runs plan after adopt: the references written resolve to
+// the values the hosts have, so no env file changes.
+func planHasNoEnvChange(t *testing.T, hosts map[string]*porttest.FakeTransport, inv, st, secrets string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	dial := func(_ context.Context, h nxyaml.Host) (ports.Transport, error) { return hosts[h.Name], nil }
+	code := cli.Run(context.Background(), []string{"plan", "-i", inv, "-s", st, "--secrets", secrets}, &out, &errOut, dial)
+	if code != 0 || strings.Contains(out.String(), "env-file") || strings.Contains(out.String(), "not managed") {
+		t.Fatalf("plan: code=%d\n%s%s", code, out.String(), errOut.String())
+	}
+}
+
+func TestAdoptProjectPerFileKeepsTheFolderInsideTheKey(t *testing.T) {
+	state := "env_files:\n  - path: /srv/shop/api/.env\n    set: {APP_ENV: production}\n  - path: /srv/shop/web/.env\n    set: {APP_ENV: production}\n"
+	dir, inv, st := adoptFiles(t, state)
+	host := func(api, web string) *porttest.FakeTransport {
+		return hostFiles(map[string]string{
+			"/srv/shop/api/.env": "APP_ENV=production\nDB_PASSWORD=" + api + "\n",
+			"/srv/shop/web/.env": "APP_ENV=production\nDB_PASSWORD=" + web + "\n",
+		})
+	}
+	hosts := map[string]*porttest.FakeTransport{"prod": host("pw-api", "pw-web"), "staging": host("st", "st")}
+
+	r := runAdoptWith(t, hosts, "m\nm\ny\n", nil, "adopt", "-i", inv, "-s", st, "--project-per-file")
+
+	if r.code != 0 {
+		t.Fatalf("code=%d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	got := readFile(t, st)
+	for _, want := range []string{`{{ projectSecret "api.DB_PASSWORD" }}`, `{{ projectSecret "web.DB_PASSWORD" }}`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("state lacks %s:\n%s", want, got)
+		}
+	}
+	want := "prod:\n  state:\n    api:\n      DB_PASSWORD: \"pw-api\"\n    web:\n      DB_PASSWORD: \"pw-web\"\n" +
+		"staging:\n  state:\n    api:\n      DB_PASSWORD: \"st\"\n    web:\n      DB_PASSWORD: \"st\"\n"
+	if s := readFile(t, filepath.Join(dir, "secrets.yaml")); s != want {
+		t.Fatalf("secrets:\n%s\nwant:\n%s", s, want)
+	}
+	planHasNoEnvChange(t, hosts, inv, st, filepath.Join(dir, "secrets.yaml"))
+	noValues(t, r, "pw-api", "pw-web")
 }
 
 func TestAdoptAddsTheFolderOnlyWhenTwoFilesOfAProjectDiffer(t *testing.T) {
@@ -383,7 +427,7 @@ func TestAdoptAddsTheFolderOnlyWhenTwoFilesOfAProjectDiffer(t *testing.T) {
 		t.Fatalf("code=%d\n%s%s", r.code, r.stdout, r.stderr)
 	}
 	got := readFile(t, st)
-	for _, want := range []string{`"%s.shop.api.DB_PASSWORD"`, `"%s.shop.web.DB_PASSWORD"`, `"%s.shop.MAIL_PORT"`} {
+	for _, want := range []string{`{{ hostSecret "shop.api.DB_PASSWORD" }}`, `{{ hostSecret "shop.web.DB_PASSWORD" }}`, `{{ hostSecret "shop.MAIL_PORT" }}`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("state lacks %s:\n%s", want, got)
 		}
@@ -393,6 +437,7 @@ func TestAdoptAddsTheFolderOnlyWhenTwoFilesOfAProjectDiffer(t *testing.T) {
 	if s := readFile(t, filepath.Join(dir, "secrets.yaml")); s != want {
 		t.Fatalf("secrets:\n%s\nwant:\n%s", s, want)
 	}
+	planHasNoEnvChange(t, hosts, inv, st, filepath.Join(dir, "secrets.yaml"))
 	noValues(t, r, "pw-api", "pw-web")
 }
 
@@ -546,7 +591,7 @@ func TestAdoptBlockOnlyOnSomeHostsAndASetEnvValueForAHostThatLacksIt(t *testing.
 	}
 	got := readFile(t, st)
 	want := adoptState + "  - path: /srv/app/.htaccess\n    name: adopted\n    position: in-place\n    only: [prod]\n    content: |\n      RewriteEngine On\n" +
-		"  - path: /srv/app/.htaccess\n    name: adopted-2\n    position: in-place\n    content: |\n      SetEnv APP_MODE {{ secret (printf \"%s.APP_MODE\" .Host.Name) }}\n"
+		"  - path: /srv/app/.htaccess\n    name: adopted-2\n    position: in-place\n    content: |\n      SetEnv APP_MODE {{ hostSecret \"APP_MODE\" }}\n"
 	if got != want {
 		t.Fatalf("state:\n%s\nwant:\n%s", got, want)
 	}

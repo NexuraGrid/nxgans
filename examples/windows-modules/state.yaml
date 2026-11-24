@@ -26,7 +26,7 @@ env_files:
       APP_ENV: "{{ .Host.Vars.env }}"
       APP_URL: "https://{{ .Host.Vars.domain }}"
       DB_HOST: "{{ .Host.Vars.db_host }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db_password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db_password" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\.htaccess'

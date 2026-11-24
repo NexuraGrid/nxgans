@@ -9,7 +9,7 @@ env_files:
   - path: '{{ .Host.Vars.root }}\contracts\automation\.env'
     set:
       API_URL: "https://{{ .Host.Vars.domain }}/contracts/api"
-      WORKER_TOKEN: '{{ secret (printf "%s.contracts.worker_token" .Host.Name) }}'
+      WORKER_TOKEN: '{{ projectSecret "worker_token" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\contracts\automation\storage\.htaccess'

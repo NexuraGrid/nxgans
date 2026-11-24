@@ -281,6 +281,18 @@ type stateFile struct {
 		Repo  string            `yaml:"repo"` // path of a repos entry the stack runs from
 		Env   map[string]string `yaml:"env"`
 	} `yaml:"compose"`
+	// origins names, per section (its yaml name), the state file that holds
+	// each entry, in entry order (see decodeState); projectSecret takes the
+	// project from it.
+	origins map[string][]string
+}
+
+// origin is the state file that holds entry i of section, or root.
+func (f *stateFile) origin(root, section string, i int) string {
+	if o := f.origins[section]; i < len(o) {
+		return o[i]
+	}
+	return root
 }
 
 // LoadState reads the desired state and returns resources in a safe order:
@@ -330,7 +342,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	var packages, flatpaks, appimages, created, memberships, removed, users, repos, files, templates, edits, sudoers, containers, stacks, commands []ports.Resource
 	generated := make([][]string, len(f.Repos)) // template paths inside each repo
 	repoByPath := map[string]modules.Repo{}     // for compose stacks that run from a repo
-	for _, tp := range f.Templates {
+	for i, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
 		}
@@ -340,7 +352,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		}
 		var content []byte
 		if render {
-			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets); err != nil {
+			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host.WithStateFile(f.origin(path, "templates", i)), secrets); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
@@ -587,7 +599,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		files = append(files, modules.WinFile{Path: canon, Owner: x.Owner, State: x.State})
 	}
 	var templates []ports.Resource
-	for _, tp := range f.Templates {
+	for i, tp := range f.Templates {
 		if tp.Src == "" {
 			return nil, fmt.Errorf("%s: template for %s needs src", path, tp.Path)
 		}
@@ -604,7 +616,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		}
 		var content []byte
 		if render {
-			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host, secrets); err != nil {
+			if content, err = templating.Render(context.Background(), tp.Src, src, tp.Vars, host.WithStateFile(f.origin(path, "templates", i)), secrets); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
