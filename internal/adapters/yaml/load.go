@@ -4,7 +4,9 @@ package yaml
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -249,17 +251,19 @@ type stateFile struct {
 		Vars  map[string]string `yaml:"vars"`
 	} `yaml:"templates"`
 	EnvFiles []struct {
-		Path   string            `yaml:"path"`
-		Set    map[string]string `yaml:"set"`    // may use {{ secret }}
-		Ignore []string          `yaml:"ignore"` // variables not reported as unmanaged
+		Path   string              `yaml:"path"`
+		Set    map[string]string   `yaml:"set"`    // may use {{ secret }}
+		Ignore []string            `yaml:"ignore"` // variables not reported as unmanaged
+		Only   map[string][]string `yaml:"only"`   // variable -> the only hosts that set it
 	} `yaml:"env_files"`
 	Blocks []struct {
 		Path     string   `yaml:"path"`
 		Name     string   `yaml:"name"`
 		Content  string   `yaml:"content"`
 		Comment  string   `yaml:"comment"`
-		Position string   `yaml:"position"` // top or bottom (default)
+		Position string   `yaml:"position"` // top, bottom (default) or in-place
 		Ignore   []string `yaml:"ignore"`   // lines outside the blocks not reported as unmanaged
+		Only     []string `yaml:"only"`     // the only hosts that get the block
 	} `yaml:"blocks"`
 	Commands []struct {
 		Name     string   `yaml:"name"`
@@ -416,24 +420,40 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 		if err := checkIgnore(path, e.Path, e.Set, e.Ignore); err != nil {
 			return nil, err
 		}
-		edit := modules.EnvFile{Path: e.Path, Set: e.Set, Ignore: e.Ignore}
+		set, ignore, err := envOnly(path, e.Path, e.Set, e.Ignore, e.Only, host.Name)
+		if err != nil {
+			return nil, err
+		}
+		if len(set) == 0 {
+			continue // every variable is for other hosts
+		}
+		edit := modules.EnvFile{Path: e.Path, Set: set, Ignore: ignore}
 		if i := containingRepo(f, e.Path); i >= 0 {
 			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
 		}
 		edits = append(edits, edit)
 	}
+	var leftOut []modules.Block // blocks for other hosts; their ignore lists still count
 	for _, b := range f.Blocks {
-		top, err := blockTop(path, b.Path, b.Name, b.Position)
+		top, inPlace, err := blockTop(path, b.Path, b.Name, b.Position)
 		if err != nil {
 			return nil, err
 		}
-		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Ignore: b.Ignore}
+		keep, err := blockOnly(path, b.Path, b.Only, host.Name)
+		if err != nil {
+			return nil, err
+		}
+		edit := modules.Block{Path: b.Path, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, InPlace: inPlace, Ignore: b.Ignore}
+		if !keep {
+			leftOut = append(leftOut, edit)
+			continue
+		}
 		if i := containingRepo(f, b.Path); i >= 0 {
 			edit.Repo, edit.RepoOwner = f.Repos[i].Path, f.Repos[i].Owner
 		}
 		edits = append(edits, edit)
 	}
-	reportBlocks(edits, func(p string) string { return p })
+	reportBlocks(edits, leftOut, func(p string) string { return p })
 	for _, s := range f.Sudoers {
 		sudoers = append(sudoers, modules.Sudoers{Name: s.Name, State: s.State, User: s.User, Group: s.Group, Commands: s.Commands, NoPasswd: s.NoPasswd})
 	}
@@ -585,7 +605,7 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 		}
 		templates = append(templates, modules.WinTemplate{Path: canon, Owner: tp.Owner, Content: content, Source: tp.Src, Dir: winCreatedDir(f, canon)})
 	}
-	edits, err := windowsEdits(path, f, seen)
+	edits, err := windowsEdits(path, f, seen, host.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -602,21 +622,82 @@ func windowsState(path string, f stateFile, secrets ports.Secrets, host templati
 }
 
 // blockTop checks the name and position of a blocks entry and reports
-// whether a new block goes at the top.
-func blockTop(path, file, name, position string) (bool, error) {
+// whether a new block goes at the top, or around its lines where they are
+// (in-place).
+func blockTop(path, file, name, position string) (top, inPlace bool, err error) {
 	if name == "" {
-		return false, fmt.Errorf("%s: blocks %s: needs name", path, file)
+		return false, false, fmt.Errorf("%s: blocks %s: needs name", path, file)
 	}
-	if position != "" && position != "top" && position != "bottom" {
-		return false, fmt.Errorf("%s: blocks %s: position must be top or bottom, got %q", path, file, position)
+	if position != "" && position != "top" && position != "bottom" && position != "in-place" {
+		return false, false, fmt.Errorf("%s: blocks %s: position must be top, bottom or in-place, got %q", path, file, position)
 	}
-	return position == "top", nil
+	return position == "top", position == "in-place", nil
+}
+
+// envOnly checks the only map of an env_files entry and returns the set and
+// ignore lists for host: a variable that only other hosts set is left out of
+// set and ignored, so it is neither written nor reported as unmanaged.
+func envOnly(path, file string, set map[string]string, ignore []string, only map[string][]string, host string) (map[string]string, []string, error) {
+	keys := make([]string, 0, len(only))
+	for k := range only {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys) // deterministic first error and ignore order
+	for _, k := range keys {
+		if _, ok := set[k]; !ok {
+			return nil, nil, fmt.Errorf("%s: env_files %s: only %s is not in set", path, file, k)
+		}
+		if err := checkHosts(only[k]); err != nil {
+			return nil, nil, fmt.Errorf("%s: env_files %s: only %s %w", path, file, k, err)
+		}
+	}
+	var out map[string]string
+	for _, k := range keys {
+		if slices.Contains(only[k], host) {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(set)
+			ignore = append([]string{}, ignore...)
+		}
+		delete(out, k)
+		ignore = append(ignore, k)
+	}
+	if out == nil {
+		return set, ignore, nil
+	}
+	return out, ignore, nil
+}
+
+// blockOnly checks the only list of a blocks entry and reports whether host
+// gets the block.
+func blockOnly(path, file string, only []string, host string) (bool, error) {
+	if only == nil {
+		return true, nil
+	}
+	if err := checkHosts(only); err != nil {
+		return false, fmt.Errorf("%s: blocks %s: only %w", path, file, err)
+	}
+	return slices.Contains(only, host), nil
+}
+
+func checkHosts(hosts []string) error {
+	if len(hosts) == 0 {
+		return errors.New("has no hosts")
+	}
+	for _, h := range hosts {
+		if strings.TrimSpace(h) == "" {
+			return errors.New("has an empty host name")
+		}
+	}
+	return nil
 }
 
 // windowsEdits returns the env_files and blocks of a Windows host. written
 // holds the lower-case paths of files and templates: an edit of one of them
 // is refused, as on Linux, and so are entries that differ only in case.
-func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.Resource, error) {
+// host is the inventory name of the host, for only.
+func windowsEdits(path string, f stateFile, written map[string]string, host string) ([]ports.Resource, error) {
 	var edits []ports.Resource
 	seen := map[string]string{}
 	canon := func(kind, p, key string) (string, error) {
@@ -642,14 +723,26 @@ func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.
 		if err := checkIgnore(path, e.Path, e.Set, e.Ignore); err != nil {
 			return nil, err
 		}
+		set, ignore, err := envOnly(path, e.Path, e.Set, e.Ignore, e.Only, host)
+		if err != nil {
+			return nil, err
+		}
 		c, err := canon("env_files", e.Path, "")
 		if err != nil {
 			return nil, err
 		}
-		edits = append(edits, modules.EnvFile{Path: c, Set: e.Set, Ignore: e.Ignore, Windows: true})
+		if len(set) == 0 {
+			continue // every variable is for other hosts
+		}
+		edits = append(edits, modules.EnvFile{Path: c, Set: set, Ignore: ignore, Windows: true})
 	}
+	var leftOut []modules.Block // blocks for other hosts; their ignore lists still count
 	for _, b := range f.Blocks {
-		top, err := blockTop(path, b.Path, b.Name, b.Position)
+		top, inPlace, err := blockTop(path, b.Path, b.Name, b.Position)
+		if err != nil {
+			return nil, err
+		}
+		keep, err := blockOnly(path, b.Path, b.Only, host)
 		if err != nil {
 			return nil, err
 		}
@@ -657,9 +750,14 @@ func windowsEdits(path string, f stateFile, written map[string]string) ([]ports.
 		if err != nil {
 			return nil, err
 		}
-		edits = append(edits, modules.Block{Path: c, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, Ignore: b.Ignore, Windows: true})
+		edit := modules.Block{Path: c, Name: b.Name, Content: b.Content, Comment: b.Comment, Top: top, InPlace: inPlace, Ignore: b.Ignore, Windows: true}
+		if !keep {
+			leftOut = append(leftOut, edit)
+			continue
+		}
+		edits = append(edits, edit)
 	}
-	reportBlocks(edits, strings.ToLower) // Windows paths ignore case
+	reportBlocks(edits, leftOut, strings.ToLower) // Windows paths ignore case
 	return edits, nil
 }
 
@@ -678,8 +776,9 @@ func checkIgnore(path, file string, set map[string]string, ignore []string) erro
 
 // reportBlocks makes the first block of each file (paths compared after key)
 // report the lines outside every block, ignoring the lines that any block of
-// that file lists in ignore; the other blocks of the file report nothing.
-func reportBlocks(edits []ports.Resource, key func(string) string) {
+// that file lists in ignore, leftOut (blocks for other hosts) included; the
+// other blocks of the file report nothing.
+func reportBlocks(edits []ports.Resource, leftOut []modules.Block, key func(string) string) {
 	first := map[string]int{}
 	for i, r := range edits {
 		b, ok := r.(modules.Block)
@@ -693,6 +792,19 @@ func reportBlocks(edits []ports.Resource, key func(string) string) {
 			b.Report, b.Ignore = true, append([]string{}, b.Ignore...)
 			edits[i] = b
 			continue
+		}
+		head := edits[j].(modules.Block)
+		for _, line := range b.Ignore {
+			if !slices.Contains(head.Ignore, line) {
+				head.Ignore = append(head.Ignore, line)
+			}
+		}
+		edits[j] = head
+	}
+	for _, b := range leftOut {
+		j, ok := first[key(b.Path)]
+		if !ok {
+			continue // no block of that file on this host: nothing reports
 		}
 		head := edits[j].(modules.Block)
 		for _, line := range b.Ignore {

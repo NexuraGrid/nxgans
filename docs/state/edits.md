@@ -13,7 +13,7 @@ env_files:
 blocks:
   - path: /var/www/site/.htaccess
     name: cache                # markers: # BEGIN nxgans cache / # END nxgans cache
-    position: top              # where a new block goes: top or bottom (default)
+    position: top              # where a new block goes: top, bottom (default) or in-place
     content: |
       <IfModule mod_expires.c>
         ExpiresActive On
@@ -27,6 +27,7 @@ blocks:
 | `path` | absolute path of a dotenv file that already exists |
 | `set` | variables to set; may use `{{ secret }}` |
 | `ignore` | variables of the file the state leaves alone and does not report ([below](#variables-and-lines-the-state-does-not-manage)) |
+| `only` | variables of `set` that only some hosts get: `{VAR: [host, ...]}` ([below](#only-some-hosts-only)) |
 
 ```
   ~ env-file[/srv/shop/.env]: add MAIL_HOST, update MAIL_PASSWORD
@@ -51,8 +52,9 @@ blocks:
 | `name` | | block name: letters, digits, `_`, `.` and `-` |
 | `content` | | lines between the markers; `{{ secret }}` only as the whole value of a `SetEnv` line ([below](#secrets-in-setenv-lines)) |
 | `comment` | `#` | marker prefix (`;` for ini files, `//` for others) |
-| `position` | `bottom` | where a **new** block goes: `top` or `bottom` |
+| `position` | `bottom` | where a **new** block goes: `top`, `bottom` or `in-place` ([below](#lines-already-in-the-file-position-in-place)) |
 | `ignore` | | lines outside the blocks that the state leaves alone and does not report ([below](#variables-and-lines-the-state-does-not-manage)) |
+| `only` | | the only hosts that get the block: `[host, ...]` ([below](#only-some-hosts-only)) |
 
 ```
   ~ block[/var/www/site/.htaccess#cache]: add block cache
@@ -62,6 +64,59 @@ blocks:
 - Only the lines between `# BEGIN nxgans <name>` and `# END nxgans <name>` are replaced.
 - Broken markers (a `BEGIN` without `END`, repeated, out of order) are an error, never guessed.
 - One file may have several blocks.
+
+### Lines already in the file: `position: in-place`
+
+When the lines of a block are already in the file, written by hand, `position: in-place` puts the markers
+around them where they are, so their order with the other rules (`RewriteRule`) is kept:
+
+```yaml
+blocks:
+  - path: /var/www/site/.htaccess
+    name: adopted
+    position: in-place
+    content: |
+      RewriteEngine On
+      RewriteRule ^api/(.*)$ index.php [L]
+```
+
+```
+  ~ block[/var/www/site/.htaccess#adopted]: wrap 2 lines in block adopted
+```
+
+- The lines of `content` must be in the file exactly once, one after the other, and outside every nxgans
+  block, whatever its comment marker (spaces and `\r` at the end of a line do not count). Otherwise the block
+  is added at the bottom, as with `position: bottom`.
+- The wrapped lines are written as in `content`: spaces at their end are dropped.
+- Once the markers are there, the block is updated like any other.
+
+### Only some hosts: `only`
+
+A variable or a block that only some servers have (added there by hand, then adopted) is limited to them
+with `only`, which lists inventory host names:
+
+```yaml
+env_files:
+  - path: /srv/shop/.env
+    set:
+      APP_ENV: production
+      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
+    only:
+      MAIL_PORT: [shop-prod]        # the other hosts do not get MAIL_PORT
+blocks:
+  - path: /var/www/site/.htaccess
+    name: adopted
+    only: [shop-prod, shop-staging]  # the other hosts do not get this block
+    content: |
+      RewriteEngine On
+```
+
+- `env_files`: on a host that is not listed, the variable is not set and is treated as in `ignore`, so it is
+  not reported either. When no variable of `set` is left for a host, the entry does nothing on it (the file
+  is not read there).
+- `blocks`: on a host that is not listed, the block is not planned. Its `ignore` lines still count for the
+  other blocks of the file.
+- Every key of `only` must be in `set`, and every list needs at least one host name.
 
 ### Secrets in `SetEnv` lines
 
@@ -307,6 +362,9 @@ blocks:
       - RewriteRule ^api/(.*)$ index.php [L]
 ```
 
+- An `ignore` item `SetEnv NAME` (two words) matches every `SetEnv NAME <value>` line, whatever the value, so
+  a value never has to be written in the state to ignore it. Other items match whole lines only. An item
+  `SetEnv NAME` written before this rule existed now also hides `SetEnv NAME <value>` lines.
 - A variable cannot be in `set` and `ignore` at once (`env_files <path>: <name> is in both set and ignore`).
 
 ## Rules for both
@@ -344,3 +402,7 @@ blocks:
 | `the value of secret <key> has a line break or a control character` | keep the value on one line |
 | `the value of secret <key> has \, which Apache reads as an escape (...)` | change the value, or move it to a template |
 | `the value of secret <key> needs quotes (...) and has "` | change the value, or move it to a template |
+| `position must be top, bottom or in-place, got "x"` | use one of those |
+| `env_files <path>: only <VAR> is not in set` | add the variable to `set`, or remove it from `only` |
+| `only has no hosts`, `only <VAR> has no hosts` | list at least one host, or remove `only` |
+| `only has an empty host name`, `only <VAR> has an empty host name` | remove the empty item |

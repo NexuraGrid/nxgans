@@ -143,6 +143,87 @@ func setBlock(content, name, comment, body string, top bool) (string, error) {
 	return joinLines(lines), nil
 }
 
+// wrapBlock puts the markers of block name around the lines of body when the
+// markers are not in content and those lines are there exactly once, in a
+// row, outside every nxgans block (each line compared without trailing
+// spaces and "\r"; the block is written with the lines of body). It returns
+// how many lines it wrapped, or 0 and content unchanged: then the block is
+// added as any other (see setBlock).
+func wrapBlock(content, name, comment, body string) (string, int, error) {
+	begin, end := comment+" BEGIN nxgans "+name, comment+" END nxgans "+name
+	inner := splitLines(body)
+	lines := splitLines(content)
+	if len(inner) == 0 {
+		return content, 0, nil
+	}
+	for _, l := range append(append([]string{}, inner...), lines...) {
+		if t := strings.TrimRight(l, " \t\r"); t == begin || t == end {
+			return content, 0, nil // setBlock updates or refuses
+		}
+	}
+	trim := func(l string) string { return strings.TrimRight(l, " \t\r") }
+	outside := outsideBlocks(lines)
+	at, found := -1, 0
+	for i := 0; i+len(inner) <= len(lines); i++ {
+		match := true
+		for j, l := range inner {
+			if trim(lines[i+j]) != trim(l) {
+				match = false
+				break
+			}
+		}
+		if match {
+			at, found = i, found+1
+		}
+	}
+	if found != 1 {
+		return content, 0, nil
+	}
+	for i := at; i < at+len(inner); i++ {
+		if !outside[i] {
+			return content, 0, nil
+		}
+	}
+	block := append(append([]string{begin}, inner...), end)
+	lines = append(append(append([]string{}, lines[:at]...), block...), lines[at+len(inner):]...)
+	return joinLines(lines), len(inner), nil
+}
+
+// outsideBlocks reports, for each line, whether it is outside every
+// "<marker> BEGIN nxgans <name>" ... "<marker> END nxgans <name>" pair, with
+// any marker (a block of the same file may use another comment), so in-place
+// never wraps lines another block holds. Marker lines are inside.
+func outsideBlocks(lines []string) []bool {
+	out := make([]bool, len(lines))
+	end := ""
+	for i, line := range lines {
+		l := strings.TrimSpace(line)
+		switch {
+		case end != "":
+			if l == end {
+				end = ""
+			}
+		default:
+			marker, name, ok := beginMarker(l)
+			if ok {
+				end = marker + " END nxgans " + name
+				continue
+			}
+			out[i] = true
+		}
+	}
+	return out
+}
+
+// beginMarker reads "<marker> BEGIN nxgans <name>", the marker being one word.
+func beginMarker(l string) (marker, name string, ok bool) {
+	marker, rest, found := strings.Cut(l, " BEGIN nxgans ")
+	if !found || marker == "" || strings.ContainsAny(marker, " \t") || rest == "" || strings.ContainsAny(rest, " \t") {
+		return "", "", false
+	}
+	return marker, rest, true
+}
+
 // splitLines splits on "\n" without a trailing empty element.
 func splitLines(s string) []string {
 	s = strings.TrimSuffix(s, "\n")
@@ -192,7 +273,7 @@ func unmanagedEnvNote(content string, set map[string]string, ignore []string) []
 func unmanagedLinesNote(content, comment string, ignore []string) []string {
 	n := 0
 	for _, line := range unmanagedLines(content, comment) {
-		if !slices.Contains(ignore, line) {
+		if !slices.Contains(ignore, line) && !ignoredSetEnv(line, ignore) {
 			n++
 		}
 	}
@@ -226,4 +307,20 @@ func unmanagedLines(content, comment string) []string {
 		}
 	}
 	return out
+}
+
+// ignoredSetEnv reports whether line is a SetEnv line whose name is ignored
+// by an item "SetEnv NAME" (two fields), whatever its value: nxgans adopt
+// ignores a SetEnv line by name, so its value is never written to the state.
+func ignoredSetEnv(line string, ignore []string) bool {
+	f := strings.Fields(line)
+	if len(f) < 2 || f[0] != "SetEnv" {
+		return false
+	}
+	for _, item := range ignore {
+		if i := strings.Fields(item); len(i) == 2 && i[0] == "SetEnv" && i[1] == f[1] {
+			return true
+		}
+	}
+	return false
 }

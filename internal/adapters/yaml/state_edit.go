@@ -168,19 +168,138 @@ func (f *StateFile) ignore(section, path string, items []string) (int, error) {
 	return added, nil
 }
 
+// OnlyEnv limits the variable key of the env_files entry with path to hosts
+// (inventory names), writing it to the entry's only map, which is created when
+// it is missing. key must be in the entry's set. It reports whether the file
+// changed: false when key already has these hosts; other hosts are an error.
+func (f *StateFile) OnlyEnv(path, key string, hosts ...string) (bool, error) {
+	changed, err := f.onlyEnv(path, key, hosts)
+	return changed, f.wrap(err)
+}
+
+func (f *StateFile) onlyEnv(path, key string, hosts []string) (bool, error) {
+	if err := checkOnly(hosts); err != nil {
+		return false, err
+	}
+	root, err := f.root()
+	if err != nil {
+		return false, err
+	}
+	entry, err := findEntry(root, "env_files", path)
+	if err != nil {
+		return false, err
+	}
+	if mapValue(mapValue(entry, "set"), key) == nil {
+		return false, fmt.Errorf("env_files entry %s does not set %s", path, key)
+	}
+	only := mapValue(entry, "only")
+	if v := mapValue(only, key); v != nil {
+		if sameHosts(v, hosts) {
+			return false, nil
+		}
+		return false, fmt.Errorf("env_files entry %s already limits %s to other hosts", path, key)
+	}
+	list := hostList(hosts)
+	expect := func(doc any) error {
+		e := expectedEntry(doc, "env_files", path)
+		m, _ := e["only"].(map[string]any)
+		if m == nil {
+			m = map[string]any{}
+			e["only"] = m
+		}
+		m[key] = expectedHosts(hosts)
+		return nil
+	}
+	ind := strings.Repeat(" ", entryIndent(entry))
+	switch {
+	case only == nil:
+		end, err := endLine(entry)
+		if err != nil {
+			return false, err
+		}
+		return true, f.edit(insertAfter(end, ind+"only:", ind+"  "+key+": "+render(list)), expect)
+	case only.Kind == yaml.MappingNode && only.Style&yaml.FlowStyle != 0:
+		only.Content = append(only.Content, scalar(key, 0), list)
+		return true, f.edit(rewriteFlow(only), expect)
+	case only.Kind == yaml.MappingNode && len(only.Content) > 0:
+		end, err := endLine(only)
+		if err != nil {
+			return false, err
+		}
+		childInd := strings.Repeat(" ", only.Content[0].Column-1)
+		return true, f.edit(insertAfter(end, childInd+key+": "+render(list)), expect)
+	}
+	return false, fmt.Errorf("env_files entry %s: only is not a map", path)
+}
+
+// OnlyBlock limits the blocks entry with path and name to hosts (inventory
+// names), writing its only list. It reports whether the file changed: false
+// when the entry already has these hosts; other hosts are an error.
+func (f *StateFile) OnlyBlock(path, name string, hosts ...string) (bool, error) {
+	changed, err := f.onlyBlock(path, name, hosts)
+	return changed, f.wrap(err)
+}
+
+func (f *StateFile) onlyBlock(path, name string, hosts []string) (bool, error) {
+	if err := checkOnly(hosts); err != nil {
+		return false, err
+	}
+	root, err := f.root()
+	if err != nil {
+		return false, err
+	}
+	entry, err := findBlock(root, path, name)
+	if err != nil {
+		return false, err
+	}
+	if only := mapValue(entry, "only"); only != nil {
+		if sameHosts(only, hosts) {
+			return false, nil
+		}
+		return false, fmt.Errorf("block %s of %s already has only with other hosts", name, path)
+	}
+	expect := func(doc any) error {
+		e := expectedBlock(doc, path, name)
+		e["only"] = expectedHosts(hosts)
+		return nil
+	}
+	end, err := endLine(entry)
+	if err != nil {
+		return false, err
+	}
+	ind := strings.Repeat(" ", entryIndent(entry))
+	return true, f.edit(insertAfter(end, ind+"only: "+render(hostList(hosts))), expect)
+}
+
+// BlockOptions are the optional fields of a new blocks entry.
+type BlockOptions struct {
+	InPlace bool     // position: in-place
+	Only    []string // only: the hosts that get the block (nil: every host)
+}
+
 // AddBlock adds a blocks entry for path with name and content, after the last
 // blocks entry of the same path (or at the end of blocks, creating the section
 // when there is none).
 func (f *StateFile) AddBlock(path, name, content string) error {
-	return f.wrap(f.addBlock(path, name, content))
+	return f.wrap(f.addBlock(path, name, content, BlockOptions{}))
 }
 
-func (f *StateFile) addBlock(path, name, content string) error {
+// AddBlockWith is AddBlock with the fields of opts written in the entry.
+func (f *StateFile) AddBlockWith(path, name, content string, opts BlockOptions) error {
+	return f.wrap(f.addBlock(path, name, content, opts))
+}
+
+func (f *StateFile) addBlock(path, name, content string, opts BlockOptions) error {
 	if !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
 	if strings.HasPrefix(content, " ") || strings.HasPrefix(content, "\t") {
 		return errors.New("block content cannot start with a space")
+	}
+	if opts.Only != nil {
+		if err := checkOnly(opts.Only); err != nil {
+			return err
+		}
 	}
 	root, err := f.root()
 	if err != nil {
@@ -189,15 +308,28 @@ func (f *StateFile) addBlock(path, name, content string) error {
 	expect := func(doc any) error {
 		m := doc.(map[string]any)
 		l, _ := m["blocks"].([]any)
-		m["blocks"] = append(l, map[string]any{"path": path, "name": name, "content": content})
+		e := map[string]any{"path": path, "name": name, "content": content}
+		if opts.InPlace {
+			e["position"] = "in-place"
+		}
+		if opts.Only != nil {
+			e["only"] = expectedHosts(opts.Only)
+		}
+		m["blocks"] = append(l, e)
 		return nil
 	}
 	entry := func(dash string) []string {
 		lines := []string{
 			dash + "- path: " + render(scalar(path, 0)),
 			dash + "  name: " + render(scalar(name, 0)),
-			dash + "  content: |",
 		}
+		if opts.InPlace {
+			lines = append(lines, dash+"  position: in-place")
+		}
+		if opts.Only != nil {
+			lines = append(lines, dash+"  only: "+render(hostList(opts.Only)))
+		}
+		lines = append(lines, dash+"  content: |")
 		for _, l := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
 			if l == "" {
 				lines = append(lines, "")
@@ -418,6 +550,75 @@ func findEntry(root *yaml.Node, section, path string) (*yaml.Node, error) {
 		return nil, fmt.Errorf("%s entry %s is written on one line; write it one field per line first", section, path)
 	}
 	return found, nil
+}
+
+// findBlock returns the blocks entry with path and name.
+func findBlock(root *yaml.Node, path, name string) (*yaml.Node, error) {
+	list := mapValue(root, "blocks")
+	if list != nil && list.Kind == yaml.SequenceNode {
+		for _, item := range list.Content {
+			p, n := mapValue(item, "path"), mapValue(item, "name")
+			if p == nil || n == nil || p.Value != path || n.Value != name {
+				continue
+			}
+			if item.Style&yaml.FlowStyle != 0 {
+				return nil, fmt.Errorf("block %s of %s is written on one line; write it one field per line first", name, path)
+			}
+			return item, nil // checkDuplicates refuses a second one
+		}
+	}
+	return nil, fmt.Errorf("has no blocks entry with path %s and name %s", path, name)
+}
+
+// expectedBlock returns the decoded blocks entry with path and name in doc.
+func expectedBlock(doc any, path, name string) map[string]any {
+	for _, item := range doc.(map[string]any)["blocks"].([]any) {
+		if e, ok := item.(map[string]any); ok && fmt.Sprint(e["path"]) == path && fmt.Sprint(e["name"]) == name {
+			return e
+		}
+	}
+	return map[string]any{}
+}
+
+// checkOnly refuses an only list without hosts or with an empty host name.
+func checkOnly(hosts []string) error {
+	if len(hosts) == 0 {
+		return errors.New("only needs at least one host")
+	}
+	if err := checkHosts(hosts); err != nil {
+		return fmt.Errorf("only %w", err)
+	}
+	return nil
+}
+
+// hostList is hosts as a YAML list, written on one line.
+func hostList(hosts []string) *yaml.Node {
+	list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, h := range hosts {
+		list.Content = append(list.Content, scalar(h, 0))
+	}
+	return list
+}
+
+func expectedHosts(hosts []string) []any {
+	out := make([]any, len(hosts))
+	for i, h := range hosts {
+		out[i] = h
+	}
+	return out
+}
+
+// sameHosts reports whether the list node holds hosts, in that order.
+func sameHosts(list *yaml.Node, hosts []string) bool {
+	if list.Kind != yaml.SequenceNode || len(list.Content) != len(hosts) {
+		return false
+	}
+	for i, n := range list.Content {
+		if n.Value != hosts[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // expectedEntry returns the decoded section entry with path in doc.
