@@ -66,7 +66,7 @@ func TestLoadStateEditErrors(t *testing.T) {
 		`env_files /a/.env: needs set`:                                      "env_files:\n  - {path: /a/.env}\n",
 		`env_files /a/.env: the path is also written by files or templates`: "templates:\n  - {path: /a/.env, src: t.tmpl}\nenv_files:\n  - {path: /a/.env, set: {A: '1'}}\n",
 		`duplicate block entry "/a/x#n"`:                                    "blocks:\n  - {path: /a/x, name: n, content: a}\n  - {path: /a/x, name: n, content: b}\n",
-		`blocks /a/x: position must be top or bottom`:                       "blocks:\n  - {path: /a/x, name: n, content: a, position: middle}\n",
+		`blocks /a/x: position must be top, bottom or in-place`:             "blocks:\n  - {path: /a/x, name: n, content: a, position: middle}\n",
 		`blocks /a/x: the path is also written by files or templates`:       "files:\n  - {path: /a/x, mode: '0644'}\nblocks:\n  - {path: /a/x, name: n, content: a}\n",
 		`blocks /a/x: needs name`:                                           "blocks:\n  - {path: /a/x, content: a}\n",
 	}

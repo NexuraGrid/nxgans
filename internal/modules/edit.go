@@ -63,6 +63,10 @@ type Block struct {
 	Content string
 	Comment string // marker prefix, default "#"
 	Top     bool   // a new block goes first instead of last
+	// InPlace, when the markers are missing and the lines of Content are in
+	// the file once and contiguous, puts the markers around those lines;
+	// otherwise the new block goes last.
+	InPlace bool
 	// Report, set on one block of each file, notes the lines outside every
 	// nxgans block that are not in Ignore (see nxgans adopt).
 	Report    bool
@@ -107,6 +111,15 @@ func (b Block) plan(ctx context.Context, t ports.Transport, read func(old, comme
 	}
 	edit := func(old string) (string, string, error) {
 		read(old, comment)
+		if b.InPlace {
+			content, wrapped, err := wrapBlock(old, b.Name, comment, b.Content)
+			if err != nil {
+				return "", "", err
+			}
+			if wrapped > 0 {
+				return content, fmt.Sprintf("wrap %d %s in block %s", wrapped, plural(wrapped, "line"), b.Name), nil
+			}
+		}
 		content, err := setBlock(old, b.Name, comment, b.Content, b.Top)
 		if err != nil || content == old {
 			return content, "", err
