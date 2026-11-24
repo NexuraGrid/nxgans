@@ -85,8 +85,9 @@ blocks:
 ```
 
 - The lines of `content` must be in the file exactly once, one after the other, and outside every nxgans
-  block (spaces and `\r` at the end of a line do not count). Otherwise the block is added at the bottom, as
-  with `position: bottom`.
+  block, whatever its comment marker (spaces and `\r` at the end of a line do not count). Otherwise the block
+  is added at the bottom, as with `position: bottom`.
+- The wrapped lines are written as in `content`: spaces at their end are dropped.
 - Once the markers are there, the block is updated like any other.
 
 ### Only some hosts: `only`
@@ -362,7 +363,8 @@ blocks:
 ```
 
 - An `ignore` item `SetEnv NAME` (two words) matches every `SetEnv NAME <value>` line, whatever the value, so
-  a value never has to be written in the state to ignore it. Other items match whole lines only.
+  a value never has to be written in the state to ignore it. Other items match whole lines only. An item
+  `SetEnv NAME` written before this rule existed now also hides `SetEnv NAME <value>` lines.
 - A variable cannot be in `set` and `ignore` at once (`env_files <path>: <name> is in both set and ignore`).
 
 ## Rules for both

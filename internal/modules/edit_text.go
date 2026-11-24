@@ -162,7 +162,7 @@ func wrapBlock(content, name, comment, body string) (string, int, error) {
 		}
 	}
 	trim := func(l string) string { return strings.TrimRight(l, " \t\r") }
-	outside := outsideBlocks(lines, comment)
+	outside := outsideBlocks(lines)
 	at, found := -1, 0
 	for i := 0; i+len(inner) <= len(lines); i++ {
 		match := true
@@ -190,25 +190,38 @@ func wrapBlock(content, name, comment, body string) (string, int, error) {
 }
 
 // outsideBlocks reports, for each line, whether it is outside every
-// "<comment> BEGIN nxgans <name>" ... "<comment> END nxgans <name>" pair
-// (marker lines are inside), the same way unmanagedLines reads them.
-func outsideBlocks(lines []string, comment string) []bool {
+// "<marker> BEGIN nxgans <name>" ... "<marker> END nxgans <name>" pair, with
+// any marker (a block of the same file may use another comment), so in-place
+// never wraps lines another block holds. Marker lines are inside.
+func outsideBlocks(lines []string) []bool {
 	out := make([]bool, len(lines))
-	inside := ""
+	end := ""
 	for i, line := range lines {
 		l := strings.TrimSpace(line)
 		switch {
-		case inside == "" && strings.HasPrefix(l, comment+" BEGIN nxgans "):
-			inside = strings.TrimPrefix(l, comment+" BEGIN nxgans ")
-		case inside != "":
-			if l == comment+" END nxgans "+inside {
-				inside = ""
+		case end != "":
+			if l == end {
+				end = ""
 			}
 		default:
+			marker, name, ok := beginMarker(l)
+			if ok {
+				end = marker + " END nxgans " + name
+				continue
+			}
 			out[i] = true
 		}
 	}
 	return out
+}
+
+// beginMarker reads "<marker> BEGIN nxgans <name>", the marker being one word.
+func beginMarker(l string) (marker, name string, ok bool) {
+	marker, rest, found := strings.Cut(l, " BEGIN nxgans ")
+	if !found || marker == "" || strings.ContainsAny(marker, " \t") || rest == "" || strings.ContainsAny(rest, " \t") {
+		return "", "", false
+	}
+	return marker, rest, true
 }
 
 // splitLines splits on "\n" without a trailing empty element.

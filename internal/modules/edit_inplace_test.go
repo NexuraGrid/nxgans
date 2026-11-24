@@ -128,3 +128,32 @@ func TestBlockIgnoreSetEnvNameMatchesEveryValue(t *testing.T) {
 		})
 	}
 }
+
+// A block with another comment marker holds lines too: in-place must not
+// wrap them (the two blocks would undo each other on every apply).
+func TestBlockInPlaceSkipsLinesOfABlockWithAnotherMarker(t *testing.T) {
+	old := "// BEGIN nxgans a\nSetEnv X 1\n// END nxgans a\n"
+	b := modules.Block{Path: "/srv/app/.htaccess", Name: "adopted", Content: "SetEnv X 1\n", InPlace: true}
+	ch := onlyChange(t, b, linuxHtaccess(old))
+	want := old + "# BEGIN nxgans adopted\nSetEnv X 1\n# END nxgans adopted\n"
+	if ch.Summary != "add block adopted" || string(ch.Uploads[0].Content) != want {
+		t.Fatalf("summary = %q, content = %q", ch.Summary, ch.Uploads[0].Content)
+	}
+	a := modules.Block{Path: "/srv/app/.htaccess", Name: "a", Content: "SetEnv X 1\n", Comment: "//"}
+	for _, r := range []modules.Block{a, b} {
+		if same, err := r.Plan(context.Background(), linuxHtaccess(want)); err != nil || len(same) != 0 {
+			t.Fatalf("%s: got %+v err=%v", r.Name, same, err)
+		}
+	}
+}
+
+// Lines once outside and once inside another block appear more than once in
+// the file: in-place adds the block at the bottom.
+func TestBlockInPlaceWithTheLinesAlsoInsideABlock(t *testing.T) {
+	old := "A\n# BEGIN nxgans o\nA\n# END nxgans o\n"
+	b := modules.Block{Path: "/srv/app/.htaccess", Name: "adopted", Content: "A\n", InPlace: true}
+	ch := onlyChange(t, b, linuxHtaccess(old))
+	if ch.Summary != "add block adopted" || string(ch.Uploads[0].Content) != old+"# BEGIN nxgans adopted\nA\n# END nxgans adopted\n" {
+		t.Fatalf("summary = %q, content = %q", ch.Summary, ch.Uploads[0].Content)
+	}
+}
