@@ -16,6 +16,7 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 9 | [A Windows server with a modular project](#9-a-windows-server-with-a-modular-project-include-env-and-htaccess) | direct | `include`, `env_files` and `blocks` on Windows, five modules |
 | 10 | [Adopt what was added by hand on the server](#10-adopt-what-was-added-by-hand-on-the-server) | any | `nxgans adopt`, `only`, `position: in-place`, secrets per server |
 | 11 | [Two projects from one repo on the same servers](#11-two-projects-from-one-repo-on-the-same-servers) | any | `projectSecret`, one state per project or one for both |
+| 12 | [A folder or a repo, then its `.env` with secrets](#12-a-folder-or-a-repo-then-its-env-with-secrets-in-one-run) | any | `files` `state: directory` or `repos`, then `templates` in one `apply` |
 
 Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
 
@@ -866,3 +867,83 @@ Both write `NEW_FLAG: '{{ projectSecret "NEW_FLAG" }}'` in `shop-b.yaml` and the
 - **Renaming a file** changes its keys: `plan` stops with `secret not found: "prod.<new name>.MAIL_PORT"`
   and touches nothing. Rename the group in the secrets file too.
 - More about both functions: [Templating](templating.md#one-secret-per-server-hostsecret-and-projectsecret).
+
+## 12. A folder or a repo, then its `.env` with secrets, in one run
+
+One `apply` can create a folder (or clone a repo) and write a `.env` with its secrets inside it. There is no
+step for "insert the credentials": the template is rendered on your machine with the variables and secrets
+already in it, and uploaded whole. nxgans orders the work by itself.
+
+```
+# templates/app.env.tmpl
+APP_ENV=production
+DB_PASSWORD={{ hostSecret "db.password" }}
+```
+
+```yaml
+# secrets.yaml
+prod:
+  db:
+    password: "..."
+```
+
+### Case 1: a folder, then the `.env`
+
+```yaml
+files:
+  - path: /srv/app
+    state: directory                 # created when missing, like mkdir -p
+
+templates:
+  - path: /srv/app/.env              # exactly inside that folder
+    src: templates/app.env.tmpl
+    mode: "0640"
+```
+
+`plan` on a new server shows the template after the folder:
+
+```
+  ~ file[/srv/app]: create directory
+  ~ template[/srv/app/.env]: create from template templates/app.env.tmpl (after its directory is created) (<size> bytes)
+```
+
+`apply` creates the folder first, then writes the `.env` with every value in it.
+
+### Case 2: clone a repo, then the `.env`
+
+```yaml
+repos:
+  - path: /srv/app
+    url: git@github.com:acme/app.git
+    ref: v1.0.0                      # tag, branch or full commit hash
+    owner: deploy                    # must exist (create it in users)
+    deploy_key: app.deploy_key       # private repo: a read-only deploy key
+
+templates:
+  - path: /srv/app/.env
+    src: templates/app.env.tmpl
+    mode: "0640"
+```
+
+Repos run before `files`, `templates` and `env_files`, so the template is written into the fresh working
+tree. On the first run `plan` shows `(after the repo is cloned)`:
+
+```
+  ~ template[/srv/app/.env]: create from template templates/app.env.tmpl (after the repo is cloned) (<size> bytes)
+```
+
+- The `.env` is written **as the repo owner** (`deploy`) and listed in the repo's `.git/info/exclude`, so git
+  ignores it without a `.gitignore` entry.
+- The repo must **not track** `.env`: `plan` fails if it does. Remove it from git, or write the file elsewhere.
+
+### What not to do
+
+Do not create the file with `templates` and then edit it with `env_files`: a path can be in one or the other,
+not both. `templates` owns the whole file; `env_files` only changes some variables of a `.env` that already
+exists on the server and leaves the rest alone.
+
+| The `.env`... | Use |
+|---------------|-----|
+| is created by nxgans | `templates`, with every variable in the template |
+| already exists on the server and the rest must stay as is | `env_files` |
+- Details: [files](state/files.md), [templates in a repo](state/templates.md#templates-inside-a-git-repo), [repos](state/repos.md), [env_files](state/edits.md#env_files).
