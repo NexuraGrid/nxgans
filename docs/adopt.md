@@ -290,7 +290,7 @@ nxgans adopt -i <inventory> -s <state> [--host <name> | --group <name>]
 | `--age-key`, `--ask-ssh-pass`, `--ask-become-pass` | as for `plan` |
 
 Exit codes: `0` written, nothing to adopt, everything skipped, or `N`; `1` refused or a server could not be
-read; `2` wrong flags, no terminal, or missing recipients.
+read; `2` wrong flags, a file that could not be loaded, no terminal, or missing recipients.
 
 ## Errors
 

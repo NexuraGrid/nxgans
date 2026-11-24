@@ -130,7 +130,7 @@ script).
 |------|------------------|---------|-----|-----------|
 | `0` | success | written, nothing to adopt, all skipped, or answered `N` | no failed or interrupted apply | success |
 | `1` | a host was unreachable or a resource failed | refused, a host could not be read, or input ended | an apply failed or was interrupted | the operation failed |
-| `2` | usage error, or a file could not be loaded | usage error, no terminal, or missing recipients | usage error | usage error |
+| `2` | usage error, or a file could not be loaded | usage error, a file could not be loaded, no terminal, or missing recipients | usage error | usage error |
 
 ## Output
 
