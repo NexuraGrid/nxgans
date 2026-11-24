@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -241,23 +242,50 @@ func joinLines(lines []string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
+// EnvVar is a variable of a dotenv file that the state neither sets nor
+// ignores (see UnmanagedVars).
+type EnvVar struct {
+	Key   string
+	Value string // unquoted, as parseEnvLine reads it
+	Line  int    // 1-based line of the first time the key is written
+	// Count is how many times the key is written. Value and Line are those of
+	// the first one; a caller should refuse to adopt a key written more than
+	// once (setEnv refuses to set it too).
+	Count int
+}
+
+// UnmanagedVars returns the variables of a dotenv file that are neither in
+// set nor in ignore, sorted by key, or nil. Comments are never listed.
+func UnmanagedVars(content string, set map[string]string, ignore []string) []EnvVar {
+	at := map[string]int{}
+	var vars []EnvVar
+	for i, line := range splitLines(content) {
+		k, v, _, ok := parseEnvLine(line)
+		if !ok || hasKey(set, k) || slices.Contains(ignore, k) || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if j, seen := at[k]; seen {
+			vars[j].Count++
+			continue
+		}
+		at[k] = len(vars)
+		vars = append(vars, EnvVar{Key: k, Value: v, Line: i + 1, Count: 1})
+	}
+	sort.Slice(vars, func(i, j int) bool { return vars[i].Key < vars[j].Key })
+	return vars
+}
+
 // unmanagedEnvNote names the variables of a dotenv file that are neither set
 // nor ignored, or returns nil.
 func unmanagedEnvNote(content string, set map[string]string, ignore []string) []string {
-	seen := map[string]bool{}
-	var keys []string
-	for _, line := range splitLines(content) {
-		k, _, _, ok := parseEnvLine(line)
-		if !ok || seen[k] || hasKey(set, k) || slices.Contains(ignore, k) || strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		seen[k] = true
-		keys = append(keys, k)
-	}
-	if len(keys) == 0 {
+	vars := UnmanagedVars(content, set, ignore)
+	if len(vars) == 0 {
 		return nil
 	}
-	sort.Strings(keys)
+	keys := make([]string, len(vars))
+	for i, v := range vars {
+		keys[i] = v.Key
+	}
 	names := strings.Join(keys, ", ")
 	if len(keys) > 5 {
 		names = strings.Join(keys[:5], ", ") + fmt.Sprintf(" and %d more", len(keys)-5)
@@ -271,28 +299,49 @@ func unmanagedEnvNote(content string, set map[string]string, ignore []string) []
 // unmanagedLinesNote counts the lines outside every nxgans block that are not
 // blank, not comments and not ignored, or returns nil. It never shows them.
 func unmanagedLinesNote(content, comment string, ignore []string) []string {
-	n := 0
-	for _, line := range unmanagedLines(content, comment) {
-		if !slices.Contains(ignore, line) && !ignoredSetEnv(line, ignore) {
-			n++
-		}
-	}
-	switch n {
+	switch n := len(UnmanagedLines(content, comment, ignore)); n {
 	case 0:
 		return nil
 	case 1:
 		return []string{"1 line is not managed (run nxgans adopt)"}
+	default:
+		return []string{fmt.Sprintf("%d lines are not managed (run nxgans adopt)", n)}
 	}
-	return []string{fmt.Sprintf("%d lines are not managed (run nxgans adopt)", n)}
 }
 
-// unmanagedLines returns the lines, trimmed, outside every
-// "<comment> BEGIN nxgans <name>" ... "<comment> END nxgans <name>" pair,
-// without blank lines and comments.
-func unmanagedLines(content, comment string) []string {
-	var out []string
+// Line is a line of a file managed with blocks that is outside every nxgans
+// block (see UnmanagedLines).
+type Line struct {
+	Number int    // 1-based
+	Text   string // as in the file, without a trailing "\r"
+	// SetEnv is set when the line is "SetEnv NAME value"; a "SetEnv NAME"
+	// line without a value is a plain directive and leaves it nil.
+	SetEnv *SetEnv
+}
+
+// SetEnv is the name and value of a "SetEnv NAME value" line.
+type SetEnv struct {
+	Name string
+	// Value is unquoted when it is one word or one quoted string ("a b" or
+	// 'a b', without that quote inside); otherwise it is the rest of the line
+	// as written, and Writable is false.
+	Value string
+	// Writable reports whether a block can write the line back with Value as
+	// a secret: the directive is written "SetEnv", the value is well formed
+	// and SetEnvValue accepts it (no \, no control character, no " in a value
+	// that needs quotes).
+	Writable bool
+}
+
+// UnmanagedLines returns, in file order, the lines outside every
+// "<comment> BEGIN nxgans <name>" ... "<comment> END nxgans <name>" pair
+// (of any name), without blank lines, comments and ignored lines. A line is
+// ignored when, trimmed, it is an item of ignore, or when it is a SetEnv line
+// whose name is ignored by an item "SetEnv NAME" (see ignoredSetEnv).
+func UnmanagedLines(content, comment string, ignore []string) []Line {
+	var out []Line
 	inside := ""
-	for _, line := range splitLines(content) {
+	for i, line := range splitLines(content) {
 		l := strings.TrimSpace(line)
 		switch {
 		case inside == "" && strings.HasPrefix(l, comment+" BEGIN nxgans "):
@@ -302,11 +351,61 @@ func unmanagedLines(content, comment string) []string {
 				inside = ""
 			}
 		case l == "" || strings.HasPrefix(l, comment):
+		case slices.Contains(ignore, l) || ignoredSetEnv(l, ignore):
 		default:
-			out = append(out, l)
+			out = append(out, Line{Number: i + 1, Text: strings.TrimSuffix(line, "\r"), SetEnv: parseSetEnv(l)})
 		}
 	}
 	return out
+}
+
+// parseSetEnv reads a trimmed "SetEnv NAME value" line (the directive name in
+// any case, as Apache reads it), or returns nil.
+func parseSetEnv(l string) *SetEnv {
+	f := strings.Fields(l)
+	if len(f) < 3 || !strings.EqualFold(f[0], "SetEnv") {
+		return nil
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(l, f[0])), f[1]))
+	value, ok := rest, false
+	switch q := rest[0]; {
+	case q == '"' || q == '\'':
+		if inner := rest[1:]; len(inner) > 0 && inner[len(inner)-1] == q && !strings.ContainsRune(inner[:len(inner)-1], rune(q)) {
+			value, ok = inner[:len(inner)-1], true
+		}
+	case len(f) == 3:
+		value, ok = f[2], true
+	}
+	if ok && f[0] == "SetEnv" {
+		_, err := SetEnvValue(f[1], value)
+		ok = err == nil
+	} else {
+		ok = false
+	}
+	return &SetEnv{Name: f[1], Value: value, Writable: ok}
+}
+
+// SetEnvValue writes v, the value of secret key, as one SetEnv argument: as
+// it is when it has no space and does not start with a quote, else in double
+// quotes. Apache has no escape that works for every value: a \ is refused
+// (at the end of a line it joins the next line to the directive), and so is
+// " in a value that needs quotes, like a line break or a control character.
+func SetEnvValue(key, v string) (string, error) {
+	for _, c := range v {
+		if c < 0x20 || c == 0x7f {
+			return "", fmt.Errorf("the value of secret %s has a line break or a control character; SetEnv takes one line", key)
+		}
+	}
+	if strings.Contains(v, `\`) {
+		return "", errors.New(`the value of secret ` + key + ` has \, which Apache reads as an escape or as a line continuation; SetEnv cannot hold it`)
+	}
+	if v != "" && !strings.Contains(v, " ") && v[0] != '"' && v[0] != '\'' {
+		return v, nil
+	}
+	if strings.Contains(v, `"`) {
+		return "", errors.New(`the value of secret ` + key + ` needs quotes (it has a space or starts with a quote) and has "; SetEnv cannot hold it`)
+	}
+	return `"` + v + `"`, nil
 }
 
 // ignoredSetEnv reports whether line is a SetEnv line whose name is ignored

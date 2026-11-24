@@ -39,17 +39,43 @@ func (e EnvFile) PlanNotes(ctx context.Context, t ports.Transport) ([]domain.Cha
 		content, changed, err := setEnv(old, e.Set)
 		return content, strings.Join(changed, ", "), err
 	}
-	var changes []domain.Change
-	var err error
-	if e.Windows {
-		changes, err = winEdit{id: e.ID(), path: e.Path, kind: "env_files"}.plan(ctx, t, edit)
-	} else {
-		changes, err = fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t, edit)
-	}
+	changes, err := e.edit(ctx, t, edit)
 	if err != nil {
 		return nil, nil, err
 	}
 	return changes, notes, nil
+}
+
+// Current returns the text of the file through the same read and checks as
+// Plan, without planning a change (see nxgans adopt). On Linux it is the
+// file as it is (CRLF kept); on Windows it has LF line endings and no BOM,
+// with lines appended as UTF-16 repaired (see decodeWinText).
+func (e EnvFile) Current(ctx context.Context, t ports.Transport) (string, error) {
+	return current(func(edit func(string) (string, string, error)) error {
+		_, err := e.edit(ctx, t, edit)
+		return err
+	})
+}
+
+func (e EnvFile) edit(ctx context.Context, t ports.Transport, edit func(string) (string, string, error)) ([]domain.Change, error) {
+	if e.Windows {
+		return winEdit{id: e.ID(), path: e.Path, kind: "env_files"}.plan(ctx, t, edit)
+	}
+	return fileEdit{id: e.ID(), path: e.Path, repo: e.Repo, repoOwner: e.RepoOwner, kind: "env_files"}.plan(ctx, t, edit)
+}
+
+// current runs plan with an edit that keeps the text unchanged and returns
+// the text it was given.
+func current(plan func(edit func(string) (string, string, error)) error) (string, error) {
+	var text string
+	err := plan(func(old string) (string, string, error) {
+		text = old
+		return old, "", nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return text, nil
 }
 
 var blockName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -98,18 +124,20 @@ func (b Block) PlanNotes(ctx context.Context, t ports.Transport) ([]domain.Chang
 	return changes, notes, nil
 }
 
+// Current returns the text of the file through the same read and checks as
+// Plan, without planning a change (see nxgans adopt): markers that Plan
+// would refuse are returned as they are. On Linux it is the file as it is
+// (CRLF kept); on Windows it has LF line endings and no BOM, with lines
+// appended as UTF-16 repaired (see decodeWinText).
+func (b Block) Current(ctx context.Context, t ports.Transport) (string, error) {
+	return current(func(edit func(string) (string, string, error)) error {
+		_, err := b.edit(ctx, t, func(old, _ string) (string, string, error) { return edit(old) })
+		return err
+	})
+}
+
 func (b Block) plan(ctx context.Context, t ports.Transport, read func(old, comment string)) ([]domain.Change, error) {
-	comment := b.Comment
-	if comment == "" {
-		comment = "#"
-	}
-	if !blockName.MatchString(b.Name) {
-		return nil, fmt.Errorf("%s: invalid block name %q (letters, digits, _, . and -)", b.ID(), b.Name)
-	}
-	if strings.ContainsAny(comment, " \t\n\r\x00") {
-		return nil, fmt.Errorf("%s: comment must be a marker without spaces, like # or //", b.ID())
-	}
-	edit := func(old string) (string, string, error) {
+	return b.edit(ctx, t, func(old, comment string) (string, string, error) {
 		read(old, comment)
 		if b.InPlace {
 			content, wrapped, err := wrapBlock(old, b.Name, comment, b.Content)
@@ -128,11 +156,27 @@ func (b Block) plan(ctx context.Context, t ports.Transport, read func(old, comme
 			return content, "update block " + b.Name, nil
 		}
 		return content, "add block " + b.Name, nil
+	})
+}
+
+// edit checks the name and the comment marker, then reads the file and plans
+// the content edit returns for it.
+func (b Block) edit(ctx context.Context, t ports.Transport, edit func(old, comment string) (string, string, error)) ([]domain.Change, error) {
+	comment := b.Comment
+	if comment == "" {
+		comment = "#"
 	}
+	if !blockName.MatchString(b.Name) {
+		return nil, fmt.Errorf("%s: invalid block name %q (letters, digits, _, . and -)", b.ID(), b.Name)
+	}
+	if strings.ContainsAny(comment, " \t\n\r\x00") {
+		return nil, fmt.Errorf("%s: comment must be a marker without spaces, like # or //", b.ID())
+	}
+	withComment := func(old string) (string, string, error) { return edit(old, comment) }
 	if b.Windows {
-		return winEdit{id: b.ID(), path: b.Path, kind: "blocks"}.plan(ctx, t, edit)
+		return winEdit{id: b.ID(), path: b.Path, kind: "blocks"}.plan(ctx, t, withComment)
 	}
-	return fileEdit{id: b.ID(), path: b.Path, repo: b.Repo, repoOwner: b.RepoOwner, kind: "blocks"}.plan(ctx, t, edit)
+	return fileEdit{id: b.ID(), path: b.Path, repo: b.Repo, repoOwner: b.RepoOwner, kind: "blocks"}.plan(ctx, t, withComment)
 }
 
 // fileEdit changes part of an existing file. It is read and written as the
