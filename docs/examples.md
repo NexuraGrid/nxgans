@@ -185,7 +185,7 @@ containers:
     ports: ["127.0.0.1:{{ .Host.Vars.port }}:8080"]
     env:
       APP_ENV: "{{ .Host.Vars.env }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db.password" }}'
 ```
 
 ```yaml
@@ -459,7 +459,7 @@ env_files:
       APP_ENV: "{{ .Host.Vars.env }}"
       APP_URL: "https://{{ .Host.Vars.domain }}"
       DB_HOST: "{{ .Host.Vars.db_host }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db_password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db_password" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\.htaccess'
@@ -487,7 +487,7 @@ env_files:
       APP_URL: "https://{{ .Host.Vars.domain }}/billing"
       DB_HOST: "{{ .Host.Vars.db_host }}"
       DB_DATABASE: orbis_billing
-      PAYMENTS_API_KEY: '{{ secret (printf "%s.billing.payments_key" .Host.Name) }}'
+      PAYMENTS_API_KEY: '{{ projectSecret "payments_key" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\billing\.htaccess'
@@ -532,7 +532,7 @@ env_files:
   - path: '{{ .Host.Vars.root }}\contracts\automation\.env'
     set:
       API_URL: "https://{{ .Host.Vars.domain }}/contracts/api"
-      WORKER_TOKEN: '{{ secret (printf "%s.contracts.worker_token" .Host.Name) }}'
+      WORKER_TOKEN: '{{ projectSecret "worker_token" }}'
 
 blocks:
   - path: '{{ .Host.Vars.root }}\contracts\automation\storage\.htaccess'
@@ -550,7 +550,7 @@ env_files:
     set:
       MAIL_HOST: smtp.example.com
       MAIL_PORT: "587"
-      MAIL_PASSWORD: '{{ secret (printf "%s.helpdesk.mail_password" .Host.Name) }}'
+      MAIL_PASSWORD: '{{ projectSecret "mail_password" }}'
       TICKETS_URL: "https://{{ .Host.Vars.domain }}/helpdesk"
 
 blocks:
@@ -594,7 +594,7 @@ blocks:
 # secrets.example.yaml
 # Copy to secrets.yaml (ignored by git), fill in the values, and encrypt it:
 #   nxgans secrets encrypt -R .age-recipients -o secrets.yaml.age secrets.yaml
-# One set of values per server: the state reads them with printf "%s..." .Host.Name.
+# One set of values per server: the state reads them with hostSecret and projectSecret.
 orbis-prod:
   db_password: change-me
   billing: {payments_key: change-me}
@@ -630,7 +630,8 @@ right, it looks like this:
 
 - **Adding a module** is one new file under `modules/` and one line in `include`.
 - **The same state serves both servers:** `root`, `env`, `domain` and `db_host` come from the inventory, and
-  each server reads its own secrets (`printf "%s.db_password" .Host.Name`).
+  each server reads its own secrets (`hostSecret "db_password"`), and each module its own group
+  (`projectSecret "payments_key"` in `billing.yaml` reads `<host>.billing.payments_key`).
 - **Every file must exist** on the server: nxgans edits `.env` and `.htaccess` files, it does not create them
   (use `templates` for that).
 - **Windows rules:** UTF-8 files (a BOM is kept), CRLF kept, UTF-16 refused. See
@@ -692,8 +693,8 @@ env_files:
   - path: /srv/shop/.env
     set:
       APP_ENV: production
-      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
-      SENTRY_DSN: '{{ secret (printf "%s.SENTRY_DSN" .Host.Name) }}'
+      MAIL_PORT: '{{ hostSecret "MAIL_PORT" }}'
+      SENTRY_DSN: '{{ hostSecret "SENTRY_DSN" }}'
     only:
       SENTRY_DSN: [prod]
 blocks:
@@ -707,7 +708,7 @@ blocks:
     content: |
       RewriteEngine On
       RewriteRule ^api/(.*)$ index.php [L]
-      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
+      SetEnv APP_MODE {{ hostSecret "APP_MODE" }}
 ```
 
 ```yaml

@@ -5,7 +5,7 @@ env_files:
     set:
       MAIL_HOST: smtp.example.com
       MAIL_PORT: "587"
-      MAIL_PASSWORD: '{{ secret (printf "%s.helpdesk.mail_password" .Host.Name) }}'
+      MAIL_PASSWORD: '{{ projectSecret "mail_password" }}'
       TICKETS_URL: "https://{{ .Host.Vars.domain }}/helpdesk"
 
 blocks:

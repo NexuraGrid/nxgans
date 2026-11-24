@@ -102,8 +102,8 @@ env_files:
   - path: /srv/shop/.env
     set:
       APP_ENV: production
-      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
-      SENTRY_DSN: '{{ secret (printf "%s.SENTRY_DSN" .Host.Name) }}'
+      MAIL_PORT: '{{ hostSecret "MAIL_PORT" }}'
+      SENTRY_DSN: '{{ hostSecret "SENTRY_DSN" }}'
     only:
       SENTRY_DSN: [prod]          # staging keeps not having it
 blocks:
@@ -117,7 +117,7 @@ blocks:
     content: |
       RewriteEngine On
       RewriteRule ^api/(.*)$ index.php [L]
-      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
+      SetEnv APP_MODE {{ hostSecret "APP_MODE" }}
 ```
 
 The values go to the secrets file, grouped by server. Keep it out of git, or encrypt it:
@@ -133,7 +133,7 @@ staging:
   APP_MODE: "pruebas"
 ```
 
-`{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}` reads `prod.MAIL_PORT` on prod and `staging.MAIL_PORT` on
+`{{ hostSecret "MAIL_PORT" }}` reads `prod.MAIL_PORT` on prod and `staging.MAIL_PORT` on
 staging: one state, a different value per server.
 
 ### The next plan and apply
@@ -206,14 +206,20 @@ A temporary `Header set X-Debug 1` on staging, or a variable the app writes itse
 
 ### Two projects on one server
 
-The same app runs twice on one server, in `/srv/shop` and `/srv/shop-b`, with different values. With one
-state per project, give each run its project name, so their keys never mix:
+The same app runs twice on one server, in `/srv/shop` and `/srv/shop-b`, with different values, and maybe a
+variable only one of them has. Name each state file after its project (`shop.yaml`, `shop-b.yaml`) and run
+adopt with `--project-per-file`: the project comes from the file name, so you never type it.
 
 ```
-$ nxgans adopt -i inventory.yaml -s shop-b.yaml --project shop-b
+$ nxgans adopt -i inventory.yaml -s shop-b.yaml --project-per-file
 ...
     /srv/shop-b/.env: set MAIL_PORT on every host (key <host>.shop-b.MAIL_PORT)
   secrets.yaml: add 2 keys: prod.shop-b.MAIL_PORT, staging.shop-b.MAIL_PORT
+```
+
+```yaml
+# shop-b.yaml: the same line works in shop.yaml, where it reads <host>.shop.MAIL_PORT
+      MAIL_PORT: '{{ projectSecret "MAIL_PORT" }}'
 ```
 
 ```yaml
@@ -225,9 +231,10 @@ prod:
     MAIL_PORT: "2525"
 ```
 
-With one state that includes both projects (`include: [shop.yaml, shop-b.yaml]`), use `--project-per-file`:
-each entry uses the name of the state file that holds it (`shop.yaml` gives `shop`, `shop-b.yaml` gives
-`shop-b`), and each change goes to that file.
+It works the same with one state that includes both projects (`include: [shop.yaml, shop-b.yaml]`): each
+entry uses the name of the file that holds it, and each change goes to that file. To give the project another
+name than the file, use `--project shop-b` instead: adopt then writes `{{ hostSecret "shop-b.MAIL_PORT" }}`.
+More in [hostSecret and projectSecret](templating.md#one-secret-per-server-hostsecret-and-projectsecret).
 
 ### An encrypted secrets file
 
@@ -243,11 +250,11 @@ with a `Note:` line.
 
 ## Secret keys
 
-| You run | The key of `MAIL_PORT` |
-|---|---|
-| `nxgans adopt` | `<host>.MAIL_PORT` |
-| `nxgans adopt --project shop` | `<host>.shop.MAIL_PORT` |
-| `nxgans adopt --project-per-file` | `<host>.<state file name>.MAIL_PORT` |
+| You run | The state gets | The key of `MAIL_PORT` |
+|---|---|---|
+| `nxgans adopt` | `{{ hostSecret "MAIL_PORT" }}` | `<host>.MAIL_PORT` |
+| `nxgans adopt --project shop` | `{{ hostSecret "shop.MAIL_PORT" }}` | `<host>.shop.MAIL_PORT` |
+| `nxgans adopt --project-per-file` | `{{ projectSecret "MAIL_PORT" }}` | `<host>.<state file name>.MAIL_PORT` |
 
 When two files of the same project have the same variable with different values on a server, both keys get
 the folder of their file, and only then: `/srv/shop/api/.env` and `/srv/shop/web/.env` give

@@ -22,6 +22,8 @@ missing variable or secret stops the whole run with nothing touched.
 | `{{ .Host.ContainerRuntime }}` | `docker`, `podman` or `nerdctl` |
 | `{{ .Host.Vars.x }}` | inventory variables (defaults → groups → host) |
 | `{{ secret "a.b" }}` | a value from the `--secrets` files ([Secrets](secrets.md)) |
+| `{{ hostSecret "a.b" }}` | the same as `secret "<host name>.a.b"`: one value per server ([below](#one-secret-per-server-hostsecret-and-projectsecret)) |
+| `{{ projectSecret "a.b" }}` | the same as `secret "<host name>.<project>.a.b"`, the project being the name of the state file ([below](#one-secret-per-server-hostsecret-and-projectsecret)) |
 | `{{ has .Host.Groups "web" }}` | `true` when the host is in group `web` |
 
 Missing keys are errors (`map has no entry for key "x"`), never silently empty. Exception: `index .Vars "x"`
@@ -38,6 +40,8 @@ returns empty for a missing key.
 {{- ... -}}                                          trim the whitespace before / after
 {{ printf "%s.db.password" .Host.Name }}             build a string
 {{ secret (printf "%s.db.password" .Host.Name) }}    a per-host secret
+{{ hostSecret "db.password" }}                      the same, shorter
+{{ projectSecret "db.password" }}                   per host and per project (state file name)
 {{/* a comment */}}
 ```
 
@@ -94,7 +98,7 @@ containers:
     ports: ["{{ .Host.Vars.port }}:8080"]
     env:
       APP_ENV: "{{ .Host.Vars.env }}"
-      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db.password" }}'
 ```
 
 ```yaml
@@ -135,5 +139,56 @@ Rules:
   `host web1: state.yaml: template containers[0].image: ... "api_tag"`.
 - Whoever runs `apply` needs every secret of the selected hosts. To keep people away from secrets of hosts
   they do not manage, split them into age files with different recipients.
+
+## One secret per server: `hostSecret` and `projectSecret`
+
+Most secrets differ per server, so their keys start with the host name. Two functions build that key for you:
+
+| You write | It reads, on host `prod` | Use it when |
+|---|---|---|
+| `{{ hostSecret "MAIL_PORT" }}` | `prod.MAIL_PORT` | a server runs one project |
+| `{{ projectSecret "MAIL_PORT" }}` | `prod.<project>.MAIL_PORT` | a server runs several projects |
+
+They are exactly `{{ secret "prod.MAIL_PORT" }}` and `{{ secret "prod.shop.MAIL_PORT" }}`, so they follow the
+same rules (only where `secret` is allowed) and the long form `{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}`
+keeps working.
+
+**The project is the name of the state file** that holds the line, without its extension: a line in
+`shop-b.yaml` reads `prod.shop-b.MAIL_PORT`. You never write the project name in the state. It works the same
+whether each project has its own state or one state includes them all:
+
+```yaml
+# shop.yaml and shop-b.yaml: the same code in /srv/shop and /srv/shop-b, other values
+env_files:
+  - path: /srv/shop-b/.env          # /srv/shop/.env in shop.yaml
+    set:
+      MAIL_PORT: '{{ projectSecret "MAIL_PORT" }}'
+      DB_PASSWORD: '{{ projectSecret "DB_PASSWORD" }}'
+      PAYMENTS_KEY: '{{ projectSecret "PAYMENTS_KEY" }}'   # only shop-b has it
+```
+
+```yaml
+# state.yaml: optional, when you want one state for both
+include: [shop.yaml, shop-b.yaml]
+```
+
+```yaml
+# secrets.yaml: one file for both projects
+prod:
+  shop:
+    MAIL_PORT: "587"
+    DB_PASSWORD: "..."
+  shop-b:
+    MAIL_PORT: "2525"
+    DB_PASSWORD: "..."
+    PAYMENTS_KEY: "..."
+```
+
+- The lines of both files can be identical: the file name is what tells the projects apart.
+- A template rendered for a `templates` entry uses the project of the state file that holds that entry.
+- The file name must be letters, digits, `_` and `-` (`shop-b.yaml`, not `shop b.yaml`), or `projectSecret`
+  fails naming the file.
+- Renaming the file changes the keys: `plan` then stops with `secret not found: "prod.<new name>.MAIL_PORT"`
+  and touches nothing. Rename the group in the secrets file too.
 
 Step by step with checks: [setup guide, step 8.4](setup-guide.md#84-the-same-service-on-several-servers-with-different-values).

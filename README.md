@@ -295,7 +295,7 @@ containers:
     image: "ghcr.io/org/api:{{ .Host.Vars.api_tag }}"
     ports: ["{{ .Host.Vars.port }}:8080"]
     env:
-      DB_PASSWORD: '{{ secret (printf "%s.db.password" .Host.Name) }}'
+      DB_PASSWORD: '{{ hostSecret "db.password" }}'
 ```
 
 ```yaml

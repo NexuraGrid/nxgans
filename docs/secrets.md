@@ -37,6 +37,9 @@ web1: {db: {password: "aaa"}}     # per-host secrets
 ```
 
 - Nested keys are joined with dots: `{{ secret "db.password" }}`, `deploy_key: my_app.deploy_key`.
+- Per-host keys: `{{ hostSecret "db.password" }}` reads `web1.db.password` on web1, and
+  `{{ projectSecret "db.password" }}` reads `web1.<project>.db.password`, the project being the name of the
+  state file ([details](templating.md#one-secret-per-server-hostsecret-and-projectsecret)).
 - Values are kept **exactly as written** (`0123` stays `0123`, not `83`).
 - The top level must be a map. Keys must be strings; values are strings or nested maps (lists are
   refused: `only strings and nested keys are supported`). The same key twice in one file is rejected.
