@@ -44,9 +44,9 @@ Objective: when someone adds variables to a `.env` or lines to a `.htaccess` on 
 
 ## Open questions (decide before the task that needs them)
 
-- Q1 (T5): adopted `.htaccess` lines: wrap them in a block **where they are** (order matters for `RewriteRule`), or move them into a block at the end? Recommendation: where they are, when they are contiguous.
-- Q2 (T5): a variable or line present on one host only (for example on prod, not on staging): the state is shared, so adopting it would add it to the other hosts on the next `apply`. Options: adopt only what every host has, or ask per item.
-- Q3 (T5): the name of the block adopted lines go to (assumption: `adopted`, or asked in `adopt`).
+- Q1 (settled, L28): adopted `.htaccess` lines are wrapped in a block **where they are** (order matters for `RewriteRule`), when they are contiguous.
+- Q2 (settled, L29): an item present on some hosts only is asked per item: the TUI marks it (for example `only on prod`); when chosen, `adopt` asks its value for each host that lacks it, so `secrets.yaml` is complete; when not chosen it goes to `ignore:`.
+- Q3 (settled, L30): adopted lines go to a block named `adopted`; when the file already has one, or the chosen lines are in several separate runs (one block per run, Q1), the next ones are `adopted-2`, `adopted-3`, ... No question in the TUI.
 - Q4 (settled in T1, L16): without recipients an age file is refused (`no recipients to encrypt it again for (create .age-recipients next to it)`).
 
 ## Tasks
@@ -55,7 +55,7 @@ Objective: when someone adds variables to a `.env` or lines to a `.htaccess` on 
 - [x] T2 — S9 — state editor: add `set:` entries, `ignore:` items and blocks to an entry in the file that holds it, keeping comments and order. Route: inline (one unit). Risk: none (the state files are in git; nothing calls it until T5). Branch `feat/adopt-state-editor` (stacked on T1). RED: `undefined: nxyaml.StateFile`; GREEN: `state_edit_test.go` (10 tests) + `go test ./...`. Commit: `feat(state): edit state files in place for adopt`.
 - [x] T3 — S1, S1a, S1b, S5 — `ignore:` in `env_files` and `blocks`, unmanaged detection, the `plan` report (Linux and Windows). Route: inline (one unit). Risk: item 3 (the engine plans every resource through the new `plan` helper; `printReport` is shared by plan and apply). Branch `feat/adopt-ignore-notes` (stacked on T2). RED: `undefined: Notes / Ignore / PlanNotes`; GREEN: 10 new tests (modules Linux+Windows, engine, cli, loader) + `go test ./...`. Commit: `feat(plan): note variables and lines the state does not manage`. Verifier: no blockers (L21). Native review: declined by the user (L22).
 - [x] T4 — S4, S4a — `{{ secret }}` only in `SetEnv` values of blocks, never printed. Route: inline (one unit, no writer trigger), own commit, independent verifier. Risk: item 2. Branch `feat/adopt-setenv-secret` (stacked on T3). RED: 12 refusals and the valid cases failed with `secrets are only allowed in env values`; GREEN: `setenv_secret_test.go` (9 tests) + `go test ./...`. Commits: `c7d584d feat(blocks): allow a secret as the whole value of a SetEnv line`, `2dd41e9 fix(blocks): refuse backslashes and placeholder pieces in SetEnv secrets`. Verifier: one blocker, fixed and rechecked (L25). Native review: granted, approved and acknowledged (L26).
-- [ ] T5 — S2, S2a, S3, S4, S6, S6a-S6d — `nxgans adopt` command and TUI: reads every host, builds the keys, uses T1 and T2. Needs Q1-Q4. Route: inline. Risk: item 1.
+- [ ] T5 — S2, S2a, S3, S4, S6, S6a-S6d — `nxgans adopt` command and TUI: reads every host, builds the keys, uses T1 and T2. Q1-Q4 settled. Route: inline. Risk: item 1.
 - [ ] T6 — S10 — docs, a cookbook example, nexuradocs mirror.
 
 ## Log
@@ -87,4 +87,7 @@ Objective: when someone adds variables to a `.env` or lines to a `.htaccess` on 
 - L25 (2026-11-24): T4 independent verifier (item 2): S4 PASS; S4a FAIL on one blocker, B1: a value ending in `\` was written as it is, and Apache joins the next line to the directive (the next line can be the `# END` marker). Correction (one batch, `2dd41e9`): any `\` in the value is refused (also covers advisory A2: Apache may turn `\\` into `\`), and output that still holds a piece of a placeholder is refused (A1: `slice` of a secret wrote a random fragment to the file, no value leaked). Docs reworded (A3: what is refused is what the secret renders to, not `printf`/`with` themselves). Recheck limited to B1 and A1: both fixed; `go test ./...` green. The verifier's probes are regression tests. Differential base vs head: 57 resources (21 blocks) identical on `examples/*` and 9 more states. Advisories kept as follow-ups: (A4) a `\` continuation written by the state author on the line before a SetEnv line, and lowercase `setenv` (refused, fails safe); (A5) `-v` shows the upload size, so a secret's length can be inferred; (A6) without `--secrets` the error is `use --secrets`.
 - L26 (2026-11-24): T4 native review (base `17bcbb1`, committed-only, lenses risk and reliability, item 2 escalated): consent granted by the user, approved, acknowledged (authority burned). Informational findings for later: R1-001 (docs/state/edits.md:90-92, suggestion), R3 no test proves the block content never reaches plan output (docs/state/edits.md:89-91), R3 `blockContent` renders without going through `value` (state_render_setenv.go:39-46).
 - L27 (2026-11-24, user, verbatim): "SI" (push T4 and open its PR). T4 pushed as PR #63, stacked on #62.
-- Next: T5 (`nxgans adopt`): answer Q1-Q3 first.
+- L28 (2026-11-24, user, verbatim): "vamos con tu recomendacion: - Envolverlas en un bloque donde ya están." (Q1).
+- L29 (2026-11-24, user, verbatim): "- Recomendación: preguntar por cada caso." (Q2).
+- L30 (2026-11-24, user, verbatim): "Recomendación: adopted por defecto" (Q3).
+- Next: T5 (`nxgans adopt`), Q1-Q4 settled.
