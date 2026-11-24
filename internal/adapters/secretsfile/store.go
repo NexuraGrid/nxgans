@@ -57,14 +57,8 @@ func LoadWith(opts Options, paths ...string) (*Store, error) {
 			if data, err = agecrypt.Decrypt(data, ids); err != nil {
 				return nil, fmt.Errorf("secrets file %s: cannot decrypt with the given age key: %w", p, err)
 			}
-		} else {
-			info, err := os.Stat(p)
-			if err != nil {
-				return nil, fmt.Errorf("secrets file: %w", err)
-			}
-			if info.Mode().Perm()&0o077 != 0 {
-				return nil, fmt.Errorf("secrets file %s is accessible by other users (mode %04o); run: chmod 600 %s (or encrypt it with: nxgans secrets encrypt)", p, info.Mode().Perm(), p)
-			}
+		} else if err := checkPlainMode(p); err != nil {
+			return nil, err
 		}
 		file, err := parse(data)
 		if err != nil {
