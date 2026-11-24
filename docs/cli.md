@@ -59,6 +59,23 @@ nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host new1 --ask-ssh-pas
 > Write every argument out in full. A variable such as `$ARGS` is not split into words by zsh or fish, so
 > nxgans would receive all of them as one argument (`flag provided but not defined: -i inventory.yaml ...`).
 
+## `adopt`
+
+Manage variables and lines someone added on the servers by hand: `plan` reports them as
+`? ... not managed (run nxgans adopt)`. adopt reads every selected server, asks per item (manage, only on the
+servers that have it, ignore, skip), and after a summary and `[y/N]` writes the names to the state and the
+values to a secrets file. It only reads the servers; the next `apply` does the rest. Needs an interactive
+terminal. See [nxgans adopt](adopt.md).
+
+```sh
+nxgans adopt -i inventory.yaml -s state.yaml
+nxgans adopt -i inventory.yaml -s shop-b.yaml --project shop-b --secrets prod.secrets.yaml.age
+```
+
+Same `-i`, `-s`, `--host`, `--group`, `--secrets`, `--age-key`, `--ask-ssh-pass` and `--ask-become-pass` as
+`plan`, plus `--secrets-out <file>` (where the values go), `--project <name>` and `--project-per-file` (a
+project level in the secret keys).
+
 ## `tui`
 
 Optional terminal UI: pick hosts, review the plan and apply it. Same flags as `plan`/`apply` except `--host`,
@@ -109,11 +126,11 @@ script).
 
 ## Exit codes
 
-| Code | `plan` / `apply` | `tui` | `secrets` |
-|------|------------------|-------|-----------|
-| `0` | success | no failed or interrupted apply | success |
-| `1` | a host was unreachable or a resource failed | an apply failed or was interrupted | the operation failed |
-| `2` | usage error, or a file could not be loaded | usage error | usage error |
+| Code | `plan` / `apply` | `adopt` | `tui` | `secrets` |
+|------|------------------|---------|-----|-----------|
+| `0` | success | written, nothing to adopt, all skipped, or answered `N` | no failed or interrupted apply | success |
+| `1` | a host was unreachable or a resource failed | refused, a host could not be read, or input ended | an apply failed or was interrupted | the operation failed |
+| `2` | usage error, or a file could not be loaded | usage error, a file could not be loaded, no terminal, or missing recipients | usage error | usage error |
 
 ## Output
 

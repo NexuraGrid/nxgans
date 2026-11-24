@@ -208,13 +208,13 @@ blocks:
 	}
 	noValues(t, r, secretValues...)
 
-	// The next plan wraps the lines where they are (the note counts them until
-	// apply wraps them) and sets no variable: the values are the same.
+	// The next plan wraps the lines where they are, sets no variable (the
+	// values are the same) and notes nothing: what adopt chose is managed.
 	var out, errOut bytes.Buffer
 	dial := func(_ context.Context, h nxyaml.Host) (ports.Transport, error) { return hosts[h.Name], nil }
 	code := cli.Run(context.Background(), []string{"plan", "-i", inv, "-s", st, "--secrets", secrets}, &out, &errOut, dial)
 	if code != 0 || strings.Count(out.String(), "~ block[/srv/app/.htaccess#adopted]: wrap 3 lines in block adopted") != 2 ||
-		strings.Contains(out.String(), "env-file") {
+		strings.Contains(out.String(), "env-file") || strings.Contains(out.String(), "not managed") {
 		t.Fatalf("plan: code=%d\n%s%s", code, out.String(), errOut.String())
 	}
 }

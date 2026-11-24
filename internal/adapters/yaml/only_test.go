@@ -68,7 +68,8 @@ func TestLoadStateOnlyKeepsTheVariablesAndBlocksOfTheListedHosts(t *testing.T) {
 			if len(blocks) != 2 || blocks[0].InPlace || !blocks[1].InPlace || blocks[1].Top {
 				t.Fatalf("a listed host keeps the block, in place: %+v", blocks)
 			}
-			if strings.Join(blocks[0].Ignore, ",") != "Options -Indexes,SetEnv APP_MODE" {
+			// The in-place block's lines count as managed for the file's note.
+			if strings.Join(blocks[0].Ignore, ",") != "Options -Indexes,SetEnv APP_MODE,RewriteEngine On" {
 				t.Fatalf("ignore of the file = %q", blocks[0].Ignore)
 			}
 		})

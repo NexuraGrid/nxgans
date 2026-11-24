@@ -14,6 +14,7 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 7 | [A Windows workstation](#7-a-windows-workstation) | direct | winget, files, templates |
 | 8 | [A Podman host with a compose stack](#8-a-podman-host-with-a-compose-stack) | direct | `container_runtime`, compose |
 | 9 | [A Windows server with a modular project](#9-a-windows-server-with-a-modular-project-include-env-and-htaccess) | direct | `include`, `env_files` and `blocks` on Windows, five modules |
+| 10 | [Adopt what was added by hand on the server](#10-adopt-what-was-added-by-hand-on-the-server) | any | `nxgans adopt`, `only`, `position: in-place`, secrets per server |
 
 Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
 
@@ -634,3 +635,93 @@ right, it looks like this:
   (use `templates` for that).
 - **Windows rules:** UTF-8 files (a BOM is kept), CRLF kept, UTF-16 refused. See
   [Windows hosts](windows.md#editing-existing-files-env_files-blocks).
+
+---
+
+## 10. Adopt what was added by hand on the server
+
+A shop runs on `prod` and `staging`. Someone edited its `.env` and `.htaccess` on the servers by hand, and
+`plan` says so:
+
+```
+== prod (10.0.0.1)
+  ? env-file[/srv/shop/.env]: 2 variables are not managed: MAIL_PORT, SENTRY_DSN (run nxgans adopt)
+  ? block[/srv/shop/public/.htaccess#cache]: 3 lines are not managed (run nxgans adopt)
+```
+
+The goal: the state manages those items from now on, each server keeps its own values, and nothing on the
+servers moves.
+
+```yaml
+# inventory.yaml
+hosts:
+  - name: prod
+    address: 10.0.0.1
+  - name: staging
+    address: 10.0.0.2
+```
+
+```yaml
+# state.yaml, before
+env_files:
+  - path: /srv/shop/.env
+    set:
+      APP_ENV: production
+blocks:
+  - path: /srv/shop/public/.htaccess
+    name: cache
+    content: |
+      ExpiresActive On
+```
+
+```sh
+# 1. answer per item: manage MAIL_PORT, SENTRY_DSN only on prod, manage the three .htaccess lines
+nxgans adopt -i inventory.yaml -s state.yaml
+
+# 2. see what apply will do: only "wrap 3 lines in block adopted" on each server
+nxgans plan -i inventory.yaml -s state.yaml --secrets secrets.yaml
+
+# 3. apply, then encrypt the new secrets file before it goes anywhere
+nxgans apply -i inventory.yaml -s state.yaml --secrets secrets.yaml
+nxgans secrets encrypt -R .age-recipients -o secrets.yaml.age secrets.yaml && rm secrets.yaml
+```
+
+```yaml
+# state.yaml, after (commit it: it holds names, not values)
+env_files:
+  - path: /srv/shop/.env
+    set:
+      APP_ENV: production
+      MAIL_PORT: '{{ secret (printf "%s.MAIL_PORT" .Host.Name) }}'
+      SENTRY_DSN: '{{ secret (printf "%s.SENTRY_DSN" .Host.Name) }}'
+    only:
+      SENTRY_DSN: [prod]
+blocks:
+  - path: /srv/shop/public/.htaccess
+    name: cache
+    content: |
+      ExpiresActive On
+  - path: /srv/shop/public/.htaccess
+    name: adopted
+    position: in-place
+    content: |
+      RewriteEngine On
+      RewriteRule ^api/(.*)$ index.php [L]
+      SetEnv APP_MODE {{ secret (printf "%s.APP_MODE" .Host.Name) }}
+```
+
+```yaml
+# secrets.yaml (written by adopt, mode 0600)
+prod:
+  MAIL_PORT: "587"
+  SENTRY_DSN: "https://..."
+  APP_MODE: "produccion"
+staging:
+  MAIL_PORT: "2525"
+  APP_MODE: "pruebas"
+```
+
+- **Values stay out of git and out of the terminal**: adopt only shows `values differ` or `same value`.
+- **`only:`** keeps `SENTRY_DSN` on prod; staging never gets it.
+- **`position: in-place`** wraps the lines where they are, so the order of the `RewriteRule` lines is kept.
+- The full session, every answer and the errors: [nxgans adopt](adopt.md).
