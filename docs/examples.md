@@ -20,7 +20,7 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 13 | [A Podman host that uses docker-compose](#13-a-podman-host-that-uses-docker-compose) | direct | `compose_provider`, the Podman socket, a bootstrap state with `include` |
 | 14 | [Stop, start again and remove a service](#14-stop-start-again-and-remove-a-service) | any | `state: stopped`, `present`, `absent` on containers and compose |
 | 15 | [Commands: automatic and on demand](#15-commands-automatic-and-on-demand) | any | `on_change`, `unless`, `manual: true` and `nxgans run` (restart, rebuild, backup) |
-| 16 | [Many hosts, each with its own vars file](#16-many-hosts-each-with-its-own-vars-file) | any | `vars_file`, precedence with groups and inline `vars`, replicas sharing a file |
+| 16 | [Many hosts, each with its own vars file](#16-many-hosts-each-with-its-own-vars-file) | any | `vars_file`, precedence with groups and inline `vars`, replicas sharing a file, nested maps |
 
 Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/), [`examples/windows-modules/`](../examples/windows-modules/) and [`examples/host-vars-files/`](../examples/host-vars-files/).
 
@@ -1233,8 +1233,8 @@ workers: "4"        # a bigger machine: overrides the web group
 
 - The path is **relative to the inventory file**, not to the folder you run nxgans from, so
   `nxgans plan -i deploy/inventory.yaml` finds `deploy/host_vars/web1.yaml`.
-- The file is a flat map, the same shape as `vars`: `key: value`, one per line. Quote values such as
-  `"1.8.2"` or `"4"` so they stay text.
+- The file is a map, like `vars`: `key: value`, one per line. Quote values such as `"1.8.2"` or `"4"`
+  so they stay text. Related values can be nested (case 5).
 - The name `host_vars/` is only a convention: any path works.
 
 ### Case 2: one state, filled in by each host
@@ -1317,7 +1317,51 @@ Release a new version of the US shop by changing `api_tag` once, in one file, an
 the next `apply`. When the values are really shared by many hosts that are not replicas, a
 [group](inventory.md#groups) is still the better place.
 
-### Case 5: secrets stay out of host_vars
+### Case 5: group related values with nested maps
+
+When a host has many values, nest them by topic. nxgans flattens each nested key with `_`, so the template
+reads one plain variable:
+
+```yaml
+# host_vars/web1.yaml
+domain: shop.example.eu
+db:
+  host: db1.internal
+  port: "5432"
+mail:
+  from: "shop@example.eu"
+  smtp:
+    host: smtp.example.eu
+    port: "587"
+```
+
+| In the file | Variable | In a template |
+|-------------|----------|---------------|
+| `db:` / `host:` | `db_host` | `{{ .Host.Vars.db_host }}` |
+| `db:` / `port:` | `db_port` | `{{ .Host.Vars.db_port }}` |
+| `mail:` / `smtp:` / `host:` | `mail_smtp_host` | `{{ .Host.Vars.mail_smtp_host }}` |
+
+```yaml
+# state.yaml
+containers:
+  - name: shop-api
+    env:
+      DB_HOST: "{{ .Host.Vars.db_host }}"
+      DB_PORT: "{{ .Host.Vars.db_port }}"
+      SMTP_HOST: "{{ .Host.Vars.mail_smtp_host }}"
+```
+
+- The flattened name is what counts for precedence: an inline `vars: {db_host: db2.internal}` overrides
+  `db: {host: ...}` from the file, and a group or `defaults.vars` value named `db_host` is overridden by it.
+- `{{ .Host.Vars.db.host }}` does not work: `.Host.Vars` is always one level of text values.
+- Any depth works, and the names keep their case: `Hola: {Como: {estas: {si: x}}}` is
+  `{{ .Host.Vars.Hola_Como_estas_si }}`, and `hola_como_estas_si` is a different, missing variable. Lowercase
+  keys avoid that surprise.
+- Writing the same variable twice in one file is an error, also when one is nested: `db_host: x` and
+  `db: {host: y}` both are `db_host`.
+- Lists are not accepted (`hosts: [a, b]`): use one key per value, or one string such as `hosts: "a,b"`.
+
+### Case 6: secrets stay out of host_vars
 
 A vars_file is plain text, usually committed to git. Passwords and tokens go in the secrets file, per host:
 
@@ -1351,15 +1395,16 @@ error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: open host_vars/
 ```
 
 ```
-error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: want a map of string variables: yaml: unmarshal errors:
-  line 1: cannot unmarshal !!seq into map[string]string
+error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: line 3: db.host becomes db_host, which is already set on line 1
 ```
 
 | Message | Means | Fix |
 |---------|-------|-----|
 | `no such file or directory` | wrong path, or it was taken as relative to the current folder | make it relative to the inventory file |
-| `cannot unmarshal !!seq into map[string]string` | the file is a list (`- value`) | write `key: value` lines |
-| `cannot unmarshal !!seq into string` | a value is a list (`domain: [a, b]`) | one string per key, for example `domains: "a,b"` |
+| `want a map of variables (key: value), got a list` | the file is a list (`- value`) | write `key: value` lines |
+| `line 2: domains is a list; use one string per key` | a value is a list (`domains: [a, b]`) | one string per key, for example `domains: "a,b"` |
+| `db.host becomes db_host, which is already set on line 1` | the same variable is written twice, once nested | keep only one of them |
+| `merge keys (<<) are not supported` | the file uses YAML anchors to copy a map | write the variables out |
 | `map has no entry for key "api_tag"` (from `plan`, in the state) | that host has no such variable anywhere | add it to the host's vars_file, a group or `defaults.vars` |
 
 - An empty vars_file is fine: it adds nothing.

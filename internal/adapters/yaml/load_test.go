@@ -809,9 +809,17 @@ func TestLoadInventoryAcceptsEmptyHostVarsFile(t *testing.T) {
 func TestLoadInventoryRejectsBadHostVarsFile(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "list.yaml"), []byte("- a\n- b\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "value-list.yaml"), []byte("hola:\n  perros: [a, b]\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "twice.yaml"), []byte("hola_perro: flat\nhola:\n  perro: nested\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "merge.yaml"), []byte("base: &b {a: x}\nother:\n  <<: *b\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "dup.yaml"), []byte("a: x\na: y\n"), 0o600)
 	for _, tc := range []struct{ file, want string }{
+		{"merge.yaml", "vars_file merge.yaml: line 3: merge keys (<<) are not supported"},
+		{"dup.yaml", "vars_file dup.yaml: line 2: a is already set on line 1"},
 		{"missing.yaml", "host web1: vars_file missing.yaml"},
-		{"list.yaml", "host web1: vars_file list.yaml"},
+		{"list.yaml", "host web1: vars_file list.yaml: want a map of variables (key: value), got a list"},
+		{"value-list.yaml", "vars_file value-list.yaml: line 2: hola.perros is a list; use one string per key"},
+		{"twice.yaml", "vars_file twice.yaml: line 3: hola.perro becomes hola_perro, which is already set on line 1"},
 	} {
 		inv := filepath.Join(dir, "inventory.yaml")
 		os.WriteFile(inv, []byte("hosts:\n  - {name: web1, address: 10.0.0.5, vars_file: "+tc.file+"}\n"), 0o600)
@@ -821,5 +829,31 @@ func TestLoadInventoryRejectsBadHostVarsFile(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err = %v, want %q", tc.file, err, tc.want)
 		}
+	}
+}
+
+func TestLoadInventoryFlattensNestedHostVarsFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "web1.yaml"), []byte(`
+domain: shop.example.eu
+hola:
+  perro: "hola prueba"
+  gato: 3
+db:
+  primary: {host: db1.internal, port: 5432}
+  empty:
+`), 0o600)
+	inv := filepath.Join(dir, "inventory.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - {name: web1, address: 10.0.0.5, vars_file: web1.yaml, vars: {hola_gato: inline}}\n"), 0o600)
+
+	hosts, err := nxyaml.LoadInventory(inv)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"domain": "shop.example.eu", "hola_perro": "hola prueba", "hola_gato": "inline",
+		"db_primary_host": "db1.internal", "db_primary_port": "5432", "db_empty": ""}
+	if !maps.Equal(hosts[0].Vars, want) {
+		t.Fatalf("vars = %v, want %v", hosts[0].Vars, want)
 	}
 }
