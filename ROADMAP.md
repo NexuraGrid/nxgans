@@ -56,9 +56,11 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
   - Reviewed end to end (2026-11-25, Podman 6.2 with docker-compose 5.7 and podman-compose 1.6, rootful): containers,
     uploaded stacks and repo stacks converge, a second `plan` shows no changes, manual drift (stopped container,
     removed service) is repaired, `state: absent` cleans up (named volumes are kept, as documented). Follow-ups:
-    - Rootless Podman is not supported: nxgans writes `/etc/nxgans` and `/opt/nxgans` and runs git through `runuser`,
-      so it needs root; with `become: true` the containers run under root's Podman, not the SSH user's. Either
-      document it as rootful-only or support rootless (per-user paths, no `runuser`, user systemd for restarts).
+    - Rootless Podman is not supported (documented as rootful-only): nxgans writes `/etc/nxgans` and `/opt/nxgans`
+      and runs git through `runuser`, so it needs root; with `become: true` the containers run under root's Podman.
+      Supporting rootless is a separate feature, for when it is asked for: per-user paths, no `runuser`,
+      `loginctl enable-linger`, `XDG_RUNTIME_DIR` over SSH, user systemd for restarts, no ports below 1024.
+      A cheaper step: a clear `plan` error when the SSH user is not root and `become` is off.
     - `plan` does not check that `podman compose` can run: with docker-compose and no `podman.socket`, or no provider
       at all (`looking up compose provider failed`), `plan` shows `create stack` and only `apply` fails.
     - After a failed `up`, the next `plan` says `update stack (compose file or env changed)` for a stack that was

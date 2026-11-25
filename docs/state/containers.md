@@ -181,10 +181,14 @@ hosts:
 | Runtime | Containers | Compose stacks | Needs on the host | Limits |
 |---------|------------|----------------|-------------------|--------|
 | `docker` | `docker run` | `docker compose` | docker + compose plugin | none |
-| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose` | with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
+| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose` | rootful only (see below); with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
 | `nerdctl` | `nerdctl run` | `nerdctl compose` | nerdctl (`ctr` is not supported) | env values ending with whitespace are rejected (`--env-file` trims them); `compose up` output is hidden because nerdctl prints env values |
 
 - The runtime must already be installed (the `packages` section can do it: `docker.io`, `podman`...).
+- **Podman is rootful only.** nxgans writes its files under `/etc/nxgans` and `/opt/nxgans` and runs git with
+  `runuser`, so it needs root: connect as `root` or set `become: true`. The containers then run under root's
+  Podman (`sudo podman ps`), not under the SSH user's rootless Podman (`podman ps` as that user shows nothing).
+  Rootless Podman is not supported.
 - Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
   runtime's containers keep running until you remove them.
 
