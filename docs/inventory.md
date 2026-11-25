@@ -125,10 +125,14 @@ server_name: web1.example.com
 region: us
 ```
 
-- The file is a flat map of string variables, the same shape as `vars`. An empty file adds nothing.
+- The file is a map of string variables, like `vars`. An empty file adds nothing.
+- Nested maps are allowed and are flattened with `_`: `db: {host: db1}` becomes `db_host`, read as
+  `{{ .Host.Vars.db_host }}`, at any depth. Names keep their case (`DB: {Host: x}` is `DB_Host`). Lists are
+  not allowed: use one string per key.
 - Its variables override `defaults.vars` and the group vars; the host's own `vars` override the file.
 - They reach templates and state values like any other host variable (`{{ .Host.Vars.server_name }}`).
-- A missing file, or one that is not a map, is an error that names the host and the file.
+- A missing file, one that is not a map, a list value, or a key set twice (`db_host` and `db: {host: ...}`)
+  is an error that names the host, the file and the line.
 - Do not put secrets here: use the [secrets file](secrets.md) instead.
 
 ## Connection route: `proxy_command` and `jump`

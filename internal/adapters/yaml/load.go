@@ -1091,18 +1091,86 @@ func relativeTo(base, p string) string {
 	return filepath.Join(filepath.Dir(base), p)
 }
 
-// readVarsFile reads a host vars_file: a map of string variables, relative to
-// the inventory. An empty file has no variables.
+// readVarsFile reads a host vars_file, relative to the inventory: a map of
+// string variables. Nested maps are flattened with _ (hola: {perro: x} is
+// hola_perro), so .Host.Vars stays a flat map of strings. An empty file has
+// no variables.
 func readVarsFile(inventory, file string) (map[string]string, error) {
 	data, err := os.ReadFile(relativeTo(inventory, file))
 	if err != nil {
 		return nil, err
 	}
-	var vars map[string]string
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&vars); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("want a map of string variables: %w", err)
+	var doc yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	return vars, nil
+	root := resolveAlias(doc.Content[0])
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		return nil, nil
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("want a map of variables (key: value), got %s", nodeKind(root))
+	}
+	vars := map[string]string{}
+	lines := map[string]int{} // line where each flattened key was set
+	return vars, flattenVars(root, "", "", vars, lines)
+}
+
+// flattenVars adds the scalars of the mapping m to vars, keyed by their path
+// joined with _. path is the same path joined with . for error messages.
+func flattenVars(m *yaml.Node, prefix, path string, vars map[string]string, lines map[string]int) error {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], resolveAlias(m.Content[i+1])
+		if k.Tag == "!!merge" {
+			return fmt.Errorf("line %d: merge keys (<<) are not supported; write the variables out", k.Line)
+		}
+		key, at := k.Value, k.Value
+		if prefix != "" {
+			key, at = prefix+"_"+k.Value, path+"."+k.Value
+		}
+		switch v.Kind {
+		case yaml.MappingNode:
+			if err := flattenVars(v, key, at, vars, lines); err != nil {
+				return err
+			}
+			continue
+		case yaml.SequenceNode:
+			return fmt.Errorf("line %d: %s is a list; use one string per key", k.Line, at)
+		}
+		if first, ok := lines[key]; ok {
+			if at == key {
+				return fmt.Errorf("line %d: %s is already set on line %d", k.Line, key, first)
+			}
+			return fmt.Errorf("line %d: %s becomes %s, which is already set on line %d", k.Line, at, key, first)
+		}
+		lines[key] = k.Line
+		if v.Tag == "!!null" {
+			vars[key] = ""
+		} else {
+			vars[key] = v.Value
+		}
+	}
+	return nil
+}
+
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n
+}
+
+func nodeKind(n *yaml.Node) string {
+	switch n.Kind {
+	case yaml.SequenceNode:
+		return "a list"
+	case yaml.ScalarNode:
+		return "a single value"
+	}
+	return "something else"
 }
 
 func decode(path string, v any) error {
