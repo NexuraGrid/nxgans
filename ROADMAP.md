@@ -52,6 +52,20 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
   - Use a keyed hash (HMAC) for `nxgans.spec`: the label includes env values and a weak secret could be brute-forced
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
+- **Podman review and compose provider selection**:
+  - Review Podman support end to end on a real host (containers, compose stacks from a repo, rootless vs rootful,
+    `plan` output after `apply`): Docker is the runtime already used in production, Podman is not yet.
+  - Let the user pick the compose provider, separately from the container runtime. Many people run Podman with
+    `docker-compose` as the compose tool; today `podman compose` picks `docker-compose` or `podman-compose` on its own.
+    For example an inventory option `compose_provider: docker-compose|podman-compose` (to evaluate: pass it through
+    `PODMAN_COMPOSE_PROVIDER` or call the provider directly), with `plan` refusing a provider missing on the host.
+- **More `state` values**: today `state: absent` is the main alternative to the default; add others that are useful
+  in practice (to evaluate per resource), for example:
+  - `compose`: `state: stopped` (bring the stack down without removing its directory, unlike `absent`) and a way to
+    force a rebuild and recreate even when the repo commit did not move (`state: restarted` or a `--recreate` flag).
+  - `containers`: `state: stopped` (keep the container, do not run it).
+  - `packages`: `state: latest` (upgrade to the newest repository version on every apply).
+  - `repos`: keep the clone but stop following `ref` (pinned to the current commit).
 - **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
 - rpm packages: versions with an epoch (`1:2.3`), virtual/provides names (`vim` → `vim-enhanced`), and yum downgrades
   that exit 0 without downgrading.
