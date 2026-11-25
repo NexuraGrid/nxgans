@@ -1,0 +1,41 @@
+# The nxgans installer site. It is published on 127.0.0.1 only: cloudflared on
+# the host forwards https://nxgans.nexuragrid.com to http://localhost:<port>,
+# and nothing on the LAN or the internet reaches the container directly.
+#
+#   docker compose -f deploy/installer/compose.yml up -d --build
+#
+# Rebuild after pulling a new commit or tag: the binaries carry the version of
+# the checkout they were built from.
+
+name: nxgans-installer
+
+services:
+  installer:
+    build:
+      context: ../..
+      dockerfile: deploy/installer/Dockerfile
+    image: nxgans-installer:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      # Loopback only: the tunnel reaches it, the LAN and the internet don't.
+      - "127.0.0.1:${INSTALLER_PORT:-3100}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    mem_limit: 64m
+    pids_limit: 50
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
