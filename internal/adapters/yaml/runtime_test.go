@@ -107,3 +107,19 @@ func TestLoadStatePassesTheHostComposeProviderToStacks(t *testing.T) {
 		t.Fatalf("got %+v err=%v", res, err)
 	}
 }
+
+func TestLoadStateReadsManualCommands(t *testing.T) {
+	state := writeState(t, "commands:\n  - name: rebuild\n    run: docker compose up -d --build\n    manual: true\n")
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "a"})
+	if err != nil || !res[0].(modules.Command).Manual {
+		t.Fatalf("got %+v err=%v", res, err)
+	}
+}
+
+func TestLoadStateRejectsOnChangeOfAManualCommand(t *testing.T) {
+	state := writeState(t, "commands:\n  - name: rebuild\n    run: \"true\"\n    manual: true\n  - name: after\n    run: \"true\"\n    on_change: [\"command[rebuild]\"]\n")
+	_, err := nxyaml.LoadState(state, nil, templating.Host{Name: "a"})
+	if err == nil || !strings.Contains(err.Error(), `commands after: on_change "command[rebuild]" is a manual command (it only runs with nxgans run, never in apply)`) {
+		t.Fatalf("err=%v", err)
+	}
+}

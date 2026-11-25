@@ -36,6 +36,7 @@ on `plan` and `apply`.
 |---------|------|
 | `plan` | shows what would change on each host, without modifying anything |
 | `apply` | applies the changes needed to reach the desired state |
+| `run <command>...` | runs the named [manual commands](state/commands.md#manual-commands-nxgans-run) (`manual: true`) now, and nothing else |
 
 | Flag | Meaning |
 |------|---------|
@@ -63,6 +64,9 @@ nxgans apply -i inventory.yaml -s state.yaml --host web1 --ask-become-pass
 # Only a group, secrets layered (later wins)
 nxgans apply -i inventory.yaml -s state.yaml --group web \
   --secrets base.secrets.yaml.age --secrets prod.secrets.yaml.age
+
+# A one-off action declared with manual: true (restart, rebuild...)
+nxgans run rebuild-shop -i inventory.yaml -s state.yaml --host web1
 
 # A brand-new server whose key is not installed yet
 nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host new1 --ask-ssh-pass --ask-become-pass

@@ -289,6 +289,7 @@ type stateFile struct {
 		Unless   string   `yaml:"unless"`
 		OnChange []string `yaml:"on_change"` // resource IDs as plan prints them
 		Always   bool     `yaml:"always"`
+		Manual   bool     `yaml:"manual"` // only run with "nxgans run"
 	} `yaml:"commands"`
 	Compose []struct {
 		Name  string            `yaml:"name"`
@@ -524,7 +525,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	for _, c := range f.Commands {
 		commands = append(commands, modules.Command{Name: c.Name, Run: c.Run, Dir: c.Dir, User: c.User,
-			Unless: c.Unless, OnChange: c.OnChange, Always: c.Always})
+			Unless: c.Unless, OnChange: c.OnChange, Always: c.Always, Manual: c.Manual})
 	}
 	var all []ports.Resource
 	for _, part := range [][]ports.Resource{packages, flatpaks, appimages, created, users, memberships, repos, files, templates, edits, sudoers, containers, stacks, commands, removed} {
@@ -555,6 +556,9 @@ func checkTriggers(path string, all []ports.Resource) error {
 				return fmt.Errorf("%s: commands %s: on_change %q is not a resource in this state (use the IDs plan prints, like repo[/srv/app] or compose[shop])", path, c.Name, id)
 			case j >= i:
 				return fmt.Errorf("%s: commands %s: on_change %q runs after it", path, c.Name, id)
+			}
+			if t, ok := all[j].(modules.Command); ok && t.Manual {
+				return fmt.Errorf("%s: commands %s: on_change %q is a manual command (it only runs with nxgans run, never in apply)", path, c.Name, id)
 			}
 		}
 	}
