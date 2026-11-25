@@ -11,12 +11,11 @@ Running `nxgans` with no arguments prints the usage.
 ## Build and install
 
 ```sh
-git clone <repo-url> nxgans && cd nxgans
-go build -o nxgans ./cmd/nxgans
-install -m 755 nxgans ~/.local/bin/nxgans   # optional: put it in your PATH
+curl -fsSL https://nxgans.nexuragrid.com/install.sh | sh   # Linux, macOS
+npm i -g https://nxgans.nexuragrid.com/download            # any platform with Node.js 18+
 ```
 
-Rebuild after every `git pull`.
+Run it again to update. To build from a checkout instead, see [Install nxgans](install.md).
 
 To check which build you have, run `nxgans -V` (or `-version`, `--version`, or `version`):
 

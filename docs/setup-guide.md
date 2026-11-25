@@ -17,7 +17,7 @@ it is much easier to find the problem there than three steps later.
 | Step | What you do | Done when |
 |------|-------------|-----------|
 | 0 | [Understand the big picture](#0-the-big-picture) | you know what the inventory and the state are |
-| 1 | [Build nxgans](#1-build-nxgans) | `nxgans` prints the usage |
+| 1 | [Install nxgans](#1-install-nxgans) | `nxgans` prints the usage |
 | 2 | [Connect with an SSH key](#2-connect-with-an-ssh-key) | `ssh -o BatchMode=yes <alias> echo ok` prints `ok` |
 | 3 | [Trust the server](#3-trust-the-server) | the fingerprints match the server's |
 | 4 | [Find out how sudo works](#4-find-out-how-sudo-works) | you know if you need `--ask-become-pass` |
@@ -54,34 +54,28 @@ only what differs from the blueprints. Nothing is installed on the server.
 
 Steps 2 to 4 are about **getting in** (keys, identity, permissions). Steps 5 to 9 are about **what to build**.
 
-## 1. Build nxgans
+## 1. Install nxgans
 
-**Why:** nxgans is a single program you compile once on your machine.
+**Why:** nxgans is a single program that runs on your machine and connects to the server.
 
-**Do it.** You need [Go](https://go.dev/dl/):
-
-```sh
-git clone <repo-url> nxgans && cd nxgans
-go build -o nxgans ./cmd/nxgans
-```
-
-You will run nxgans from your project folder (step 5), not from the repository. Either copy the binary to a
-folder in your `PATH`, or call it with its full path every time:
+**Do it.** One command, no repository needed:
 
 ```sh
-install -m 755 nxgans ~/.local/bin/nxgans     # option A: now "nxgans" works everywhere
-~/path/to/nxgans/nxgans                       # option B: full path every time
+curl -fsSL https://nxgans.nexuragrid.com/install.sh | sh   # Linux, macOS
+npm i -g https://nxgans.nexuragrid.com/download            # any platform with Node.js 18+
 ```
 
-The rest of this guide writes `nxgans`; use the full path if you chose option B.
+To build from source instead, see [Install nxgans](install.md).
 
 **Check it:**
 
 ```sh
 nxgans          # prints the usage
+nxgans -V       # prints the version
 ```
 
-Rebuild (and copy again) after every `git pull`.
+If the shell says `command not found`, add the folder the installer printed (usually `~/.local/bin`) to
+your `PATH`. Run the install command again to update.
 
 ## 2. Connect with an SSH key
 
