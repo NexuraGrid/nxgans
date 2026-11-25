@@ -85,3 +85,39 @@ func TestRenderHostOS(t *testing.T) {
 		t.Fatalf("got %q err=%v", out, err)
 	}
 }
+
+func TestRenderReadsDottedHostVarsAsPaths(t *testing.T) {
+	host := templating.Host{Vars: map[string]string{"hola.como.estas.si": "Aqui hay un valor", "db.host": "db1", "domain": "d"}}
+	for src, want := range map[string]string{
+		"{{ .Host.Vars.hola.como.estas.si }}":              "Aqui hay un valor",
+		`{{ index .Host.Vars "hola.como.estas.si" }}`:      "Aqui hay un valor",
+		"{{ .Host.Vars.db.host }}:{{ .Host.Vars.domain }}": "db1:d",
+		`{{ if eq .Host.Vars.domain "d" }}yes{{ end }}`:    "yes",
+	} {
+		out, err := templating.Render(context.Background(), "t", []byte(src), nil, host, nil)
+		if err != nil || string(out) != want {
+			t.Fatalf("%s: got %q err=%v, want %q", src, out, err, want)
+		}
+	}
+	if _, err := templating.Render(context.Background(), "t", []byte("{{ .Host.Vars.hola.nope }}"), nil, host, nil); err == nil {
+		t.Fatal("a missing nested variable must fail")
+	}
+}
+
+func TestRenderKeepsValueWhenDottedVarClashes(t *testing.T) {
+	host := templating.Host{Vars: map[string]string{"db": "x", "db.host": "db1"}}
+	out, err := templating.Render(context.Background(), "t", []byte(`{{ .Host.Vars.db }} {{ index .Host.Vars "db.host" }}`), nil, host, nil)
+	if err != nil || string(out) != "x db1" {
+		t.Fatalf("got %q err=%v", out, err)
+	}
+}
+
+func TestRenderShorterDottedVarWinsWhateverTheOrder(t *testing.T) {
+	host := templating.Host{Vars: map[string]string{"a.b": "short", "a.b.c": "deep", "a.x": "y"}}
+	for range 20 { // map order is random: the result must not depend on it
+		out, err := templating.Render(context.Background(), "t", []byte(`{{ .Host.Vars.a.b }} {{ .Host.Vars.a.x }} {{ index .Host.Vars "a.b.c" }}`), nil, host, nil)
+		if err != nil || string(out) != "short y deep" {
+			t.Fatalf("got %q err=%v", out, err)
+		}
+	}
+}

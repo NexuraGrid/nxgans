@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -65,10 +67,56 @@ type Data struct {
 type hostView struct {
 	Name             string
 	Address          string
-	Vars             map[string]string
+	Vars             map[string]any // every variable, plus the dotted ones as nested maps
 	Groups           []string
 	OS               string
 	ContainerRuntime string
+}
+
+// viewVars returns vars with each dotted name (hola.como.si) also stored as
+// nested maps, so {{ .Host.Vars.hola.como.si }} reads it. The dotted name
+// stays too, for {{ index .Host.Vars "hola.como.si" }}. A plain value is
+// never replaced by a map: with db and db.host, .Host.Vars.db stays the value.
+func viewVars(vars map[string]string) map[string]any {
+	out := make(map[string]any, len(vars))
+	for k, v := range vars {
+		out[k] = v
+	}
+	// Shorter names first, so a value always wins over a deeper name below it
+	// (a.b over a.b.c), whatever the map order.
+	keys := slices.SortedFunc(maps.Keys(vars), func(a, b string) int {
+		if d := strings.Count(a, ".") - strings.Count(b, "."); d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	for _, k := range keys {
+		v := vars[k]
+		parts := strings.Split(k, ".")
+		if len(parts) < 2 || slices.Contains(parts, "") {
+			continue
+		}
+		m := out
+		for _, p := range parts[:len(parts)-1] {
+			child, ok := m[p].(map[string]any)
+			if !ok {
+				if _, taken := m[p]; taken {
+					m = nil // a plain value is in the way
+					break
+				}
+				child = map[string]any{}
+				m[p] = child
+			}
+			m = child
+		}
+		if m == nil {
+			continue
+		}
+		if _, taken := m[parts[len(parts)-1]]; !taken {
+			m[parts[len(parts)-1]] = v
+		}
+	}
+	return out
 }
 
 // Render executes src (Go text/template syntax). Available functions:
@@ -93,7 +141,7 @@ func Render(ctx context.Context, name string, src []byte, vars map[string]string
 	if host.Vars == nil {
 		host.Vars = map[string]string{}
 	}
-	view := hostView{Name: host.Name, Address: host.Address, Vars: host.Vars, Groups: host.Groups, OS: host.OS, ContainerRuntime: host.ContainerRuntime}
+	view := hostView{Name: host.Name, Address: host.Address, Vars: viewVars(host.Vars), Groups: host.Groups, OS: host.OS, ContainerRuntime: host.ContainerRuntime}
 	var buf bytes.Buffer
 	if err := tpl.Execute(&buf, Data{Vars: vars, Host: view}); err != nil {
 		return nil, fmt.Errorf("template %s: %w", name, err)
