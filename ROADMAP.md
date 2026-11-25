@@ -9,6 +9,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **Container runtime per host**: `container_runtime: docker|podman|nerdctl` in the inventory; containers and compose stacks use that CLI (containerd through nerdctl), with the differences checked on Podman 6.2 and nerdctl 2.4.2.
 - **Compose stacks built from a repo**: `compose` with `repo:` runs the compose file of a `repos` working tree (build contexts work) and rebuilds it with `up -d --build` when the repo moves to another commit (README "Stacks built from a repo").
 - **Compose provider on Podman hosts**: `compose_provider: auto|docker-compose|podman-compose` in the inventory picks the tool `podman compose` runs (docker-compose is found in `PATH` or the docker `cli-plugins` directories), and `plan` fails when the provider is missing, does not work, or docker-compose cannot reach the Podman socket (`odd/tasks/nxgans-podman-compose-states.md`, T2).
+- **`state: stopped`** for `containers` and `compose`: the container or stack exists but does not run (`docker create`, `up --no-start` then `stop`); switching to `present` starts the same containers (`odd/tasks/nxgans-podman-compose-states.md`, T3a).
 - **Editing existing files**: `env_files` sets only the listed variables of an existing `.env`; `blocks` keeps a marked block in an existing file such as `.htaccess`. The rest of the file is never touched (README "Editing existing files").
 - **`include` in the state**: one state file lists other state files (one per module of a project); relative files are relative to the file that lists them, for Linux and Windows hosts (`docs/state/README.md` "Splitting the state").
 - **`env_files` and `blocks` on Windows hosts**: edit existing UTF-8 files (BOM and CRLF kept) with the same rules as Linux (`docs/windows.md` "Editing existing files").
@@ -67,13 +68,9 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
     - A failed `compose up` is summarized by its first output line (`Network web_default Creating`), not by the error.
     - `compose up` has no timeout: a healthcheck that never passes (`depends_on: condition: service_healthy`)
       leaves `apply` waiting forever (any runtime).
-- **More `state` values**: today `state: absent` is the main alternative to the default; add others that are useful
-  in practice (to evaluate per resource), for example:
-  - `compose`: `state: stopped` (bring the stack down without removing its directory, unlike `absent`) and a way to
-    force a rebuild and recreate even when the repo commit did not move (`state: restarted` or a `--recreate` flag).
-  - `containers`: `state: stopped` (keep the container, do not run it).
-  - `packages`: `state: latest` (upgrade to the newest repository version on every apply).
-  - `repos`: keep the clone but stop following `ref` (pinned to the current commit).
+- **More `state` values** (beyond `stopped` for containers and compose, done): `packages: latest` (upgrade to the
+  newest repository version on every apply), and keeping a `repos` clone without following `ref` (today: set `ref` to
+  a commit or tag). Not chosen for now (2026-11-25).
 - **More secrets backends** behind `ports.Secrets`: SOPS, Vault, Bitwarden.
 - rpm packages: versions with an epoch (`1:2.3`), virtual/provides names (`vim` → `vim-enhanced`), and yum downgrades
   that exit 0 without downgrading.
