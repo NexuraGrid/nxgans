@@ -110,6 +110,10 @@ Full page: [connection/sudo.md](connection/sudo.md).
 | `command "x" must be an absolute path on a single line` | sudoers | absolute path |
 | `docker: not found` (or podman, nerdctl) | [containers](state/containers.md) | install the runtime or fix `container_runtime` |
 | `failed to connect to the docker API at unix:///run/podman/podman.sock` | containers | `systemctl enable --now podman.socket` |
+| `compose provider docker-compose not found on the host` (or `podman-compose`) | [compose provider](state/containers.md#compose-provider-podman) | install it, or change `compose_provider` in the inventory |
+| `docker-compose cannot reach the Podman API` | compose provider | `systemctl enable --now podman.socket` |
+| `podman compose found no compose provider` | compose provider | install `docker-compose` or `podman-compose` |
+| `compose_provider only applies to container_runtime: podman` | [inventory](inventory.md) | remove it from that host, or set `container_runtime: podman` |
 | `mkdir: cannot create directory '/opt/nxgans': Permission denied` (or `/etc/nxgans`), `runuser: may not be used by non-root users` | containers, repos | nxgans needs root (Podman is rootful only): connect as `root` or set `become: true` |
 | `compose up failed; its output is hidden because nerdctl prints env values` | containers | run `nerdctl compose ... up -d` on the host |
 | a container is "started" on every plan | containers | it is crash-looping: check its logs |

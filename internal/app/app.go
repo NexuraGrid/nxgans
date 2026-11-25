@@ -96,7 +96,7 @@ func (s *Session) AdoptEntries(hosts []nxyaml.Host) ([][]nxyaml.AdoptEntry, erro
 
 // TemplateHost is what templates of the state see of h.
 func TemplateHost(h nxyaml.Host) templating.Host {
-	return templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups, OS: h.OS, ContainerRuntime: h.ContainerRuntime}
+	return templating.Host{Name: h.Name, Address: h.Address, Vars: h.Vars, Groups: h.Groups, OS: h.OS, ContainerRuntime: h.ContainerRuntime, ComposeProvider: h.ComposeProvider}
 }
 
 // SelectHosts keeps all hosts, the one named only, or the members of group.

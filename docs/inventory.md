@@ -37,6 +37,7 @@ hosts:
     address: 10.0.1.7
     jump: ops@bastion.example.com:22       # through a bastion, like ssh -J
     container_runtime: podman
+    compose_provider: docker-compose       # podman with docker-compose (default: auto)
 
   - name: win1
     address: 10.0.2.9
@@ -62,6 +63,7 @@ hosts:
 | `jump` | | `defaults.jump` | Bastion, `[user@]host[:port]`, like `ssh -J` ([bastion](connection/bastion.md)). |
 | `os` | | `defaults.os`, then `linux` | `linux` or `windows` ([Windows hosts](windows.md)). |
 | `container_runtime` | | `defaults.container_runtime`, then `docker` | `docker`, `podman` or `nerdctl` ([containers](state/containers.md)). |
+| `compose_provider` | | `defaults.compose_provider`, then `auto` | Podman hosts only: the tool `podman compose` runs, `auto`, `docker-compose` or `podman-compose` ([compose provider](state/containers.md#compose-provider-podman)). Set on a non-podman host it is an error; a value in `defaults` is ignored by docker and nerdctl hosts. |
 
 ## `defaults`
 
