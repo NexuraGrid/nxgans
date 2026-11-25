@@ -28,7 +28,7 @@ func shopWith(r string) modules.ComposeStack {
 
 func TestComposePodmanUsesPodmanCompose(t *testing.T) {
 	s := shopWith("podman")
-	changes, err := s.Plan(context.Background(), porttest.NewFake().On(readShopSpec, ports.Output{ExitCode: 3}))
+	changes, err := s.Plan(context.Background(), podmanReady(autoCLI, true).On(readShopSpec, ports.Output{ExitCode: 3}))
 	if err != nil || len(changes) != 1 || changes[0].Commands[0] != shopPodman+" up -d --remove-orphans" {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
@@ -36,7 +36,7 @@ func TestComposePodmanUsesPodmanCompose(t *testing.T) {
 
 func TestComposePodmanListsRunningServicesByLabel(t *testing.T) {
 	s := shopWith("podman")
-	fake := porttest.NewFake().On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).
+	fake := podmanReady(autoCLI, true).On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).
 		On(shopPodman+" config --services", ports.Output{Stdout: "web\ndb\n"}).
 		On(podmanRunning, ports.Output{Stdout: "web\n"})
 

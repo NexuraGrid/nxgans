@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -40,8 +41,11 @@ type ComposeStack struct {
 	Compose []byte            // compose.yaml content (without Repo)
 	Env     map[string]string // written to .env next to compose.yaml
 	Runtime string            // docker (default), podman or nerdctl
-	Repo    *Repo             // run from a repo's working tree instead of an uploaded file
-	File    string            // compose file relative to Repo.Path
+	// Provider is the compose tool podman compose runs (podman only): auto
+	// (or empty) lets podman pick, docker-compose or podman-compose forces one.
+	Provider string
+	Repo     *Repo  // run from a repo's working tree instead of an uploaded file
+	File     string // compose file relative to Repo.Path
 }
 
 func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
@@ -49,12 +53,7 @@ func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
 func (s ComposeStack) dir() string          { return path.Join(composeRoot, s.Name) }
 func (s ComposeStack) file(n string) string { return path.Join(s.dir(), n) }
 func (s ComposeStack) compose() string {
-	cli := runtimeCLI(s.Runtime)
-	if cli == RuntimePodman {
-		// podman compose runs a provider (docker-compose or podman-compose) and
-		// prints a banner on stderr unless told not to.
-		cli = "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
-	}
+	cli := s.cli()
 	if s.Repo != nil {
 		c := cli + " compose -p " + q(s.Name) + " -f " + q(path.Join(s.Repo.Path, s.File))
 		if s.hostEnv() {
@@ -63,6 +62,81 @@ func (s ComposeStack) compose() string {
 		return c + " --env-file " + q(s.file(".env"))
 	}
 	return cli + " compose -p " + q(s.Name) + " -f " + q(s.file("compose.yaml"))
+}
+
+// cli is the command that runs "compose" for the stack's runtime.
+func (s ComposeStack) cli() string {
+	cli := runtimeCLI(s.Runtime)
+	if cli != RuntimePodman {
+		return cli
+	}
+	// podman compose runs a provider (docker-compose or podman-compose) and
+	// prints a banner on stderr unless told not to.
+	p := s.provider()
+	if p == "" {
+		return "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
+	}
+	return "p=$(" + providerLookup(p) + ") || { echo " + q("compose provider "+p+" not found on the host") + " >&2; exit " +
+		strconv.Itoa(providerMissing) + "; }; env PODMAN_COMPOSE_WARNING_LOGS=false PODMAN_COMPOSE_PROVIDER=\"$p\" podman"
+}
+
+// provider is the forced compose provider, or "" when podman picks it.
+func (s ComposeStack) provider() string {
+	if runtimeCLI(s.Runtime) != RuntimePodman || s.Provider == ProviderAuto {
+		return ""
+	}
+	return s.Provider
+}
+
+// checkProvider fails when podman compose cannot run the stack: no provider,
+// a provider that does not start, or docker-compose without the Podman API
+// socket. Without podman nothing is checked: packages may install podman and
+// the provider later in the same run.
+func (s ComposeStack) checkProvider(ctx context.Context, t ports.Transport) error {
+	if runtimeCLI(s.Runtime) != RuntimePodman {
+		return nil
+	}
+	has, err := run(ctx, t, "command -v podman >/dev/null", 1)
+	if err != nil || has.ExitCode == 1 {
+		return err
+	}
+	p := s.provider()
+	v, err := t.Run(ctx, s.cli()+" compose version")
+	switch {
+	case err != nil:
+		return err
+	case v.ExitCode == providerMissing && p != "":
+		return fmt.Errorf("%s: compose provider %s not found on the host (install it, or change compose_provider in the inventory)", s.ID(), p)
+	case v.ExitCode != 0 && p == "":
+		return fmt.Errorf("%s: podman compose found no compose provider (install docker-compose or podman-compose): %s", s.ID(), errorLine(v))
+	case v.ExitCode != 0:
+		return fmt.Errorf("%s: compose provider %s does not work on this host: %s", s.ID(), p, errorLine(v))
+	}
+	if p == ProviderDockerCompose || (p == "" && strings.Contains(v.Stdout, "Docker Compose")) {
+		ls, err := t.Run(ctx, s.cli()+" compose ls -q")
+		if err != nil {
+			return err
+		}
+		if ls.ExitCode != 0 {
+			return fmt.Errorf("%s: docker-compose cannot reach the Podman API (systemctl enable --now podman.socket): %s", s.ID(), errorLine(ls))
+		}
+	}
+	return nil
+}
+
+// errorLine is the line of a failed podman compose command that says why: the
+// last non-empty line of stderr (or stdout), skipping the "Error: executing
+// <provider> ..." line podman adds after the provider's own error.
+func errorLine(out ports.Output) string {
+	text := strings.TrimSpace(out.Stderr)
+	if text == "" {
+		text = strings.TrimSpace(out.Stdout)
+	}
+	lines := strings.Split(text, "\n")
+	for len(lines) > 1 && strings.HasPrefix(strings.TrimSpace(lines[len(lines)-1]), "Error: executing ") {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // hostEnv reports whether a repo stack reads the .env on the host.
@@ -139,6 +213,11 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 		return nil, err
 	}
 	exists := out.ExitCode == 0
+	if state != StateAbsent || exists {
+		if err := s.checkProvider(ctx, t); err != nil {
+			return nil, err
+		}
+	}
 	if s.Repo != nil {
 		return s.planRepo(ctx, t, state, exists, strings.TrimSpace(out.Stdout))
 	}

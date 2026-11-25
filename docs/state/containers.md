@@ -181,7 +181,7 @@ hosts:
 | Runtime | Containers | Compose stacks | Needs on the host | Limits |
 |---------|------------|----------------|-------------------|--------|
 | `docker` | `docker run` | `docker compose` | docker + compose plugin | none |
-| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose` | rootful only (see below); with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
+| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose`, chosen with [`compose_provider`](#compose-provider-podman) | rootful only (see below); with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
 | `nerdctl` | `nerdctl run` | `nerdctl compose` | nerdctl (`ctr` is not supported) | env values ending with whitespace are rejected (`--env-file` trims them); `compose up` output is hidden because nerdctl prints env values |
 
 - The runtime must already be installed (the `packages` section can do it: `docker.io`, `podman`...).
@@ -191,6 +191,40 @@ hosts:
   Rootless Podman is not supported.
 - Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
   runtime's containers keep running until you remove them.
+
+### Compose provider (Podman)
+
+`podman compose` runs another tool, the compose provider: `docker-compose` or `podman-compose`. Many Podman hosts
+use `docker-compose`. Choose it per host in the inventory with `compose_provider`:
+
+```yaml
+hosts:
+  - name: web2
+    address: 10.0.0.6
+    container_runtime: podman
+    compose_provider: docker-compose   # auto (default), docker-compose or podman-compose
+```
+
+| Value | Runs | Needs on the host |
+|-------|------|-------------------|
+| `auto` (default) | what podman picks: `docker-compose` if it finds it, else `podman-compose` | one of them |
+| `docker-compose` | `docker-compose`, from `PATH` or the docker `cli-plugins` directories (`/usr/libexec/docker/cli-plugins`...) | docker-compose and the Podman API socket (`systemctl enable --now podman.socket`) |
+| `podman-compose` | `podman-compose` from `PATH` | podman-compose |
+
+`plan` checks the provider on every Podman host before planning a stack, so a missing provider or socket fails
+in `plan`, not halfway through `apply`:
+
+```text
+  ! compose[shop]: compose provider docker-compose not found on the host (install it, or change compose_provider in the inventory)
+  ! compose[shop]: docker-compose cannot reach the Podman API (systemctl enable --now podman.socket): failed to connect to the docker API at unix:///run/podman/podman.sock; ...
+  ! compose[shop]: podman compose found no compose provider (install docker-compose or podman-compose): ...
+```
+
+- While `podman` itself is not installed the check is skipped: `packages` can install podman and the provider in
+  the same `apply`. If podman is already there and only the provider is installed by that `apply`, install the
+  provider first (one `apply` with `packages`, then the stacks), or `plan` reports it as missing.
+- Changing `compose_provider` does not recreate running stacks: the new provider is used the next time a stack
+  changes. The two providers name containers differently (`shop-web-1` and `shop_web_1`).
 
 ## Security
 

@@ -19,6 +19,33 @@ func ValidRuntime(r string) bool {
 	return r == RuntimeDocker || r == RuntimePodman || r == RuntimeNerdctl
 }
 
+// Compose providers "podman compose" can run (compose_provider in the inventory).
+const (
+	ProviderAuto          = "auto" // podman picks one: docker-compose, then podman-compose
+	ProviderDockerCompose = "docker-compose"
+	ProviderPodmanCompose = "podman-compose"
+)
+
+// ValidComposeProvider reports whether p is a supported compose provider.
+func ValidComposeProvider(p string) bool {
+	return p == ProviderAuto || p == ProviderDockerCompose || p == ProviderPodmanCompose
+}
+
+// providerLookup prints the absolute path of a compose provider. The
+// docker-compose plugin is often only in a cli-plugins directory (docker-ce
+// packages), which PODMAN_COMPOSE_PROVIDER does not search: it only looks in
+// PATH. These are the directories podman itself searches.
+func providerLookup(p string) string {
+	if p == ProviderDockerCompose {
+		return `command -v docker-compose || { for d in /usr/local/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins; do if [ -x "$d/docker-compose" ]; then echo "$d/docker-compose"; exit 0; fi; done; exit 1; }`
+	}
+	return "command -v " + p
+}
+
+// providerMissing is the exit code of a podman compose command whose provider
+// is not on the host.
+const providerMissing = 127
+
 // runtimeCLI is the binary for r; an empty runtime is docker.
 func runtimeCLI(r string) string {
 	if r == "" {

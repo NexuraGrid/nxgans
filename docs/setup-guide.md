@@ -418,6 +418,9 @@ containerd needs its own CLI, and the state should not change because of that. T
 Podman runs **rootful**: connect as `root` or set `become: true`, and the containers run under root's Podman
 (`sudo podman ps`). Rootless Podman (containers owned by the SSH user) is not supported.
 
+On a Podman host, `compose_provider` picks the compose tool: `auto` (default), `docker-compose` or `podman-compose`
+([compose provider](state/containers.md#compose-provider-podman)). `plan` checks that it works.
+
 **Do it.** Set it in `defaults` for every host, and override it on the hosts that differ:
 
 ```yaml

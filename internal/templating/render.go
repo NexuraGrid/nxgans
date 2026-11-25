@@ -23,6 +23,9 @@ type Host struct {
 	OS      string            // "linux" or "windows"
 	// ContainerRuntime is the CLI that runs containers: docker, podman or nerdctl.
 	ContainerRuntime string
+	// ComposeProvider is the compose tool podman compose runs (podman hosts
+	// only). Templates cannot see it; it goes to the compose stacks.
+	ComposeProvider string
 	// stateFile is the state file that holds what is rendered, for
 	// projectSecret. Templates cannot see it.
 	stateFile string

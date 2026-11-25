@@ -38,6 +38,9 @@ type Host struct {
 	OS             string            `yaml:"os"` // OSLinux (default) or OSWindows
 	// ContainerRuntime runs containers and compose stacks: docker (default), podman or nerdctl.
 	ContainerRuntime string `yaml:"container_runtime"`
+	// ComposeProvider is the compose tool podman compose runs: auto (default),
+	// docker-compose or podman-compose. Empty on hosts that do not use podman.
+	ComposeProvider string `yaml:"compose_provider"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
@@ -55,6 +58,7 @@ type hostDefaults struct {
 	Jump             *string           `yaml:"jump"`
 	OS               string            `yaml:"os"`
 	ContainerRuntime string            `yaml:"container_runtime"`
+	ComposeProvider  string            `yaml:"compose_provider"`
 }
 
 type inventoryFile struct {
@@ -76,6 +80,7 @@ type inventoryFile struct {
 		Jump             *string           `yaml:"jump"`
 		OS               string            `yaml:"os"`
 		ContainerRuntime string            `yaml:"container_runtime"`
+		ComposeProvider  string            `yaml:"compose_provider"`
 	} `yaml:"hosts"`
 }
 
@@ -113,11 +118,22 @@ func LoadInventory(path string) ([]Host, error) {
 		if !modules.ValidRuntime(runtime) {
 			return nil, fmt.Errorf("%s: host %s: container_runtime must be docker, podman or nerdctl, got %q", path, h.Name, runtime)
 		}
+		provider := firstStr(h.ComposeProvider, d.ComposeProvider, modules.ProviderAuto)
+		if !modules.ValidComposeProvider(provider) {
+			return nil, fmt.Errorf("%s: host %s: compose_provider must be auto, docker-compose or podman-compose, got %q", path, h.Name, provider)
+		}
+		switch {
+		case runtime == modules.RuntimePodman:
+		case h.ComposeProvider != "":
+			return nil, fmt.Errorf("%s: host %s: compose_provider only applies to container_runtime: podman (this host uses %s)", path, h.Name, runtime)
+		default:
+			provider = "" // a default for the podman hosts does not apply here
+		}
 		defaultUser := "root"
 		if hostOS == OSWindows {
 			defaultUser = "Administrator"
 		}
-		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22), OS: hostOS, ContainerRuntime: runtime,
+		out := Host{Name: h.Name, Address: h.Address, Port: first(h.Port, d.Port, 22), OS: hostOS, ContainerRuntime: runtime, ComposeProvider: provider,
 			User: firstStr(h.User, d.User, defaultUser), KeyFile: expand(firstStr(h.KeyFile, d.KeyFile, "~/.ssh/id_ed25519")),
 			KnownHostsFile: expand(firstStr(h.KnownHostsFile, d.KnownHostsFile, "~/.ssh/known_hosts"))}
 		out.Vars = map[string]string{}
@@ -479,7 +495,7 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 			Ports: c.Ports, Volumes: c.Volumes, Env: c.Env, Command: c.Command, Runtime: host.ContainerRuntime})
 	}
 	for _, s := range f.Compose {
-		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime}
+		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime, Provider: host.ComposeProvider}
 		if s.Repo != "" {
 			repo, ok := repoByPath[s.Repo]
 			switch {
