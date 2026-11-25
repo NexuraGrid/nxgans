@@ -112,7 +112,7 @@ func TestRepoAnnotatedTagUsesItsCommit(t *testing.T) {
 
 	changes, err := r.Plan(context.Background(), fake)
 
-	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, cloneCmds("refs/tags/v1.2.0", shaA)) {
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, cloneCmds("+refs/tags/v1.2.0:refs/tags/v1.2.0", shaA)) {
 		t.Fatalf("got %q err=%v", commands(changes), err)
 	}
 }
@@ -125,7 +125,7 @@ func TestRepoLightweightTagWinsOverBranch(t *testing.T) {
 
 	changes, err := r.Plan(context.Background(), fake)
 
-	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, cloneCmds("refs/tags/v1.2.0", shaC)) {
+	if err != nil || len(changes) != 1 || !reflect.DeepEqual(changes[0].Commands, cloneCmds("+refs/tags/v1.2.0:refs/tags/v1.2.0", shaC)) {
 		t.Fatalf("got %q err=%v", commands(changes), err)
 	}
 }

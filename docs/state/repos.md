@@ -33,7 +33,7 @@ repos:
 
 | `ref` | Behaviour |
 |-------|-----------|
-| tag (`v1.2.0`) | pins the code |
+| tag (`v1.2.0`) | pins the code; the tag itself is also created in the clone, so `git describe` and build tools that read tags (such as Go's version stamping) see the release. A clone at the right commit but without the tag (made by hand, or by an older nxgans) shows `fetch tag v1.2.0 (missing in the clone)` once |
 | full commit hash | pins the code |
 | branch (`main`) | resolved with `git ls-remote` on every `plan`; shows `update <old> -> <new>` when it moved |
 

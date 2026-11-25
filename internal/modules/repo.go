@@ -235,6 +235,17 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 	case head != sha:
 		cmds = append(cmds, r.checkout(refspec, sha)...)
 		summaries = append(summaries, "update "+short(head)+" -> "+short(sha)+" ("+r.Ref+")")
+	case strings.HasPrefix(refspec, "refs/tags/"):
+		// At the tag's commit, but a clone made by an older nxgans (or by hand
+		// without tags) may lack the tag itself.
+		summary, err := r.checkLocalTag(ctx, t, refspec, sha)
+		if err != nil {
+			return nil, err
+		}
+		if summary != "" {
+			cmds = append(cmds, r.fetch(refspec))
+			summaries = append(summaries, summary)
+		}
 	}
 	var changes []domain.Change
 	if len(cmds) > 0 {
@@ -246,8 +257,34 @@ func (r Repo) planUpdate(ctx context.Context, t ports.Transport) ([]domain.Chang
 	return changes, nil
 }
 
+// fetch downloads refspec from origin. A tag is also stored under its own
+// name in the clone, not only in FETCH_HEAD, so tools that read tags (git
+// describe, Go's version stamping) see the release the tree is at.
+func (r Repo) fetch(refspec string) string {
+	if strings.HasPrefix(refspec, "refs/tags/") {
+		refspec = "+" + refspec + ":" + refspec
+	}
+	return r.inTree("fetch -q --depth 1 origin " + q(refspec))
+}
+
+// checkLocalTag returns why the tag must be fetched again, or "" when the
+// clone already has it at sha.
+func (r Repo) checkLocalTag(ctx context.Context, t ports.Transport, tag, sha string) (string, error) {
+	out, err := run(ctx, t, r.inTree("rev-parse -q --verify "+q(tag+"^{commit}")), 1)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read tag %s: %w", r.ID(), r.Ref, err)
+	}
+	switch local := strings.TrimSpace(out.Stdout); {
+	case out.ExitCode == 1 || local == "":
+		return "fetch tag " + r.Ref + " (missing in the clone)", nil
+	case local != sha:
+		return "fetch tag " + r.Ref + " (points at " + short(local) + " in the clone)", nil
+	}
+	return "", nil
+}
+
 func (r Repo) checkout(refspec, target string) []string {
-	cmds := []string{r.inTree("fetch -q --depth 1 origin " + q(refspec))}
+	cmds := []string{r.fetch(refspec)}
 	for _, rel := range r.Generated {
 		cmds = append(cmds, r.guard(target, rel))
 	}
