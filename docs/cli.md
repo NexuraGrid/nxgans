@@ -21,10 +21,12 @@ Rebuild after every `git pull`.
 To check which build you have, run `nxgans -V` (or `-version`, `--version`, or `version`):
 
 ```
-nxgans dev (commit e0a6ef5, 2026-11-20T10:00:00Z)
+nxgans v1.0.0-dev (commit e0a6ef5, 2026-11-20T10:00:00Z)
 ```
 
-The commit and date come from the git checkout you built from (`-dirty` means it
+The version is the git tag you built from. `-dev` means the build has commits
+after that tag, so it is not exactly that release; a build with no tag before it
+shows just `dev`. The commit and date come from the git checkout you built from (`-dirty` means it
 had uncommitted changes). Compare the commit with `git log -1 origin/main` to see
 whether you are behind. Lowercase `-v` is not a version flag: it means verbose
 on `plan` and `apply`.
