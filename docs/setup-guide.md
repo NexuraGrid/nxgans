@@ -415,6 +415,9 @@ containerd needs its own CLI, and the state should not change because of that. T
 | `podman` | Podman | `podman` and a compose provider: the `docker-compose` plugin (then also `systemctl enable --now podman.socket`) or `podman-compose` |
 | `nerdctl` | containerd | `nerdctl` (containerd has no docker-style CLI of its own; `ctr` is not supported) |
 
+Podman runs **rootful**: connect as `root` or set `become: true`, and the containers run under root's Podman
+(`sudo podman ps`). Rootless Podman (containers owned by the SSH user) is not supported.
+
 **Do it.** Set it in `defaults` for every host, and override it on the hosts that differ:
 
 ```yaml

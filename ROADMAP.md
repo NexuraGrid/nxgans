@@ -53,8 +53,21 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
     by anyone able to run `docker inspect`.
   - Normalize empty lists (`ports: []` vs omitted) so they do not trigger a one-time recreate.
 - **Podman review and compose provider selection**:
-  - Review Podman support end to end on a real host (containers, compose stacks from a repo, rootless vs rootful,
-    `plan` output after `apply`): Docker is the runtime already used in production, Podman is not yet.
+  - Reviewed end to end (2026-11-25, Podman 6.2 with docker-compose 5.7 and podman-compose 1.6, rootful): containers,
+    uploaded stacks and repo stacks converge, a second `plan` shows no changes, manual drift (stopped container,
+    removed service) is repaired, `state: absent` cleans up (named volumes are kept, as documented). Follow-ups:
+    - Rootless Podman is not supported (documented as rootful-only): nxgans writes `/etc/nxgans` and `/opt/nxgans`
+      and runs git through `runuser`, so it needs root; with `become: true` the containers run under root's Podman.
+      Supporting rootless is a separate feature, for when it is asked for: per-user paths, no `runuser`,
+      `loginctl enable-linger`, `XDG_RUNTIME_DIR` over SSH, user systemd for restarts, no ports below 1024.
+      A cheaper step: a clear `plan` error when the SSH user is not root and `become` is off.
+    - `plan` does not check that `podman compose` can run: with docker-compose and no `podman.socket`, or no provider
+      at all (`looking up compose provider failed`), `plan` shows `create stack` and only `apply` fails.
+    - After a failed `up`, the next `plan` says `update stack (compose file or env changed)` for a stack that was
+      never created (the stack directory already exists from the upload, so `plan` takes it as an update).
+    - A failed `compose up` is summarized by its first output line (`Network web_default Creating`), not by the error.
+    - `compose up` has no timeout: a healthcheck that never passes (`depends_on: condition: service_healthy`)
+      leaves `apply` waiting forever (any runtime).
   - Let the user pick the compose provider, separately from the container runtime. Many people run Podman with
     `docker-compose` as the compose tool; today `podman compose` picks `docker-compose` or `podman-compose` on its own.
     For example an inventory option `compose_provider: docker-compose|podman-compose` (to evaluate: pass it through
