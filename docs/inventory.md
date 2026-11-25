@@ -59,6 +59,7 @@ hosts:
 | `become` | | `defaults.become`, then `false` | Run commands through sudo ([sudo](connection/sudo.md)). Not allowed on Windows. |
 | `groups` | | `[]` | Groups the host belongs to; each must be defined under top-level `groups`, and listed once. |
 | `vars` | | | String variables for templates and per-host state values. |
+| `vars_file` | | | YAML file with more variables for this host, relative to the inventory ([vars_file](#keeping-host-vars-in-their-own-file)). |
 | `proxy_command` | | `defaults.proxy_command` | Local command used as the connection, like OpenSSH `ProxyCommand` ([Cloudflare](connection/cloudflared.md)). |
 | `jump` | | `defaults.jump` | Bastion, `[user@]host[:port]`, like `ssh -J` ([bastion](connection/bastion.md)). |
 | `os` | | `defaults.os`, then `linux` | `linux` or `windows` ([Windows hosts](windows.md)). |
@@ -89,7 +90,7 @@ groups:
 Later wins:
 
 ```
-defaults.vars  →  each group's vars, in the order the host lists its groups  →  the host's own vars
+defaults.vars  →  each group's vars, in the order the host lists its groups  →  the host's vars_file  →  the host's own vars
 ```
 
 ```yaml
@@ -105,6 +106,30 @@ hosts:
 
 All values are strings (`vars` is a map of strings); quoting values such as `"true"` or `"8080"` keeps the
 intent clear when you compare them in templates (`{{ if eq .Host.Vars.force_https "true" }}`).
+
+### Keeping host vars in their own file
+
+With many hosts, keep the connection data in the inventory and each host's variables in a file of its own
+with `vars_file`. The path is relative to the inventory file:
+
+```yaml
+# inventory.yaml
+hosts:
+  - {name: web1, address: 10.0.0.5, groups: [web], vars_file: hosts/web1.yaml}
+  - {name: web2, address: 10.0.0.6, groups: [web], vars_file: hosts/web2.yaml, vars: {debug: "true"}}
+```
+
+```yaml
+# hosts/web1.yaml
+server_name: web1.example.com
+region: us
+```
+
+- The file is a flat map of string variables, the same shape as `vars`. An empty file adds nothing.
+- Its variables override `defaults.vars` and the group vars; the host's own `vars` override the file.
+- They reach templates and state values like any other host variable (`{{ .Host.Vars.server_name }}`).
+- A missing file, or one that is not a map, is an error that names the host and the file.
+- Do not put secrets here: use the [secrets file](secrets.md) instead.
 
 ## Connection route: `proxy_command` and `jump`
 

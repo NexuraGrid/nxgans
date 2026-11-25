@@ -16,7 +16,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 - **`env_files` and `blocks` on Windows hosts**: edit existing UTF-8 files (BOM and CRLF kept) with the same rules as Linux (`docs/windows.md` "Editing existing files").
 - **Commands**: `commands` runs a shell command only when another resource of the run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`) (README "Commands").
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
-- **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory.
+- **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory; a host can keep its variables in a file of its own (`vars_file`, docs/inventory.md).
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 - **`nxgans secrets edit` and `rekey`**: edit encrypted files in `$EDITOR` and re-encrypt them for the current recipients.
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
