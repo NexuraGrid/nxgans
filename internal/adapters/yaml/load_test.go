@@ -3,6 +3,7 @@ package yaml_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -760,5 +761,65 @@ templates:
 	}
 	if tp := byID["template[/etc/hosts.d/x]"].(modules.Template); tp.Dir != "" {
 		t.Fatalf("a files entry without state: directory creates nothing, got %+v", tp)
+	}
+}
+
+func TestLoadInventoryReadsHostVarsFile(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "hosts"), 0o700)
+	os.WriteFile(filepath.Join(dir, "hosts", "web1.yaml"), []byte("server_name: web1.example.com\nregion: us\nport: 8080\n"), 0o600)
+	inv := filepath.Join(dir, "inventory.yaml")
+	os.WriteFile(inv, []byte(`
+defaults:
+  vars: {env: prod, region: eu, server_name: default}
+groups:
+  web: {vars: {region: web, tier: web}}
+hosts:
+  - name: web1
+    address: 10.0.0.5
+    groups: [web]
+    vars_file: hosts/web1.yaml
+    vars: {port: "9000"}
+`), 0o600)
+
+	hosts, err := nxyaml.LoadInventory(inv)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"env": "prod", "region": "us", "tier": "web", "server_name": "web1.example.com", "port": "9000"}
+	if !maps.Equal(hosts[0].Vars, want) {
+		t.Fatalf("vars = %v, want %v", hosts[0].Vars, want)
+	}
+}
+
+func TestLoadInventoryAcceptsEmptyHostVarsFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "web1.yaml"), nil, 0o600)
+	inv := filepath.Join(dir, "inventory.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - {name: web1, address: 10.0.0.5, vars_file: web1.yaml, vars: {a: b}}\n"), 0o600)
+
+	hosts, err := nxyaml.LoadInventory(inv)
+
+	if err != nil || !maps.Equal(hosts[0].Vars, map[string]string{"a": "b"}) {
+		t.Fatalf("vars = %v, err = %v", hosts, err)
+	}
+}
+
+func TestLoadInventoryRejectsBadHostVarsFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "list.yaml"), []byte("- a\n- b\n"), 0o600)
+	for _, tc := range []struct{ file, want string }{
+		{"missing.yaml", "host web1: vars_file missing.yaml"},
+		{"list.yaml", "host web1: vars_file list.yaml"},
+	} {
+		inv := filepath.Join(dir, "inventory.yaml")
+		os.WriteFile(inv, []byte("hosts:\n  - {name: web1, address: 10.0.0.5, vars_file: "+tc.file+"}\n"), 0o600)
+
+		_, err := nxyaml.LoadInventory(inv)
+
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: err = %v, want %q", tc.file, err, tc.want)
+		}
 	}
 }

@@ -283,7 +283,7 @@ nxgans apply ... --secrets local.secrets.yaml --secrets prod.secrets.yaml.age
 
 Templates use Go [text/template](https://pkg.go.dev/text/template) syntax. They see the entry's own `vars`
 as `.Vars`, and the inventory host as `.Host.Name`, `.Host.Address`, `.Host.Groups`, `.Host.OS` (`linux` or `windows`), `.Host.ContainerRuntime` (`docker`, `podman` or `nerdctl`) and `.Host.Vars`
-(defaults, group and host vars merged). `{{ if has .Host.Groups "web" }}...{{ end }}` tests group membership. Templates are rendered for every selected host before connecting to any of them,
+(defaults, group vars, the host's `vars_file` and its own vars merged). `{{ if has .Host.Groups "web" }}...{{ end }}` tests group membership. Templates are rendered for every selected host before connecting to any of them,
 so a variable missing on one host leaves all hosts untouched.
 
 ```

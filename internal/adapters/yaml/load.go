@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	pathpkg "path"
@@ -75,6 +76,7 @@ type inventoryFile struct {
 		KnownHostsFile   string            `yaml:"known_hosts"`
 		Become           *bool             `yaml:"become"`
 		Vars             map[string]string `yaml:"vars"`
+		VarsFile         string            `yaml:"vars_file"`
 		Groups           []string          `yaml:"groups"`
 		ProxyCommand     *string           `yaml:"proxy_command"`
 		Jump             *string           `yaml:"jump"`
@@ -87,8 +89,8 @@ type inventoryFile struct {
 // LoadInventory reads the hosts file. Unknown fields are rejected.
 //
 // Variables are merged with this precedence (later wins): defaults.vars, the
-// vars of each group in the order the host lists them, the host's own vars.
-// A host may only reference groups defined under the top-level groups key.
+// vars of each group in the order the host lists them, the host's vars_file
+// (relative to the inventory), the host's own vars. A host may only reference groups defined under the top-level groups key.
 func LoadInventory(path string) ([]Host, error) {
 	var f inventoryFile
 	if err := decode(path, &f); err != nil {
@@ -154,7 +156,16 @@ func LoadInventory(path string) ([]Host, error) {
 				out.Vars[k] = v
 			}
 		}
-		for k, v := range h.Vars { // host vars override defaults and groups
+		if h.VarsFile != "" {
+			fileVars, err := readVarsFile(path, h.VarsFile)
+			if err != nil {
+				return nil, fmt.Errorf("%s: host %s: vars_file %s: %w", path, h.Name, h.VarsFile, err)
+			}
+			for k, v := range fileVars {
+				out.Vars[k] = v
+			}
+		}
+		for k, v := range h.Vars { // host vars override defaults, groups and vars_file
 			out.Vars[k] = v
 		}
 		out.Groups = append([]string{}, h.Groups...)
@@ -1078,6 +1089,20 @@ func relativeTo(base, p string) string {
 		return p
 	}
 	return filepath.Join(filepath.Dir(base), p)
+}
+
+// readVarsFile reads a host vars_file: a map of string variables, relative to
+// the inventory. An empty file has no variables.
+func readVarsFile(inventory, file string) (map[string]string, error) {
+	data, err := os.ReadFile(relativeTo(inventory, file))
+	if err != nil {
+		return nil, err
+	}
+	var vars map[string]string
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&vars); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("want a map of string variables: %w", err)
+	}
+	return vars, nil
 }
 
 func decode(path string, v any) error {
