@@ -1,0 +1,8 @@
+# .git stays in the context: Go reads it to stamp the version into the binaries.
+/nxgans
+/dist/
+*.secrets.yaml
+age.key
+.env
+.codegraph/
+.atl/

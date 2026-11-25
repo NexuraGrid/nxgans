@@ -14,6 +14,22 @@ one page per connection case ([direct](docs/connection/direct.md),
 inventory and state references, templating, secrets, Windows, the terminal UI, security, architecture,
 troubleshooting and a [cookbook of complete examples](docs/examples.md).
 
+## Install
+
+No checkout needed:
+
+```sh
+# Linux and macOS: installs to /usr/local/bin as root, ~/.local/bin otherwise
+curl -fsSL https://nxgans.nexuragrid.com/install.sh | sh
+
+# any platform with Node.js 18+, Windows included
+npm i -g https://nxgans.nexuragrid.com/download
+```
+
+Run either again to update. `NXGANS_INSTALL_DIR` changes where `install.sh` puts the binary. The site is
+built from this repo; see [`deploy/installer/`](deploy/installer/README.md). From a checkout,
+`go build -o nxgans ./cmd/nxgans` works too.
+
 ## Quick start
 
 ```sh

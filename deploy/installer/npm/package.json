@@ -1,0 +1,13 @@
+{
+  "name": "nxgans",
+  "version": "0.0.0-dev",
+  "description": "nxgans CLI: prebuilt binaries for Linux, macOS and Windows",
+  "private": true,
+  "bin": { "nxgans": "bin/nxgans.js" },
+  "files": ["bin", "binaries"],
+  "os": ["linux", "darwin", "win32"],
+  "cpu": ["x64", "arm64"],
+  "engines": {
+    "node": ">=18"
+  }
+}
