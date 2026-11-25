@@ -20,8 +20,9 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 13 | [A Podman host that uses docker-compose](#13-a-podman-host-that-uses-docker-compose) | direct | `compose_provider`, the Podman socket, a bootstrap state with `include` |
 | 14 | [Stop, start again and remove a service](#14-stop-start-again-and-remove-a-service) | any | `state: stopped`, `present`, `absent` on containers and compose |
 | 15 | [Commands: automatic and on demand](#15-commands-automatic-and-on-demand) | any | `on_change`, `unless`, `manual: true` and `nxgans run` (restart, rebuild, backup) |
+| 16 | [Many hosts, each with its own vars file](#16-many-hosts-each-with-its-own-vars-file) | any | `vars_file`, precedence with groups and inline `vars`, replicas sharing a file |
 
-Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
+Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/), [`examples/windows-modules/`](../examples/windows-modules/) and [`examples/host-vars-files/`](../examples/host-vars-files/).
 
 ---
 
@@ -1177,3 +1178,190 @@ What to keep in mind:
 - **Secrets**: `{{ secret }}` is refused in `run` and `unless` (they appear in `plan -v`). Read them from a file
   the state manages.
 - Details: [commands](state/commands.md), [`nxgans run`](state/commands.md#manual-commands-nxgans-run).
+
+## 16. Many hosts, each with its own vars file
+
+A shop runs on four servers: one in the EU, two replicas in the US and a staging box. They all get the same
+state (nginx, a vhost, the API container), but each one needs its own domain, image tag, port or worker count.
+With everything under `hosts[].vars`, `inventory.yaml` grows into a long file where connection data and
+per-host settings are mixed, and two people editing two different hosts touch the same file.
+
+`vars_file` splits it: the inventory keeps **who the hosts are and how to reach them**, and each host's
+**non-secret values** go in a file of their own. Templates and state still read them as `{{ .Host.Vars.x }}`.
+
+```
+host-vars-files/
+├── inventory.yaml          # connection data, groups, shared defaults
+├── host_vars/
+│   ├── web1.yaml           # one host
+│   ├── us-shop.yaml        # shared by web2 and web3
+│   └── staging1.yaml
+├── templates/shop.conf.tmpl
+├── state.yaml              # one state for every host
+└── secrets.example.yaml    # passwords: never in host_vars
+```
+
+The complete project is in [`examples/host-vars-files/`](../examples/host-vars-files/).
+
+### Case 1: the inventory only says how to connect
+
+```yaml
+# inventory.yaml
+defaults:
+  user: admin
+  become: true
+  vars: {env: prod, api_port: "8080", node: single}
+
+groups:
+  web: {vars: {workers: "2"}}
+  eu:  {vars: {region: eu}}
+  us:  {vars: {region: us}}
+
+hosts:
+  - {name: web1, address: 10.0.1.10, groups: [web, eu], vars_file: host_vars/web1.yaml}
+  - {name: web2, address: 10.0.2.10, groups: [web, us], vars_file: host_vars/us-shop.yaml, vars: {node: a}}
+  - {name: web3, address: 10.0.2.11, groups: [web, us], vars_file: host_vars/us-shop.yaml, vars: {node: b}}
+  - {name: staging1, address: 10.0.9.10, groups: [web, eu], vars_file: host_vars/staging1.yaml, vars: {api_tag: "pr-412"}}
+```
+
+```yaml
+# host_vars/web1.yaml
+domain: shop.example.eu
+api_tag: "1.8.2"
+workers: "4"        # a bigger machine: overrides the web group
+```
+
+- The path is **relative to the inventory file**, not to the folder you run nxgans from, so
+  `nxgans plan -i deploy/inventory.yaml` finds `deploy/host_vars/web1.yaml`.
+- The file is a flat map, the same shape as `vars`: `key: value`, one per line. Quote values such as
+  `"1.8.2"` or `"4"` so they stay text.
+- The name `host_vars/` is only a convention: any path works.
+
+### Case 2: one state, filled in by each host
+
+```yaml
+# state.yaml
+packages:
+  - name: nginx
+
+templates:
+  - path: /etc/nginx/conf.d/shop.conf
+    src: templates/shop.conf.tmpl
+    mode: "0644"
+
+containers:
+  - name: shop-api
+    image: "ghcr.io/acme/shop-api:{{ .Host.Vars.api_tag }}"
+    restart: unless-stopped
+    ports: ["127.0.0.1:{{ .Host.Vars.api_port }}:8080"]
+    env:
+      APP_ENV: "{{ .Host.Vars.env }}"
+      APP_URL: "https://{{ .Host.Vars.domain }}"
+      REGION: "{{ .Host.Vars.region }}"
+      WORKERS: "{{ .Host.Vars.workers }}"
+      NODE: "{{ .Host.Vars.node }}"
+      DB_PASSWORD: '{{ hostSecret "db_password" }}'
+```
+
+```
+# templates/shop.conf.tmpl
+server {
+    listen 80;
+    server_name {{ .Host.Vars.domain }};
+
+    location / {
+        proxy_pass http://127.0.0.1:{{ .Host.Vars.api_port }};
+        proxy_set_header Host $host;
+    }
+}
+```
+
+The state does not know where a variable came from: `defaults`, a group, the `vars_file` or inline `vars` all
+end up in the same `.Host.Vars`.
+
+### Case 3: who wins when a value is in several places
+
+Later wins:
+
+```
+defaults.vars  →  group vars (in the order the host lists them)  →  vars_file  →  the host's own vars
+```
+
+What each host ends up with:
+
+| Variable | web1 | web2 | web3 | staging1 | Comes from |
+|----------|------|------|------|----------|------------|
+| `env` | prod | prod | prod | **staging** | defaults; staging1's file overrides it |
+| `api_port` | 8080 | 8080 | 8080 | **9090** | defaults; staging1's file overrides it |
+| `region` | eu | us | us | eu | group `eu` or `us` |
+| `workers` | **4** | 2 | 2 | 2 | group `web`; web1's file overrides it |
+| `domain` | shop.example.eu | shop.example.com | shop.example.com | staging.shop.example.eu | the vars_file |
+| `api_tag` | 1.8.2 | 1.8.2 | 1.8.2 | **pr-412** | the vars_file; staging1's inline `vars` override it |
+| `node` | single | **a** | **b** | single | defaults; inline `vars` on web2 and web3 |
+
+So the vars_file beats `defaults` and groups, and inline `vars` beat the vars_file. That is useful for a
+**temporary change**: staging1 tries the image `pr-412` with one inline value, and its file keeps the
+release tag. Remove the inline value and it goes back to `1.9.0-rc1`.
+
+### Case 4: replicas share one file
+
+web2 and web3 serve the same site, so they point at the same file and only differ in what they set inline:
+
+```yaml
+# host_vars/us-shop.yaml
+domain: shop.example.com
+api_tag: "1.8.2"
+```
+
+Release a new version of the US shop by changing `api_tag` once, in one file, and both replicas pick it up on
+the next `apply`. When the values are really shared by many hosts that are not replicas, a
+[group](inventory.md#groups) is still the better place.
+
+### Case 5: secrets stay out of host_vars
+
+A vars_file is plain text, usually committed to git. Passwords and tokens go in the secrets file, per host:
+
+```yaml
+# secrets.yaml (encrypt it: nxgans secrets encrypt -r age1... -o secrets.yaml.age secrets.yaml)
+web1:     {db_password: change-me-web1}
+web2:     {db_password: change-me-us}
+web3:     {db_password: change-me-us}
+staging1: {db_password: change-me-staging}
+```
+
+The state reads them with `{{ hostSecret "db_password" }}`, as in case 2. Values in a vars_file are not
+templates: a `{{ secret ... }}` written there reaches the host as that literal text.
+
+### Running it
+
+Nothing changes on the command line: `--host` and `--group` work as before.
+
+```sh
+nxgans plan  -i inventory.yaml -s state.yaml --secrets secrets.yaml.age              # every host
+nxgans apply -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --group us   # web2 and web3
+nxgans apply -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --host staging1
+```
+
+### When something is wrong
+
+nxgans reads every vars_file before connecting to any host, so a mistake stops the run straight away:
+
+```
+error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: open host_vars/web1.yaml: no such file or directory
+```
+
+```
+error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: want a map of string variables: yaml: unmarshal errors:
+  line 1: cannot unmarshal !!seq into map[string]string
+```
+
+| Message | Means | Fix |
+|---------|-------|-----|
+| `no such file or directory` | wrong path, or it was taken as relative to the current folder | make it relative to the inventory file |
+| `cannot unmarshal !!seq into map[string]string` | the file is a list (`- value`) | write `key: value` lines |
+| `cannot unmarshal !!seq into string` | a value is a list (`domain: [a, b]`) | one string per key, for example `domains: "a,b"` |
+| `map has no entry for key "api_tag"` (from `plan`, in the state) | that host has no such variable anywhere | add it to the host's vars_file, a group or `defaults.vars` |
+
+- An empty vars_file is fine: it adds nothing.
+- Details: [keeping host vars in their own file](inventory.md#keeping-host-vars-in-their-own-file),
+  [variables and precedence](inventory.md#variables-and-precedence).

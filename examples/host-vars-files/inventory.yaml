@@ -1,0 +1,21 @@
+# Connection data only: who the hosts are and how to reach them.
+# What changes per host lives in host_vars/, one file per host (vars_file).
+defaults:
+  user: admin
+  become: true
+  vars: {env: prod, api_port: "8080", node: single}
+
+groups:
+  web: {vars: {workers: "2"}}
+  eu:  {vars: {region: eu}}
+  us:  {vars: {region: us}}
+
+hosts:
+  - {name: web1, address: 10.0.1.10, groups: [web, eu], vars_file: host_vars/web1.yaml}
+
+  # Two replicas of the same site share one file; the inline vars say which node each one is.
+  - {name: web2, address: 10.0.2.10, groups: [web, us], vars_file: host_vars/us-shop.yaml, vars: {node: a}}
+  - {name: web3, address: 10.0.2.11, groups: [web, us], vars_file: host_vars/us-shop.yaml, vars: {node: b}}
+
+  # Staging reuses its file and tries a new image for a while: inline vars win over the file.
+  - {name: staging1, address: 10.0.9.10, groups: [web, eu], vars_file: host_vars/staging1.yaml, vars: {api_tag: "pr-412"}}

@@ -1,0 +1,4 @@
+domain: staging.shop.example.eu
+api_tag: "1.9.0-rc1"
+env: staging        # overrides defaults.vars
+api_port: "9090"

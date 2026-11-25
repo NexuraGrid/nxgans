@@ -1,0 +1,10 @@
+# Managed by nxgans for {{ .Host.Name }} ({{ .Host.Vars.region }}).
+server {
+    listen 80;
+    server_name {{ .Host.Vars.domain }};
+
+    location / {
+        proxy_pass http://127.0.0.1:{{ .Host.Vars.api_port }};
+        proxy_set_header Host $host;
+    }
+}

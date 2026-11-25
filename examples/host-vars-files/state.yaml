@@ -1,0 +1,21 @@
+# The same state for every host: each one fills it with its own .Host.Vars.
+packages:
+  - name: nginx
+
+templates:
+  - path: /etc/nginx/conf.d/shop.conf
+    src: templates/shop.conf.tmpl
+    mode: "0644"
+
+containers:
+  - name: shop-api
+    image: "ghcr.io/acme/shop-api:{{ .Host.Vars.api_tag }}"
+    restart: unless-stopped
+    ports: ["127.0.0.1:{{ .Host.Vars.api_port }}:8080"]
+    env:
+      APP_ENV: "{{ .Host.Vars.env }}"
+      APP_URL: "https://{{ .Host.Vars.domain }}"
+      REGION: "{{ .Host.Vars.region }}"
+      WORKERS: "{{ .Host.Vars.workers }}"
+      NODE: "{{ .Host.Vars.node }}"
+      DB_PASSWORD: '{{ hostSecret "db_password" }}'

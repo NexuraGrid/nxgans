@@ -1,0 +1,4 @@
+# web1: the EU shop. Non-secret values only; secrets go in the secrets file.
+domain: shop.example.eu
+api_tag: "1.8.2"
+workers: "4"        # a bigger machine: overrides the web group
