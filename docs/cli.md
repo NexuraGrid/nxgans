@@ -18,6 +18,17 @@ install -m 755 nxgans ~/.local/bin/nxgans   # optional: put it in your PATH
 
 Rebuild after every `git pull`.
 
+To check which build you have, run `nxgans -V` (or `-version`, `--version`, or `version`):
+
+```
+nxgans dev (commit e0a6ef5, 2026-11-20T10:00:00Z)
+```
+
+The commit and date come from the git checkout you built from (`-dirty` means it
+had uncommitted changes). Compare the commit with `git log -1 origin/main` to see
+whether you are behind. Lowercase `-v` is not a version flag: it means verbose
+on `plan` and `apply`.
+
 ## `plan` and `apply`
 
 | Command | Does |
