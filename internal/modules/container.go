@@ -87,6 +87,8 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 		return []domain.Change{{Resource: c.ID(), Summary: "remove container", Commands: []string{rm, rmEnv}}}, nil
 	case state == StateAbsent:
 		return nil, nil
+	case state == StateStopped && exists && hash == c.SpecHash():
+		return c.planStop(status), nil
 	case exists && hash == c.SpecHash() && status == "running":
 		return nil, nil
 	case exists && hash == c.SpecHash() && status == "paused":
@@ -100,17 +102,36 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 		ch.Summary = "recreate container (spec changed) " + c.Image
 		ch.Commands = append(ch.Commands, rm)
 	}
+	verb := "run -d"
+	if state == StateStopped {
+		ch.Summary += ", stopped"
+		verb = "create"
+	}
 	if len(c.Env) > 0 {
 		ch.Uploads = []domain.Upload{{Path: c.envFile(), Content: renderEnv(c.Env), Mode: 0o600}}
 	} else {
 		ch.Commands = append(ch.Commands, rmEnv)
 	}
-	ch.Commands = append(ch.Commands, c.runCommand())
+	ch.Commands = append(ch.Commands, c.runCommand(verb))
 	return []domain.Change{ch}, nil
 }
 
-func (c Container) runCommand() string {
-	cmd := runtimeCLI(c.Runtime) + " run -d --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
+// planStop stops a container that should exist without running.
+func (c Container) planStop(status string) []domain.Change {
+	cli := runtimeCLI(c.Runtime)
+	stop := cli + " stop -- " + q(c.Name)
+	switch status {
+	case "running", "restarting":
+		return []domain.Change{{Resource: c.ID(), Summary: "stop container (was " + status + ")", Commands: []string{stop}}}
+	case "paused":
+		return []domain.Change{{Resource: c.ID(), Summary: "stop container (was paused)", Commands: []string{cli + " unpause -- " + q(c.Name), stop}}}
+	}
+	return nil // exited, created, dead: not running
+}
+
+// runCommand creates the container with verb "run -d" (started) or "create" (never started).
+func (c Container) runCommand(verb string) string {
+	cmd := runtimeCLI(c.Runtime) + " " + verb + " --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
 	if c.Restart != "" {
 		cmd += " --restart " + q(c.Restart)
 	}
@@ -161,9 +182,13 @@ func (c Container) validate() (string, error) {
 	if !containerName.MatchString(c.Name) {
 		return "", fmt.Errorf("invalid container name %q", c.Name)
 	}
-	state, err := validState(c.State)
+	state, err := validRunState(c.State)
 	if err != nil || state == StateAbsent {
 		return state, err
+	}
+	if state == StateStopped && c.Restart == "always" {
+		// docker and podman-restart.service start "always" containers at boot.
+		return "", fmt.Errorf("%s: state: stopped with restart: always is started again when the runtime restarts (use unless-stopped, on-failure or no)", c.ID())
 	}
 	if !imageRef.MatchString(c.Image) {
 		return "", fmt.Errorf("%s: invalid or missing image %q", c.ID(), c.Image)

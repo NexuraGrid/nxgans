@@ -14,6 +14,7 @@ import (
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/engine"
+	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/templating"
 )
@@ -128,6 +129,36 @@ func SelectHosts(hosts []nxyaml.Host, only, group string) ([]nxyaml.Host, error)
 		}
 	}
 	return nil, fmt.Errorf("host %q not found in inventory", only)
+}
+
+// SelectManual keeps, for each host, only the manual commands named, in
+// state order and invoked so they run ("nxgans run").
+func SelectManual(states [][]ports.Resource, names []string) ([][]ports.Resource, error) {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	out := make([][]ports.Resource, len(states))
+	for i, rs := range states {
+		found := map[string]bool{}
+		for _, r := range rs {
+			c, ok := r.(modules.Command)
+			if !ok || !want[c.Name] {
+				continue
+			}
+			if !c.Manual {
+				return nil, fmt.Errorf("command %q is not manual (it runs with plan and apply; set manual: true to run it with nxgans run)", c.Name)
+			}
+			found[c.Name] = true
+			out[i] = append(out[i], c.Invoke())
+		}
+		for _, n := range names {
+			if !found[n] {
+				return nil, fmt.Errorf("no command %q in the state", n)
+			}
+		}
+	}
+	return out, nil
 }
 
 // HostResult is the outcome of one host: a connection error or its report.

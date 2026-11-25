@@ -26,7 +26,8 @@ Every section is optional. A complete example is [`examples/state.yaml`](../../e
 ## Rules for every section
 
 - **Unknown fields are rejected**, so a typo fails loudly instead of being ignored.
-- **`state`** is `present` (the default) or `absent`. `files` also accepts `directory`.
+- **`state`** is `present` (the default) or `absent`. `files` also accepts `directory`; `containers` and `compose`
+  also accept `stopped` (they exist but do not run).
 - **Duplicates are rejected:** two entries for the same package, user, group, path, sudo rule, container or
   stack.
 - **Order does not matter** inside the file: resources always run in the

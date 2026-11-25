@@ -33,8 +33,18 @@ type Command struct {
 	Unless   string
 	OnChange []string
 	Always   bool
+	// Manual commands never run in plan or apply, only with "nxgans run".
+	Manual bool
 
-	fired []string // OnChange IDs that changed, set by the engine
+	fired   []string // OnChange IDs that changed, set by the engine
+	invoked bool     // a manual command asked for with "nxgans run"
+}
+
+// Invoke returns the command as asked for with "nxgans run": a manual
+// command then plans its run.
+func (c Command) Invoke() Command {
+	c.invoked = true
+	return c
 }
 
 func (c Command) ID() string { return "command[" + c.Name + "]" }
@@ -49,6 +59,12 @@ func (c Command) Fired(ids []string) ports.Resource {
 func (c Command) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
+	}
+	if c.Manual {
+		if !c.invoked {
+			return nil, nil
+		}
+		return []domain.Change{{Resource: c.ID(), Summary: "run (manual)", Commands: []string{c.shell(c.Run)}}}, nil
 	}
 	summary := "run (always)"
 	if len(c.OnChange) > 0 {
@@ -91,10 +107,12 @@ func (c Command) validate() error {
 		return fmt.Errorf("%s: needs run", c.ID())
 	case strings.ContainsRune(c.Run+c.Unless, 0):
 		return fmt.Errorf("%s: run and unless cannot contain NUL", c.ID())
+	case c.Manual && (c.Always || c.Unless != "" || len(c.OnChange) > 0):
+		return fmt.Errorf("%s: manual cannot be combined with always, unless or on_change", c.ID())
 	case c.Always && (c.Unless != "" || len(c.OnChange) > 0):
 		return fmt.Errorf("%s: always cannot be combined with unless or on_change", c.ID())
-	case !c.Always && c.Unless == "" && len(c.OnChange) == 0:
-		return fmt.Errorf("%s: needs unless, on_change or always: true (a command that runs on every apply must say so)", c.ID())
+	case !c.Manual && !c.Always && c.Unless == "" && len(c.OnChange) == 0:
+		return fmt.Errorf("%s: needs unless, on_change, always: true or manual: true (a command that runs on every apply must say so)", c.ID())
 	case c.Dir != "" && (!path.IsAbs(c.Dir) || path.Clean(c.Dir) != c.Dir || strings.ContainsAny(c.Dir, "\n\x00")):
 		return fmt.Errorf("%s: dir must be absolute and canonical", c.ID())
 	}

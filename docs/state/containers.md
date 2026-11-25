@@ -26,7 +26,7 @@ containers:
 | Field | Meaning |
 |-------|---------|
 | `name` | container name |
-| `state` | `present` (default) or `absent` |
+| `state` | `present` (default, running), `stopped` (exists, does not run) or `absent` |
 | `image` | image reference; pin a tag or digest |
 | `restart` | `no`, `always`, `unless-stopped`, `on-failure` or `on-failure:N` |
 | `ports` | `-p` values |
@@ -51,7 +51,14 @@ $ docker run -d --name 'web' --label 'nxgans.spec=…' --restart 'unless-stopped
 | same spec, paused | `unpause container` |
 | same spec, running | nothing |
 | `state: absent` and it exists | `remove container` |
+| `state: stopped`, missing | `create container <image>, stopped` (`docker create`, never started) |
+| `state: stopped`, running or restarting | `stop container (was running)` |
+| `state: stopped`, paused | `stop container (was paused)` (unpause, then stop) |
+| `state: stopped`, exited or created | nothing |
 
+- Switching between `present` and `stopped` starts or stops the same container; it is never recreated.
+- `state: stopped` refuses `restart: always`: docker and Podman start those containers again when the runtime
+  restarts. Use `unless-stopped`, `on-failure` or no `restart`.
 - The spec (image, restart, ports, volumes, command, env) is hashed into the label `nxgans.spec`, so
   nxgans never has to read secrets back from the server.
 - Edits made by hand with `docker` are **not** detected unless the container is recreated or stopped.
@@ -91,7 +98,7 @@ services:
 | Field | Meaning |
 |-------|---------|
 | `name` | project name; files live in `/opt/nxgans/compose/<name>/` |
-| `state` | `present` (default) or `absent` |
+| `state` | `present` (default, running), `stopped` (containers created, not running) or `absent` |
 | `file` | compose file, relative to the state file (or to the repo, with `repo`) |
 | `repo` | path of a `repos` entry the stack runs from; see [stacks built from a repo](#stacks-built-from-a-repo) |
 | `env` | values written to the stack's `.env` (mode `0600`) |
@@ -102,6 +109,12 @@ services:
 | compose file or env changed | `update stack (compose file or env changed)` (runs `up -d`) |
 | some services stopped | `start stopped services <names>` |
 | `state: absent` | `bring down and remove stack` (`down --remove-orphans`, then deletes the directory) |
+| `state: stopped`, missing or changed | `create stack, stopped` / `update stack (...), stopped` (`up --no-start --remove-orphans`, then `stop`) |
+| `state: stopped`, some services running | `stop running services <names>` (`stop`) |
+
+- `state: stopped` keeps the stack directory, containers, networks and volumes (unlike `absent`); switching back
+  to `present` starts the same containers. nerdctl uses `compose create` (it has no `up --no-start`), which does
+  not remove services deleted from the file.
 
 Rules and limits:
 

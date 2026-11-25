@@ -447,9 +447,10 @@ commands:
 | `unless` | the check exits non-zero | `run (unless check failed)` |
 | both | a resource changed **and** the check fails | `run (<id> changed)` |
 | `always: true` | every apply | `run (always)` |
+| `manual: true` | only with `nxgans run <name>`, never in `plan` or `apply` | `run (manual)` (in `nxgans run`) |
 
-- A command with none of them is an error (`needs unless, on_change or always: true`); `always` cannot be mixed
-  with the others.
+- A command with none of them is an error (`needs unless, on_change, always: true or manual: true`); `always`
+  and `manual` cannot be mixed with the others.
 - `on_change` takes resource IDs as `plan` prints them (`repo[/srv/app]`, `compose[shop]`, `env-file[/srv/app/.env]`,
   `template[/etc/app.conf]`, `command[other]`). An unknown ID, or one that runs later, is an error. In YAML write it
   as a block list or quoted (`["compose[shop]"]`): `[compose[shop]]` is not valid YAML.

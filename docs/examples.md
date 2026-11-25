@@ -17,6 +17,9 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 10 | [Adopt what was added by hand on the server](#10-adopt-what-was-added-by-hand-on-the-server) | any | `nxgans adopt`, `only`, `position: in-place`, secrets per server |
 | 11 | [Two projects from one repo on the same servers](#11-two-projects-from-one-repo-on-the-same-servers) | any | `projectSecret`, one state per project or one for both |
 | 12 | [A folder or a repo, then its `.env` with secrets](#12-a-folder-or-a-repo-then-its-env-with-secrets-in-one-run) | any | `files` `state: directory` or `repos`, then `templates` in one `apply` |
+| 13 | [A Podman host that uses docker-compose](#13-a-podman-host-that-uses-docker-compose) | direct | `compose_provider`, the Podman socket, a bootstrap state with `include` |
+| 14 | [Stop, start again and remove a service](#14-stop-start-again-and-remove-a-service) | any | `state: stopped`, `present`, `absent` on containers and compose |
+| 15 | [Commands: automatic and on demand](#15-commands-automatic-and-on-demand) | any | `on_change`, `unless`, `manual: true` and `nxgans run` (restart, rebuild, backup) |
 
 Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/) and [`examples/windows-modules/`](../examples/windows-modules/).
 
@@ -953,3 +956,224 @@ exists on the server and leaves the rest alone.
 | is created by nxgans | `templates`, with every variable in the template |
 | already exists on the server and the rest must stay as is | `env_files` |
 - Details: [files](state/files.md), [templates in a repo](state/templates.md#templates-inside-a-git-repo), [repos](state/repos.md), [env_files](state/edits.md#env_files).
+
+## 13. A Podman host that uses docker-compose
+
+Many Podman servers run their stacks with `docker-compose` instead of `podman-compose` (same compose files as
+Docker hosts, same container names, `docker-compose` features). nxgans still runs `podman compose`; the
+inventory says which tool it must run.
+
+```yaml
+# inventory.yaml
+hosts:
+  - name: pod2
+    address: pod2.example.com
+    user: admin
+    become: true                       # Podman runs rootful: root or sudo
+    container_runtime: podman
+    compose_provider: docker-compose   # auto (default), docker-compose or podman-compose
+```
+
+docker-compose talks to Podman through its API socket, which is off by default. A small bootstrap state
+installs the tools and turns the socket on:
+
+```yaml
+# bootstrap.state.yaml
+packages:
+  - name: podman
+  - name: docker-compose     # Fedora; the package name depends on the distribution
+
+commands:
+  - name: podman-socket
+    run: systemctl enable --now podman.socket
+    unless: systemctl is-active --quiet podman.socket
+```
+
+The real state includes it, so the packages and the socket stay managed afterwards:
+
+```yaml
+# state.yaml
+include:
+  - bootstrap.state.yaml
+
+compose:
+  - name: shop
+    file: stacks/shop/compose.yaml
+    env:
+      DB_PASSWORD: '{{ secret "shop.db_password" }}'
+```
+
+On a new server, apply the bootstrap first, then the state:
+
+```sh
+nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host pod2 --ask-become-pass
+nxgans apply -i inventory.yaml -s state.yaml --host pod2 --secrets prod.secrets.yaml.age --ask-become-pass
+```
+
+Why two steps: commands run after every other section, so in a single first run `compose` would start the stack
+before `podman-socket` turned the socket on. After the first time, one `apply` of `state.yaml` is enough.
+
+`plan` checks the provider on every run, so a broken host fails in `plan`, not halfway through `apply`:
+
+```
+== pod2 (pod2.example.com)
+  ! compose[shop]: docker-compose cannot reach the Podman API (systemctl enable --now podman.socket): failed to connect to the docker API at unix:///run/podman/podman.sock; check if the path is correct and if the daemon is running: dial unix /run/podman/podman.sock: connect: no such file or directory
+pod2: 0 change(s) pending, 1 resource(s) failed
+```
+
+| `plan` says | Means | Fix |
+|-------------|-------|-----|
+| `compose provider docker-compose not found on the host` | not in `PATH` nor in the docker `cli-plugins` directories | install it, or set `compose_provider: podman-compose` |
+| `docker-compose cannot reach the Podman API` | the socket is off | `systemctl enable --now podman.socket` (the bootstrap above) |
+| `podman compose found no compose provider` | `auto`, and neither tool is installed | install one of them |
+
+- With `compose_provider: podman-compose` no socket is needed: drop the `podman-socket` command and install
+  `podman-compose` instead.
+- Do not switch the provider of a running stack lightly: the two tools name containers differently
+  (`shop-web-1` and `shop_web_1`). Bring the stack down first (`state: absent`), then switch.
+- Details: [compose provider](state/containers.md#compose-provider-podman), [`include`](state/README.md).
+
+## 14. Stop, start again and remove a service
+
+A shop runs as a container (`api`) and a compose stack (`shop`). Sometimes it has to stop for a while (a
+migration window, a server that should only run the service on demand) without losing its containers, data
+or configuration. That is `state: stopped`.
+
+```yaml
+# state.yaml
+containers:
+  - name: api
+    image: ghcr.io/acme/api:1.4.0
+    restart: unless-stopped            # not "always": see below
+    ports: ["127.0.0.1:8080:80"]
+    state: stopped                     # exists, does not run
+
+compose:
+  - name: shop
+    file: stacks/shop/compose.yaml
+    state: stopped
+```
+
+| Step | Change in the state | `plan` shows |
+|------|---------------------|--------------|
+| stop it | `state: stopped` | `stop container (was running)` and `stop running services db,web` |
+| someone starts it by hand | nothing | the same lines again: `apply` stops it again |
+| start it again | `state: present` (or remove the line) | `start container (was exited)` and `start stopped services db,web` |
+| remove it | `state: absent` | `remove container` and `bring down and remove stack` |
+
+Stopping it:
+
+```
+== web1 (10.0.0.5)
+  ~ container[api]: stop container (was running)
+  ~ compose[shop]: stop running services db,web
+web1: 2 change(s) pending
+```
+
+Starting it again: the **same** containers start, nothing is recreated, because `state` is not part of the spec:
+
+```
+== web1 (10.0.0.5)
+  ~ container[api]: start container (was exited)
+  ~ compose[shop]: start stopped services db,web
+web1: 2 change(s) pending
+```
+
+On a server where it does not exist yet, `stopped` creates it without starting it, ready for later:
+
+```
+  ~ container[api]: create container ghcr.io/acme/api:1.4.0, stopped
+  ~ compose[shop]: create stack, stopped
+```
+
+- `stopped` keeps the containers, networks, volumes and `/opt/nxgans/compose/shop/`. `absent` removes the
+  containers and that directory, **including relative bind mounts** (`./data:/var/lib/...`); named volumes are
+  kept.
+- Changing the image or the compose file while stopped recreates the containers, still stopped
+  (`update stack (compose file or env changed), stopped`).
+- `restart: always` is refused with `stopped`, because Docker and Podman start those containers again when the
+  runtime restarts: `state: stopped with restart: always is started again when the runtime restarts (use
+  unless-stopped, on-failure or no)`.
+- Do not stop it with a command instead: `containers` would start it again on every `apply`, and the command
+  stop it again.
+- Details: [containers and compose](state/containers.md).
+
+## 15. Commands: automatic and on demand
+
+Not everything is a state. Migrations, restarts, rebuilds or backups are actions. `commands` runs them in two
+ways: **automatic**, when something changed or a check fails, and **on demand**, only when you ask.
+
+```yaml
+# state.yaml
+compose:
+  - name: shop
+    file: stacks/shop/compose.yaml
+    env:
+      DB_PASSWORD: '{{ secret "shop.db_password" }}'
+
+commands:
+  # Automatic: right after the stack changed in this apply.
+  - name: shop-migrate
+    run: docker compose -p shop -f /opt/nxgans/compose/shop/compose.yaml exec -T app ./bin/migrate
+    on_change: ["compose[shop]"]
+
+  # Automatic: only while the check fails (it also runs during plan, so it must only read).
+  - name: shop-heal-app
+    run: docker restart shop-app-1
+    unless: test "$(docker inspect -f '{{"{{"}}.State.Health.Status}}' shop-app-1)" = healthy
+
+  # On demand: never in plan or apply, only with nxgans run.
+  - name: shop-rebuild
+    run: docker compose -p shop -f /opt/nxgans/compose/shop/compose.yaml up -d --build --force-recreate
+    manual: true
+  - name: shop-restart-app
+    run: docker compose -p shop -f /opt/nxgans/compose/shop/compose.yaml restart app
+    manual: true
+  - name: shop-backup
+    run: >-
+      mkdir -p /srv/backups &&
+      docker compose -p shop -f /opt/nxgans/compose/shop/compose.yaml exec -T db pg_dump -U postgres shop
+      | gzip > /srv/backups/shop-$(date +%F).sql.gz
+    manual: true
+```
+
+A normal `plan` only shows the automatic ones, and only when they would run:
+
+```
+== web1 (10.0.0.5)
+  ~ compose[shop]: update stack (compose file or env changed)
+  ~ command[shop-migrate]: run (compose[shop] changed)
+web1: 2 change(s) pending
+```
+
+The manual ones run when you name them, on the hosts you choose, and nothing else of the state is applied:
+
+```sh
+nxgans run shop-backup -i inventory.yaml -s state.yaml --host web1
+nxgans run -i inventory.yaml -s state.yaml --group web shop-rebuild shop-restart-app   # in state order
+nxgans run shop-rebuild -i inventory.yaml -s state.yaml --host web1 -v                 # also prints the command
+```
+
+```
+== web1 (10.0.0.5)
+  ~ command[shop-backup]: run (manual)
+web1: 1 change(s) applied
+```
+
+What to keep in mind:
+
+- **Braces of `--format`**: every state value with `{{` is a template, so docker's and podman's `--format`
+  braces are written `{{"{{"}}`: `-f '{{"{{"}}.State.Health.Status}}'` reaches the server as
+  `-f '{{.State.Health.Status}}'`.
+- **Output**: `nxgans run` reports whether the command worked, not what it printed. Write results to a file
+  (like the backup above), or look at them on the server.
+- **`unless` and `plan`**: the check runs during `plan`, before `apply` changes anything. If an earlier resource
+  of the same run changes what it checks, `apply` may run a command `plan` did not show.
+- **Use the stack's own files**: an uploaded stack lives in `/opt/nxgans/compose/<name>/` with its `.env` next
+  to `compose.yaml`, so compose finds the env by itself. For a stack [from a repo](state/containers.md#stacks-built-from-a-repo)
+  with `env`, add `--env-file /opt/nxgans/compose/<name>/.env`.
+- **Same compose provider**: on a Podman host with `compose_provider`, use it in the command too
+  (`PODMAN_COMPOSE_PROVIDER=podman-compose podman compose ...`); another provider creates a second copy of the stack.
+- **Secrets**: `{{ secret }}` is refused in `run` and `unless` (they appear in `plan -v`). Read them from a file
+  the state manages.
+- Details: [commands](state/commands.md), [`nxgans run`](state/commands.md#manual-commands-nxgans-run).

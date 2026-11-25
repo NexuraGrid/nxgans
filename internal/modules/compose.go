@@ -162,10 +162,60 @@ func (s ComposeStack) up(build bool) string {
 	if build {
 		up = s.compose() + " up -d --build --remove-orphans"
 	}
-	if runtimeCLI(s.Runtime) == RuntimeNerdctl {
-		up += " 2>/dev/null || { echo 'compose up failed; its output is hidden because nerdctl prints env values (run it on the host to see why)' >&2; exit 1; }"
+	return s.hideNerdctl(up, "up")
+}
+
+// create creates (or recreates) the stack's containers without starting
+// them. nerdctl compose up has no --no-start, but has create (without
+// --remove-orphans).
+func (s ComposeStack) create(build bool) string {
+	b := ""
+	if build {
+		b = " --build"
 	}
-	return up
+	if runtimeCLI(s.Runtime) == RuntimeNerdctl {
+		return s.hideNerdctl(s.compose()+" create"+b, "create")
+	}
+	return s.compose() + " up --no-start" + b + " --remove-orphans"
+}
+
+// hideNerdctl drops the output of a nerdctl compose verb that logs env values.
+func (s ComposeStack) hideNerdctl(cmd, verb string) string {
+	if runtimeCLI(s.Runtime) != RuntimeNerdctl {
+		return cmd
+	}
+	return cmd + " 2>/dev/null || { echo 'compose " + verb + " failed; its output is hidden because nerdctl prints env values (run it on the host to see why)' >&2; exit 1; }"
+}
+
+// bring brings the stack to state: started with up, or created and stopped
+// (stop also stops services that up --no-start left running unchanged).
+func (s ComposeStack) bring(state string, build bool) []string {
+	if state == StateStopped {
+		return []string{s.create(build), s.compose() + " stop"}
+	}
+	return []string{s.up(build)}
+}
+
+// planRunning returns a "stop" change when a service of a stopped stack runs.
+func (s ComposeStack) planRunning(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
+	running, err := run(ctx, t, s.runningServices())
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Fields(running.Stdout)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	sort.Strings(names)
+	return []domain.Change{{Resource: s.ID(), Summary: "stop running services " + strings.Join(names, ","), Commands: []string{s.compose() + " stop"}}}, nil
+}
+
+// stoppedSuffix marks the summary of a change that leaves the stack stopped.
+func stoppedSuffix(state string) string {
+	if state == StateStopped {
+		return ", stopped"
+	}
+	return ""
 }
 
 // runningServices lists the services with a running container. podman-compose
@@ -221,20 +271,20 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 	if s.Repo != nil {
 		return s.planRepo(ctx, t, state, exists, strings.TrimSpace(out.Stdout))
 	}
-	up := s.up(false)
-
 	switch {
 	case state == StateAbsent && exists:
 		return []domain.Change{{Resource: s.ID(), Summary: "bring down and remove stack", Commands: []string{s.compose() + " down --remove-orphans", "rm -rf -- " + d}}}, nil
 	case state == StateAbsent:
 		return nil, nil
+	case exists && strings.TrimSpace(out.Stdout) == s.SpecHash() && state == StateStopped:
+		return s.planRunning(ctx, t)
 	case exists && strings.TrimSpace(out.Stdout) == s.SpecHash():
-		return s.planStopped(ctx, t, up)
+		return s.planStopped(ctx, t, s.up(false))
 	}
 
-	ch := domain.Change{Resource: s.ID(), Summary: "create stack"}
+	ch := domain.Change{Resource: s.ID(), Summary: "create stack" + stoppedSuffix(state)}
 	if exists {
-		ch.Summary = "update stack (compose file or env changed)"
+		ch.Summary = "update stack (compose file or env changed)" + stoppedSuffix(state)
 	}
 	ch.Uploads = []domain.Upload{{Path: s.file("compose.yaml"), Content: s.Compose, Mode: 0o600}}
 	if len(s.Env) > 0 {
@@ -242,7 +292,8 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 	} else {
 		ch.Commands = append(ch.Commands, "rm -f -- "+q(s.file(".env")))
 	}
-	ch.Commands = append(ch.Commands, up, "printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec")))
+	ch.Commands = append(ch.Commands, s.bring(state, false)...)
+	ch.Commands = append(ch.Commands, "printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec")))
 	return []domain.Change{ch}, nil
 }
 
@@ -296,9 +347,12 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 		summary = "rebuild stack (after the repo " + s.Repo.Path + " is updated)"
 	case commit != sha:
 		summary = "rebuild stack: repo " + s.Repo.Path + " " + short(commit) + " -> " + short(sha)
+	case state == StateStopped:
+		return s.planRunning(ctx, t)
 	default:
 		return s.planStopped(ctx, t, s.up(false))
 	}
+	summary += stoppedSuffix(state)
 	// The commit is read after the build, as the repo owner (git refuses a
 	// tree owned by another user).
 	head := "c=$(" + s.Repo.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ")"
@@ -309,7 +363,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 			Resource: s.ID(),
 			Summary:  summary,
 			// Nothing is uploaded, so the stack directory may not exist yet.
-			Commands: []string{"mkdir -p -m 0700 -- " + q(s.dir()), "rm -f -- " + q(s.file(".env")), s.up(true), record},
+			Commands: append(append([]string{"mkdir -p -m 0700 -- " + q(s.dir()), "rm -f -- " + q(s.file(".env"))}, s.bring(state, true)...), record),
 		}}, nil
 	}
 	record := head + " && printf '%s %s' " + q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
@@ -317,7 +371,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 		Resource: s.ID(),
 		Summary:  summary,
 		Uploads:  []domain.Upload{{Path: s.file(".env"), Content: renderComposeEnv(s.Env), Mode: 0o600}},
-		Commands: []string{s.up(true), record},
+		Commands: append(s.bring(state, true), record),
 	}}, nil
 }
 
@@ -354,7 +408,7 @@ func (s ComposeStack) validate() (string, error) {
 		s.File == ".." || strings.HasPrefix(s.File, "../") || strings.ContainsAny(s.File, "\n\x00")) {
 		return "", fmt.Errorf("%s: file must be a canonical path inside the repo %s (got %q)", s.ID(), s.Repo.Path, s.File)
 	}
-	state, err := validState(s.State)
+	state, err := validRunState(s.State)
 	if err != nil || state == StateAbsent {
 		return state, err
 	}

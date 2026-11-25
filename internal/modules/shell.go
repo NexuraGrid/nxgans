@@ -14,6 +14,8 @@ import (
 const (
 	StatePresent = "present"
 	StateAbsent  = "absent"
+	// StateStopped keeps a container or compose stack without running it.
+	StateStopped = "stopped"
 )
 
 // getent exits with 2 when the requested key does not exist.
@@ -41,6 +43,18 @@ func validState(state string) (string, error) {
 		return StateAbsent, nil
 	}
 	return "", fmt.Errorf("invalid state %q (want present or absent)", state)
+}
+
+// validRunState is validState for containers and compose stacks, which can
+// also be stopped.
+func validRunState(state string) (string, error) {
+	if state == StateStopped {
+		return StateStopped, nil
+	}
+	if s, err := validState(state); err == nil {
+		return s, nil
+	}
+	return "", fmt.Errorf("invalid state %q (want present, stopped or absent)", state)
 }
 
 // run executes cmd and fails on transport errors or unexpected exit codes.

@@ -77,8 +77,8 @@ func TestCommandUnlessErrorIsReported(t *testing.T) {
 
 func TestCommandValidation(t *testing.T) {
 	cases := map[string]modules.Command{
-		"needs unless, on_change or always: true":            {Name: "x", Run: "a"},
-		"always cannot be combined with unless or on_change": {Name: "x", Run: "a", Always: true, Unless: "b"},
+		"needs unless, on_change, always: true or manual: true": {Name: "x", Run: "a"},
+		"always cannot be combined with unless or on_change":    {Name: "x", Run: "a", Always: true, Unless: "b"},
 		"needs run":                          {Name: "x", Always: true},
 		`invalid command name "a b"`:         {Name: "a b", Run: "a", Always: true},
 		"dir must be absolute and canonical": {Name: "x", Run: "a", Always: true, Dir: "srv/app"},

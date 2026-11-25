@@ -31,6 +31,7 @@ const (
 type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
+       nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
@@ -39,6 +40,7 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
 Commands:
   plan     show what would change on each host, without modifying anything
   apply    apply the changes needed to reach the desired state
+  run      run the named manual commands of the state (manual: true) now, on the selected hosts
   tui      optional terminal UI: pick hosts, review the plan and apply it
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts
            the state manages (names to the state, values to a secrets file) or ignores
@@ -61,11 +63,19 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if len(args) > 0 && args[0] == "adopt" {
 		return runAdopt(ctx, args[1:], stdout, stderr, dial)
 	}
-	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
+	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply" && args[0] != "run") {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
 	}
 	cmd := args[0]
+	// "nxgans run" takes command names before or after the flags.
+	var names []string
+	rest := args[1:]
+	if cmd == "run" {
+		for len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			names, rest = append(names, rest[0]), rest[1:]
+		}
+	}
 	fs := flag.NewFlagSet("nxgans "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage, "\nFlags:\n"); fs.PrintDefaults() }
@@ -79,8 +89,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	var secretFiles stringList
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
 	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return ExitUsage
+	}
+	if cmd == "run" {
+		names = append(names, fs.Args()...)
+		if len(names) == 0 {
+			fmt.Fprintln(stderr, "error: nxgans run needs the name of a manual command")
+			fs.Usage()
+			return ExitUsage
+		}
 	}
 	if *inv == "" || *statePath == "" {
 		fmt.Fprintln(stderr, "error: -i and -s are required")
@@ -109,10 +127,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
+	if cmd == "run" {
+		if states, err = app.SelectManual(states, names); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return ExitUsage
+		}
+	}
 
 	mode := app.Plan
-	if cmd == "apply" {
-		mode = app.Apply
+	report := cmd
+	if cmd == "apply" || cmd == "run" {
+		mode, report = app.Apply, "apply"
 	}
 	code := ExitOK
 	app.Execute(ctx, mode, hosts, states, dial, app.Events{
@@ -121,7 +146,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 			if r.DialErr != nil {
 				fmt.Fprintf(stdout, "  ! connection failed: %v\n", r.DialErr)
 			} else {
-				printReport(stdout, r.Report, cmd, *verbose)
+				printReport(stdout, r.Report, report, *verbose)
 			}
 			if r.Failed() {
 				code = ExitFailed
