@@ -2,6 +2,7 @@ package cli
 
 import (
 	"runtime/debug"
+	"strconv"
 	"strings"
 )
 
@@ -16,11 +17,11 @@ var Version = ""
 func versionString() string {
 	info, ok := debug.ReadBuildInfo()
 	v := Version
-	if v == "" && ok && info.Main.Version != "" && info.Main.Version != "(devel)" && !isPseudoVersion(info) {
-		v = strings.TrimSuffix(info.Main.Version, "+dirty")
-	}
 	if v == "" {
 		v = "dev"
+		if ok {
+			v = moduleVersion(info.Main.Version, buildSetting(info, "vcs.revision"))
+		}
 	}
 	if !ok {
 		return "nxgans " + v
@@ -56,15 +57,45 @@ func versionString() string {
 	return "nxgans " + v + " (" + strings.Join(extra, ", ") + ")"
 }
 
-// isPseudoVersion reports whether the module version is the pseudo-version Go
-// derives from an untagged commit (it ends with the commit's 12-char prefix),
-// which says nothing the commit and date do not already say.
-func isPseudoVersion(info *debug.BuildInfo) bool {
-	v := strings.TrimSuffix(info.Main.Version, "+dirty")
+func buildSetting(info *debug.BuildInfo, key string) string {
 	for _, s := range info.Settings {
-		if s.Key == "vcs.revision" && len(s.Value) >= 12 {
-			return strings.HasSuffix(v, "-"+s.Value[:12])
+		if s.Key == key {
+			return s.Value
 		}
 	}
-	return false
+	return ""
+}
+
+// moduleVersion turns the module version Go embeds into what -V shows: a
+// tagged build shows its tag, a build after a tag shows that tag plus "-dev"
+// (it contains commits the release does not), and a build with no tag behind
+// it shows "dev".
+func moduleVersion(v, rev string) string {
+	v = strings.TrimSuffix(v, "+dirty")
+	if v == "" || v == "(devel)" {
+		return "dev"
+	}
+	if len(rev) < 12 || !strings.HasSuffix(v, "-"+rev[:12]) {
+		return v
+	}
+	// Pseudo-version: strip "-<rev>" and the 14-digit timestamp before it.
+	v = strings.TrimSuffix(v, "-"+rev[:12])
+	if len(v) < 15 || v[len(v)-15] != '.' {
+		return "dev" // vX.0.0-<time>-<rev>: no tag before this commit
+	}
+	v = v[:len(v)-15]
+	if base, ok := strings.CutSuffix(v, ".0"); ok && strings.Contains(base, "-") {
+		return base + "-dev" // vX.Y.Z-pre.0.<time>-<rev>: after tag vX.Y.Z-pre
+	}
+	// vX.Y.(Z+1)-0.<time>-<rev>: after release tag vX.Y.Z
+	base, ok := strings.CutSuffix(v, "-0")
+	dot := strings.LastIndex(base, ".")
+	if !ok || dot < 0 {
+		return "dev"
+	}
+	patch, err := strconv.Atoi(base[dot+1:])
+	if err != nil || patch < 1 {
+		return "dev"
+	}
+	return base[:dot+1] + strconv.Itoa(patch-1) + "-dev"
 }
