@@ -79,7 +79,16 @@ web1: 1 change(s) applied
 ## Rules
 
 - `run` and `unless` go through `sh` (not the login shell), in `dir`, as `user` when set.
-- `unless` also runs during `plan`, so it must only read.
+- `unless` also runs during `plan`, so it must only read. It sees the host as it is before `apply`: when an
+  earlier resource of the same run changes what it checks (a container `apply` starts), `apply` can run a
+  command `plan` did not show.
+- `run` and `unless` are [templates](../templating.md) like every state value with `{{`, so a docker or podman
+  `--format` must escape its braces: `podman inspect -f '{{"{{"}}.State.Status}}' api` reaches the host as
+  `podman inspect -f '{{.State.Status}}' api`. Without the escape the state fails to load
+  (`can't evaluate field State in type templating.Data`).
+- Do not stop or remove with a command what another section manages: `containers` starts the container again on
+  the next `apply`, and the command stops it again, every run. Use `state: stopped` (or `absent`) on the
+  container or stack instead ([containers](containers.md)).
 - Commands run after every other resource (before groups are removed), in file order, so one may react to an
   earlier one.
 - A failing command is reported like any failed resource; the next resources still run. A command whose
