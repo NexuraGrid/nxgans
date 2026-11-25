@@ -1,0 +1,4 @@
+*.secrets.yaml
+deploy_key
+deploy_key.pub
+age.key

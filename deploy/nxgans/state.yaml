@@ -1,0 +1,27 @@
+# The nxgans installer site on nexuragrid (https://nxgans.nexuragrid.com).
+#
+# The clone stays checked out at the release tag in `ref`, and the compose
+# stack is built from it. To publish a release: tag it, change `ref` to the new
+# tag, then plan and apply. plan shows
+#   repo[...]: update <old> -> <new> (v1.3.0)
+#   compose[nxgans-installer]: rebuild stack: repo ... <old> -> <new>
+# and apply fetches the tag and runs "docker compose ... up -d --build", so
+# `nxgans -V` from the installer prints exactly that tag. Nothing is rebuilt
+# while `ref` points at the same commit.
+#
+# The stack name must stay "nxgans-installer": it is the compose project name
+# of the container already running. Another name would start a second project
+# that fails to bind the same port.
+repos:
+  - path: /home/inre/Documentos/Containers/Services/nxgans
+    url: git@github.com:NexuraGrid/nxgans.git
+    ref: v1.2.0
+    owner: inre
+    deploy_key: nxgans.deploy_key
+
+compose:
+  - name: nxgans-installer
+    repo: /home/inre/Documentos/Containers/Services/nxgans
+    file: deploy/installer/compose.yml
+    # No env: the port defaults to 3100 (INSTALLER_PORT), the one the
+    # cloudflared tunnel forwards nxgans.nexuragrid.com to.
