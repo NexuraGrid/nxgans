@@ -34,6 +34,7 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
+       nxgans -V | -version | --version | version
 
 Commands:
   plan     show what would change on each host, without modifying anything
@@ -42,10 +43,15 @@ Commands:
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts
            the state manages (names to the state, values to a secrets file) or ignores
   secrets  manage age-encrypted secrets files (run "nxgans secrets" for help)
+  version  print the version, git commit and commit date of this build (also -V, -version, --version)
 `
 
 // Run executes the CLI and returns the process exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dialer) int {
+	if len(args) > 0 && (args[0] == "-V" || args[0] == "-version" || args[0] == "--version" || args[0] == "version") {
+		fmt.Fprintln(stdout, versionString())
+		return ExitOK
+	}
 	if len(args) > 0 && args[0] == "secrets" {
 		return runSecrets(args[1:], stdout, stderr)
 	}

@@ -353,3 +353,19 @@ func TestVerbosePlanShowsWindowsUploadsWithoutAMode(t *testing.T) {
 		t.Fatalf("code=%d out=%s%s", code, out.String(), errOut.String())
 	}
 }
+
+func TestVersionFlagPrintsVersion(t *testing.T) {
+	for _, arg := range []string{"-V", "-version", "--version", "version"} {
+		code, out, _ := run(t, porttest.NewFake(), arg)
+		if code != cli.ExitOK || !strings.HasPrefix(out, "nxgans ") || !strings.HasSuffix(out, "\n") {
+			t.Fatalf("%s: code=%d out=%q", arg, code, out)
+		}
+	}
+}
+
+func TestLowercaseVIsNotVersion(t *testing.T) {
+	code, out, _ := run(t, porttest.NewFake(), "-v")
+	if code != cli.ExitUsage || strings.HasPrefix(out, "nxgans ") {
+		t.Fatalf("-v alone must not print the version: code=%d out=%q", code, out)
+	}
+}
