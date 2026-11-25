@@ -14,6 +14,8 @@ Objective: planned work recorded in `ROADMAP.md` (Next), not started. Branch: on
   - S3c (from the review, L19): `docs/state/commands.md` explains the `{{"{{"}}` escape for docker/podman `--format`, and that a command stopping a managed container fights `containers` (use `state: stopped`).
   - Deleting stays `state: absent` (already there). Dropped (not chosen): `packages: latest`, forced-rebuild flag, `repos` pinned.
 
+- S4: "agrega varios ejempolos en nexuradocs para varios casos por fabien puestos y explicados": cookbook examples (`docs/examples.md`, mirrored to nexuradocs) for the features of this document: a Podman host with docker-compose as the provider (S2), stopping/starting/removing a service (S3a), automatic and on-demand commands (S3b, S3c). Each with inventory, state, real `plan`/`run` output and an explanation.
+
 ## Tasks
 
 - [x] T1 (S1) Podman end-to-end review on a real host, findings to ROADMAP/fixes — route: inline (no writer reason) — done on a disposable Podman lab; findings in `ROADMAP.md` (branch `docs/podman-review`); no code fixes yet (each follow-up needs its own decision)
@@ -21,6 +23,7 @@ Objective: planned work recorded in `ROADMAP.md` (Next), not started. Branch: on
 - [x] T3a (S3a) `state: stopped` for containers and compose — route: inline — branch `feat/state-stopped`. RED: `invalid state "stopped" (want present or absent)` in 13 new tests; GREEN: `go test ./...` rc=0, `go vet` clean; lab cycle stopped/stopped/present/present/stopped/stopped with docker-compose and podman-compose, drift (manual start) -> stop, file change while stopped, `restart: always` refused. Risk: none (new state value; present/absent paths unchanged, pinned by existing tests)
 - [x] T3b (S3b) manual commands and `nxgans run` — route: inline — branch `feat/state-stopped`. RED: `unknown field Manual`, `Invoke undefined`, usage without `run`; GREEN: `go test ./...` rc=0, `go vet` clean; lab: plan hides manual commands, `nxgans run rebuild-web -v` recreated the stack, two names run in state order, unknown name -> exit 2. Risk: none (new field and verb; the missing-trigger error now also names `manual: true`, test and docs updated)
 - [x] T3c (S3c) commands docs (`{{` escape, stop vs containers) — route: inline — `docs/state/commands.md` Rules: `{{"{{"}}` escape (verified on the lab, L19), stop fights `containers` (use `state: stopped`), `unless` sees the host before apply. Passive docs: structural readback only
+- [ ] T4 (S4) cookbook examples 13-15 + nexuradocs mirror of T3 and T4 — route: inline — in progress
 - [x] T0 (S1-S3) record the items in `ROADMAP.md` — inline — commit 261eb16 "docs(roadmap): podman review, compose provider selection and more state values" (PR #71)
 
 ## Log
@@ -50,3 +53,4 @@ Objective: planned work recorded in `ROADMAP.md` (Next), not started. Branch: on
 - L22 (2026-11-25): T3b done. `nxgans run` takes names before or after the flags, renders the whole state (so it is validated and secrets resolve), keeps only the named manual commands per host (`app.SelectManual`, state order) and applies them; errors are usage errors before any connection. `on_change` pointing to a manual command is refused. Lab found a gotcha: a manual `podman compose` without the host's provider made a second copy of the stack (`web-web-1` next to `web_web_1`); documented in `docs/state/commands.md`.
 - L23 (2026-11-25): T3c done (docs only). All tasks of the feature are done; next: nexuradocs mirror, push and PR when the user asks.
 - L24 (2026-11-25): RDD assess: 6d410ec (T3a) and 08275c5 (T3b) medium, `under_budget`, no review. Podman lab and scratch removed. Branch `feat/state-stopped` (commits 6d410ec, 08275c5, e3fc4ac) not pushed; nexuradocs mirror pending.
+- L25 (2026-11-25, user): "Si por favor  y tambien  algo mas agrega varios ejempolos en nexuradocs para varios casos por fabien puestos y explicados" (yes to mirror, push and stacked PRs; plus examples).
