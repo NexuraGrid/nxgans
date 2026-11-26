@@ -46,6 +46,9 @@ type ComposeStack struct {
 	Provider string
 	Repo     *Repo  // run from a repo's working tree instead of an uploaded file
 	File     string // compose file relative to Repo.Path
+	// User runs the stack under this user's rootless Podman (podman only);
+	// empty is root's Podman.
+	User string
 }
 
 func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
@@ -72,12 +75,33 @@ func (s ComposeStack) cli() string {
 	}
 	// podman compose runs a provider (docker-compose or podman-compose) and
 	// prints a banner on stderr unless told not to.
+	env := "env"
+	if u := s.podmanUser(); u != "" {
+		env = rootlessEnv(u)
+	}
 	p := s.provider()
 	if p == "" {
-		return "env PODMAN_COMPOSE_WARNING_LOGS=false podman"
+		return env + " PODMAN_COMPOSE_WARNING_LOGS=false podman"
 	}
 	return "p=$(" + providerLookup(p) + ") || { echo " + q("compose provider "+p+" not found on the host") + " >&2; exit " +
-		strconv.Itoa(providerMissing) + "; }; env PODMAN_COMPOSE_WARNING_LOGS=false PODMAN_COMPOSE_PROVIDER=\"$p\" podman"
+		strconv.Itoa(providerMissing) + "; }; " + env + " PODMAN_COMPOSE_WARNING_LOGS=false PODMAN_COMPOSE_PROVIDER=\"$p\" podman"
+}
+
+// podmanUser is the rootless Podman user, or "" for root's runtime.
+func (s ComposeStack) podmanUser() string {
+	if runtimeCLI(s.Runtime) != RuntimePodman {
+		return ""
+	}
+	return s.User
+}
+
+// grant lets the rootless Podman user read the stack directory and files.
+func (s ComposeStack) grant(files ...string) []string {
+	g := grantRootless(s.podmanUser(), []string{path.Dir(composeRoot), composeRoot}, s.dir(), files...)
+	if g == "" {
+		return nil
+	}
+	return []string{g}
 }
 
 // provider is the forced compose provider, or "" when podman picks it.
@@ -95,6 +119,9 @@ func (s ComposeStack) provider() string {
 func (s ComposeStack) checkProvider(ctx context.Context, t ports.Transport) error {
 	if runtimeCLI(s.Runtime) != RuntimePodman {
 		return nil
+	}
+	if err := checkRootless(ctx, t, s.ID(), s.podmanUser()); err != nil {
+		return err
 	}
 	has, err := run(ctx, t, "command -v podman >/dev/null", 1)
 	if err != nil || has.ExitCode == 1 {
@@ -116,6 +143,10 @@ func (s ComposeStack) checkProvider(ctx context.Context, t ports.Transport) erro
 		ls, err := t.Run(ctx, s.cli()+" compose ls -q")
 		if err != nil {
 			return err
+		}
+		if ls.ExitCode != 0 && s.podmanUser() != "" {
+			u := s.podmanUser()
+			return fmt.Errorf("%s: docker-compose cannot reach the Podman API of %s (systemctl --user -M %s@ enable --now podman.socket): %s", s.ID(), u, u, errorLine(ls))
 		}
 		if ls.ExitCode != 0 {
 			return fmt.Errorf("%s: docker-compose cannot reach the Podman API (systemctl enable --now podman.socket): %s", s.ID(), errorLine(ls))
@@ -223,7 +254,7 @@ func stoppedSuffix(state string) string {
 // labels.
 func (s ComposeStack) runningServices() string {
 	if runtimeCLI(s.Runtime) == RuntimePodman {
-		return "podman ps -a --filter " + q("label=com.docker.compose.project="+s.Name) +
+		return runtimeCmd(s.Runtime, s.podmanUser()) + " ps -a --filter " + q("label=com.docker.compose.project="+s.Name) +
 			` --filter status=running --format '{{.Label "com.docker.compose.service"}}'`
 	}
 	return s.compose() + " ps --services --status running"
@@ -240,14 +271,16 @@ func (s ComposeStack) SpecHash() string {
 		b, _ := json.Marshal(struct {
 			Repo, File string
 			Env        map[string]string
-		}{s.Repo.Path, s.File, env})
+			User       string `json:",omitempty"` // omitted when rootful: earlier hashes stay valid
+		}{s.Repo.Path, s.File, env, s.podmanUser()})
 		sum := sha256.Sum256(b)
 		return hex.EncodeToString(sum[:8])
 	}
 	b, _ := json.Marshal(struct {
 		Compose []byte
 		Env     map[string]string
-	}{s.Compose, s.Env})
+		User    string `json:",omitempty"` // omitted when rootful: earlier hashes stay valid
+	}{s.Compose, s.Env, s.podmanUser()})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
@@ -289,8 +322,10 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 	ch.Uploads = []domain.Upload{{Path: s.file("compose.yaml"), Content: s.Compose, Mode: 0o600}}
 	if len(s.Env) > 0 {
 		ch.Uploads = append(ch.Uploads, domain.Upload{Path: s.file(".env"), Content: renderComposeEnv(s.Env), Mode: 0o600})
+		ch.Commands = append(ch.Commands, s.grant(s.file("compose.yaml"), s.file(".env"))...)
 	} else {
 		ch.Commands = append(ch.Commands, "rm -f -- "+q(s.file(".env")))
+		ch.Commands = append(ch.Commands, s.grant(s.file("compose.yaml"))...)
 	}
 	ch.Commands = append(ch.Commands, s.bring(state, false)...)
 	ch.Commands = append(ch.Commands, "printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec")))
@@ -363,7 +398,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 			Resource: s.ID(),
 			Summary:  summary,
 			// Nothing is uploaded, so the stack directory may not exist yet.
-			Commands: append(append([]string{"mkdir -p -m 0700 -- " + q(s.dir()), "rm -f -- " + q(s.file(".env"))}, s.bring(state, true)...), record),
+			Commands: append(append(append(append([]string{"mkdir -p -m 0700 -- " + q(s.dir())}, s.grant()...), "rm -f -- "+q(s.file(".env"))), s.bring(state, true)...), record),
 		}}, nil
 	}
 	record := head + " && printf '%s %s' " + q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
@@ -371,7 +406,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 		Resource: s.ID(),
 		Summary:  summary,
 		Uploads:  []domain.Upload{{Path: s.file(".env"), Content: renderComposeEnv(s.Env), Mode: 0o600}},
-		Commands: append(s.bring(state, true), record),
+		Commands: append(append(s.grant(s.file(".env")), s.bring(state, true)...), record),
 	}}, nil
 }
 
@@ -407,6 +442,9 @@ func (s ComposeStack) validate() (string, error) {
 	if s.Repo != nil && (s.File == "" || path.IsAbs(s.File) || path.Clean(s.File) != s.File || s.File == "." ||
 		s.File == ".." || strings.HasPrefix(s.File, "../") || strings.ContainsAny(s.File, "\n\x00")) {
 		return "", fmt.Errorf("%s: file must be a canonical path inside the repo %s (got %q)", s.ID(), s.Repo.Path, s.File)
+	}
+	if s.User != "" && !ValidPodmanUser(s.User) {
+		return "", fmt.Errorf("%s: invalid podman user %q", s.ID(), s.User)
 	}
 	state, err := validRunState(s.State)
 	if err != nil || state == StateAbsent {

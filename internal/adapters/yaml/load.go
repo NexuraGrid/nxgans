@@ -42,6 +42,9 @@ type Host struct {
 	// ComposeProvider is the compose tool podman compose runs: auto (default),
 	// docker-compose or podman-compose. Empty on hosts that do not use podman.
 	ComposeProvider string `yaml:"compose_provider"`
+	// PodmanUser runs the host's containers and compose stacks under this
+	// user's rootless Podman. Empty is root's Podman (and on non-podman hosts).
+	PodmanUser string `yaml:"podman_user"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
@@ -60,6 +63,7 @@ type hostDefaults struct {
 	OS               string            `yaml:"os"`
 	ContainerRuntime string            `yaml:"container_runtime"`
 	ComposeProvider  string            `yaml:"compose_provider"`
+	PodmanUser       string            `yaml:"podman_user"`
 }
 
 type inventoryFile struct {
@@ -83,6 +87,7 @@ type inventoryFile struct {
 		OS               string            `yaml:"os"`
 		ContainerRuntime string            `yaml:"container_runtime"`
 		ComposeProvider  string            `yaml:"compose_provider"`
+		PodmanUser       string            `yaml:"podman_user"`
 	} `yaml:"hosts"`
 }
 
@@ -130,6 +135,17 @@ func LoadInventory(path string) ([]Host, error) {
 			return nil, fmt.Errorf("%s: host %s: compose_provider only applies to container_runtime: podman (this host uses %s)", path, h.Name, runtime)
 		default:
 			provider = "" // a default for the podman hosts does not apply here
+		}
+		podmanUser := firstStr(h.PodmanUser, d.PodmanUser, "")
+		switch {
+		case runtime == modules.RuntimePodman:
+		case h.PodmanUser != "":
+			return nil, fmt.Errorf("%s: host %s: podman_user only applies to container_runtime: podman (this host uses %s)", path, h.Name, runtime)
+		default:
+			podmanUser = ""
+		}
+		if podmanUser != "" && !modules.ValidPodmanUser(podmanUser) {
+			return nil, fmt.Errorf("%s: host %s: invalid podman_user %q", path, h.Name, podmanUser)
 		}
 		defaultUser := "root"
 		if hostOS == OSWindows {
@@ -195,6 +211,11 @@ func LoadInventory(path string) ([]Host, error) {
 		if out.Become && hostOS == OSWindows {
 			return nil, fmt.Errorf("%s: host %s: become is not supported on windows hosts (connect as an Administrator user instead)", path, h.Name)
 		}
+		// runuser, which switches to the podman user, needs root.
+		if podmanUser != "" && !out.Become && out.User != "root" {
+			return nil, fmt.Errorf("%s: host %s: podman_user needs root on the host to run podman as %s (connect as root or set become: true)", path, h.Name, podmanUser)
+		}
+		out.PodmanUser = podmanUser
 		hosts = append(hosts, out)
 	}
 	if len(hosts) == 0 {
@@ -507,10 +528,10 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	for _, c := range f.Containers {
 		containers = append(containers, modules.Container{Name: c.Name, State: c.State, Image: c.Image, Restart: c.Restart,
-			Ports: c.Ports, Volumes: c.Volumes, Env: c.Env, Command: c.Command, Runtime: host.ContainerRuntime})
+			Ports: c.Ports, Volumes: c.Volumes, Env: c.Env, Command: c.Command, Runtime: host.ContainerRuntime, User: host.PodmanUser})
 	}
 	for _, s := range f.Compose {
-		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime, Provider: host.ComposeProvider}
+		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime, Provider: host.ComposeProvider, User: host.PodmanUser}
 		if s.Repo != "" {
 			repo, ok := repoByPath[s.Repo]
 			switch {

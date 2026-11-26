@@ -30,6 +30,9 @@ type Host struct {
 	// ComposeProvider is the compose tool podman compose runs (podman hosts
 	// only). Templates cannot see it; it goes to the compose stacks.
 	ComposeProvider string
+	// PodmanUser runs containers and compose stacks under this user's
+	// rootless Podman (podman hosts only). Templates cannot see it.
+	PodmanUser string
 	// stateFile is the state file that holds what is rendered, for
 	// projectSecret. Templates cannot see it.
 	stateFile string
