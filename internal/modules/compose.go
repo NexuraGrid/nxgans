@@ -95,6 +95,16 @@ func (s ComposeStack) podmanUser() string {
 	return s.User
 }
 
+// private keeps .nxgans-spec, written by record, readable by root only on a
+// rootless stack, whose directory other users can enter: its hash covers the
+// env. A file left by a rootful run is narrowed too.
+func (s ComposeStack) private(record string) string {
+	if s.podmanUser() == "" {
+		return record
+	}
+	return "umask 077 && " + record + " && chmod 0600 -- " + q(s.file(".nxgans-spec"))
+}
+
 // grant lets the rootless Podman user read the stack directory and files.
 func (s ComposeStack) grant(files ...string) []string {
 	g := grantRootless(s.podmanUser(), []string{path.Dir(composeRoot), composeRoot}, s.dir(), files...)
@@ -328,7 +338,7 @@ func (s ComposeStack) Plan(ctx context.Context, t ports.Transport) ([]domain.Cha
 		ch.Commands = append(ch.Commands, s.grant(s.file("compose.yaml"))...)
 	}
 	ch.Commands = append(ch.Commands, s.bring(state, false)...)
-	ch.Commands = append(ch.Commands, "printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec")))
+	ch.Commands = append(ch.Commands, s.private("printf '%s' "+q(s.SpecHash())+" > "+q(s.file(".nxgans-spec"))))
 	return []domain.Change{ch}, nil
 }
 
@@ -393,7 +403,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 	head := "c=$(" + s.Repo.inTree("rev-parse --verify -q 'HEAD^{commit}'") + ")"
 	if s.hostEnv() {
 		// The host .env stays where it is; a stale uploaded one is removed.
-		record := head + " && e=$(" + s.hostEnvSum() + ") && printf '%s %s %s' " + q(s.SpecHash()) + ` "$c" "$e" > ` + q(s.file(".nxgans-spec"))
+		record := s.private(head + " && e=$(" + s.hostEnvSum() + ") && printf '%s %s %s' " + q(s.SpecHash()) + ` "$c" "$e" > ` + q(s.file(".nxgans-spec")))
 		return []domain.Change{{
 			Resource: s.ID(),
 			Summary:  summary,
@@ -401,7 +411,7 @@ func (s ComposeStack) planRepo(ctx context.Context, t ports.Transport, state str
 			Commands: append(append(append(append([]string{"mkdir -p -m 0700 -- " + q(s.dir())}, s.grant()...), "rm -f -- "+q(s.file(".env"))), s.bring(state, true)...), record),
 		}}, nil
 	}
-	record := head + " && printf '%s %s' " + q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec"))
+	record := s.private(head + " && printf '%s %s' " + q(s.SpecHash()) + ` "$c" > ` + q(s.file(".nxgans-spec")))
 	return []domain.Change{{
 		Resource: s.ID(),
 		Summary:  summary,

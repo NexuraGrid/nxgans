@@ -233,16 +233,18 @@ hosts:
   `rootless Podman of ana needs /run/user/1000, which exists only while ana is logged in` otherwise.
 - **docker-compose** needs ana's Podman socket, not root's: `systemctl --user -M ana@ enable --now podman.socket`
   (Podman Desktop usually has it on). `podman-compose` needs no socket.
-- **Repo stacks**: ana must be able to read the repo's working tree (build contexts, configs). Give the repo
-  `owner: ana`, or keep it readable.
+- **Repo stacks**: ana must be able to read the repo's working tree (build contexts, configs), and the `.env`
+  next to its compose file when the stack has no `env`. Give the repo `owner: ana`, or keep them readable.
 - **Volumes**: host paths are mounted with ana's permissions; ana must be able to read (and write) them.
 - **Limits of rootless Podman** (not of nxgans): ports below 1024 need
   `sysctl net.ipv4.ip_unprivileged_port_start=80` (or similar); without lingering the containers stop when ana
   logs out; `restart: always` after a reboot needs ana's `systemctl --user enable podman-restart.service`.
 - Switching a host between rootful and rootless does not move its containers: stacks are re-applied (their
   spec includes the user) and containers are created again under the new Podman, while the old ones keep running
-  until you remove them (`sudo podman rm -f ...`, `sudo rm -rf /opt/nxgans/compose/<stack>` for the old stacks
-  once they are down).
+  in root's Podman until you remove them there: `sudo podman rm -f <container>`, and for a stack
+  `sudo podman compose -p <stack> -f /opt/nxgans/compose/<stack>/compose.yaml down`. Both Podmans use the same
+  stack directory, so do not delete it.
+- `podman_user: root` is refused: root's Podman is the default.
 
 ### Compose provider (Podman)
 

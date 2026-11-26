@@ -147,6 +147,9 @@ func LoadInventory(path string) ([]Host, error) {
 		if podmanUser != "" && !modules.ValidPodmanUser(podmanUser) {
 			return nil, fmt.Errorf("%s: host %s: invalid podman_user %q", path, h.Name, podmanUser)
 		}
+		if podmanUser == "root" {
+			return nil, fmt.Errorf("%s: host %s: podman_user: root is root's Podman, the default (remove podman_user)", path, h.Name)
+		}
 		defaultUser := "root"
 		if hostOS == OSWindows {
 			defaultUser = "Administrator"

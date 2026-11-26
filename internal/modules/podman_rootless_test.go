@@ -103,7 +103,7 @@ func TestComposeRootlessGivesTheUserItsFilesAndRunsComposeAsIt(t *testing.T) {
 
 	changes, err := s.Plan(context.Background(), fake)
 
-	want := []string{grantShop, inreShop + " up -d --remove-orphans", "printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec'"}
+	want := []string{grantShop, inreShop + " up -d --remove-orphans", "umask 077 && printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"}
 	if err != nil || !reflect.DeepEqual(commands(changes), want) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
@@ -173,8 +173,8 @@ func TestComposeRootlessRepoStackWithHostEnvGrantsItsDirectory(t *testing.T) {
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
-	record := "c=$(" + repoStackHead + ") && e=$(" + hostEnvSum + ") && printf '%s %s %s' '" + s.SpecHash() +
-		"' \"$c\" \"$e\" > '/opt/nxgans/compose/shop/.nxgans-spec'"
+	record := "umask 077 && c=$(" + repoStackHead + ") && e=$(" + hostEnvSum + ") && printf '%s %s %s' '" + s.SpecHash() +
+		"' \"$c\" \"$e\" > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"
 	want := []string{
 		"mkdir -p -m 0700 -- '/opt/nxgans/compose/shop'",
 		"chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop'",
@@ -184,5 +184,24 @@ func TestComposeRootlessRepoStackWithHostEnvGrantsItsDirectory(t *testing.T) {
 	}
 	if !reflect.DeepEqual(commands(changes), want) {
 		t.Fatalf("got %q", commands(changes))
+	}
+}
+
+// podman_user only applies to podman: on docker and nerdctl it changes no
+// command and no spec hash.
+func TestPodmanUserIsIgnoredByOtherRuntimes(t *testing.T) {
+	for rt, ls := range map[string]string{"docker": lsWeb, "nerdctl": lsWebNerdctl} {
+		a, b := shopWith(rt), shopWith(rt)
+		b.User = rootlessUser
+		if a.SpecHash() != b.SpecHash() {
+			t.Fatalf("%s: podman_user changed the spec hash", rt)
+		}
+		c, d := withRuntime(web, rt), withRuntime(web, rt)
+		d.User = rootlessUser
+		pc, _ := c.Plan(context.Background(), porttest.NewFake().On(ls, ports.Output{}))
+		pd, _ := d.Plan(context.Background(), porttest.NewFake().On(ls, ports.Output{}))
+		if len(pc) == 0 || !reflect.DeepEqual(commands(pc), commands(pd)) {
+			t.Fatalf("%s: got %v, want %v", rt, commands(pd), commands(pc))
+		}
 	}
 }

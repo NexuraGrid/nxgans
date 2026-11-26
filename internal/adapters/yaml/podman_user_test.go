@@ -73,3 +73,10 @@ func TestLoadStatePassesThePodmanUserToContainersAndStacks(t *testing.T) {
 		t.Fatalf("got %+v", res)
 	}
 }
+
+func TestLoadInventoryRejectsPodmanUserRoot(t *testing.T) {
+	_, err := nxyaml.LoadInventory(write(t, "hosts:\n  - {name: a, address: 10.0.0.1, container_runtime: podman, podman_user: root}\n"))
+	if err == nil || !strings.Contains(err.Error(), `host a: podman_user: root is root's Podman, the default (remove podman_user)`) {
+		t.Fatalf("err=%v", err)
+	}
+}
