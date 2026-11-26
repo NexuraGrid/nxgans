@@ -15,7 +15,7 @@
 repos:
   - path: /home/inre/Documentos/Containers/Services/nxgans
     url: git@github.com:NexuraGrid/nxgans.git
-    ref: v1.3.0
+    ref: v1.4.0
     owner: inre
     deploy_key: nxgans.deploy_key
 
