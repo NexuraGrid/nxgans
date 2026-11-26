@@ -39,6 +39,13 @@ hosts:
     container_runtime: podman
     compose_provider: docker-compose       # podman with docker-compose (default: auto)
 
+  - name: desk
+    address: 10.0.1.8
+    user: ana
+    become: true
+    container_runtime: podman
+    podman_user: ana                       # rootless: containers run under ana's Podman
+
   - name: win1
     address: 10.0.2.9
     os: windows
@@ -65,11 +72,12 @@ hosts:
 | `os` | | `defaults.os`, then `linux` | `linux` or `windows` ([Windows hosts](windows.md)). |
 | `container_runtime` | | `defaults.container_runtime`, then `docker` | `docker`, `podman` or `nerdctl` ([containers](state/containers.md)). |
 | `compose_provider` | | `defaults.compose_provider`, then `auto` | Podman hosts only: the tool `podman compose` runs, `auto`, `docker-compose` or `podman-compose` ([compose provider](state/containers.md#compose-provider-podman)). Set on a non-podman host it is an error; a value in `defaults` is ignored by docker and nerdctl hosts. |
+| `podman_user` | | `defaults.podman_user`, then none (rootful) | Podman hosts only: run the containers and compose stacks under this user's rootless Podman ([rootless Podman](state/containers.md#rootless-podman)). Needs root on the host (`user: root` or `become: true`). Set on a non-podman host it is an error; a value in `defaults` is ignored by docker and nerdctl hosts. |
 
 ## `defaults`
 
 Same fields as a host except `name`, `address` and `groups`: `user`, `port`, `key`, `known_hosts`,
-`become`, `vars`, `proxy_command`, `jump`, `os`, `container_runtime`.
+`become`, `vars`, `proxy_command`, `jump`, `os`, `container_runtime`, `compose_provider`, `podman_user`.
 
 ## `groups`
 
@@ -164,6 +172,9 @@ hosts:
 | `invalid group name "x" (letters, digits, _ and -)` | rename the group |
 | `os must be linux or windows, got "..."` | fix `os` |
 | `container_runtime must be docker, podman or nerdctl, got "containerd"` | containerd is used through `nerdctl` |
+| `podman_user only applies to container_runtime: podman` | remove it from that host, or set `container_runtime: podman` |
+| `podman_user needs root on the host to run podman as ana` | connect as `root` or set `become: true` |
+| `invalid podman_user "..."` | a Linux user name: lowercase letters, digits, `_` and `-` |
 | `set either proxy_command or jump, not both` | keep one |
 | `become is not supported on windows hosts` | set `become: false` on the Windows host and connect as an administrator |
 | `no hosts defined` | add at least one host |
