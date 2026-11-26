@@ -205,3 +205,61 @@ func TestPodmanUserIsIgnoredByOtherRuntimes(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeRootlessStoppedAndAbsentRunAsTheUser(t *testing.T) {
+	s := rootlessShop()
+	s.State = "stopped"
+	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).
+		On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).On(inreRunning, ports.Output{Stdout: "web\n"})
+	changes, err := s.Plan(context.Background(), fake)
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{inreShop + " stop"}) {
+		t.Fatalf("got %v err=%v", commands(changes), err)
+	}
+
+	s.State = "absent"
+	fake = podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).On(readShopSpec, ports.Output{Stdout: "x"})
+	changes, err = s.Plan(context.Background(), fake)
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{inreShop + " down --remove-orphans", "rm -rf -- " + shopDir}) {
+		t.Fatalf("got %v err=%v", commands(changes), err)
+	}
+}
+
+func TestContainerRootlessWithoutEnvGrantsNothing(t *testing.T) {
+	c := rootlessWeb()
+	c.Env = nil
+	changes, err := c.Plan(context.Background(), inreReady().On(lsWebInre, ports.Output{}))
+	run := inrePodman + " run -d --name 'web' --label 'nxgans.spec=" + c.SpecHash() + "' --restart 'unless-stopped' -p '127.0.0.1:8080:80' -v '/srv/web/html:/usr/share/nginx/html:ro' -- 'nginx:1.27'"
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{"rm -f -- '/etc/nxgans/containers/web.env'", run}) {
+		t.Fatalf("got %v err=%v", commands(changes), err)
+	}
+}
+
+func TestComposeRootlessRepoStackWithEnvGrantsItsEnvFile(t *testing.T) {
+	s := hostEnvStack
+	s.Runtime, s.User, s.Env = "podman", rootlessUser, map[string]string{"A": "b"}
+	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).
+		On(lsMain, ports.Output{Stdout: shaA + "\trefs/heads/main\n"}).On(readShopSpec, ports.Output{ExitCode: 3})
+
+	changes, err := s.Plan(context.Background(), fake)
+
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("got %v err=%v", commands(changes), err)
+	}
+	cmds := commands(changes)
+	if cmds[0] != "chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop' && chown -- 'inre:' '/opt/nxgans/compose/shop/.env'" ||
+		!strings.HasPrefix(cmds[len(cmds)-1], "umask 077 && ") {
+		t.Fatalf("got %q", cmds)
+	}
+}
+
+// Back to rootful, the stack is re-applied (the hash drops the user) and its
+// files are uploaded again: the upload replaces them with new root-owned files,
+// so the former podman user keeps nothing it could edit.
+func TestComposeBackToRootfulUploadsItsFilesAgain(t *testing.T) {
+	s := shopWith("podman")
+	fake := podmanReady(autoCLI, true).On(readShopSpec, ports.Output{Stdout: rootlessShop().SpecHash()})
+	changes, err := s.Plan(context.Background(), fake)
+	if err != nil || len(changes) != 1 || len(changes[0].Uploads) != 2 || strings.Contains(strings.Join(commands(changes), "\n"), "chown") {
+		t.Fatalf("got %+v err=%v", changes, err)
+	}
+}
