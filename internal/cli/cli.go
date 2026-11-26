@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -30,8 +31,8 @@ const (
 // Dialer opens a transport to a host.
 type Dialer = app.Dialer
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
-       nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
+       nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
@@ -86,10 +87,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	askSSHPass := fs.Bool("ask-ssh-pass", false, "prompt once for the SSH login password used for every host, for hosts without an installed key yet (or set NXGANS_SSH_PASS)")
 	askBecomePass := fs.Bool("ask-become-pass", false, "prompt once for the sudo password used by hosts with become (or set NXGANS_BECOME_PASS)")
 	verbose := fs.Bool("v", false, "print the commands of each change")
+	parallel := fs.Int("parallel", 1, "run up to `n` hosts at once; each host is printed whole when it finishes, then a summary in inventory order")
 	var secretFiles stringList
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
 	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 	if err := fs.Parse(rest); err != nil {
+		return ExitUsage
+	}
+	if *parallel < 1 {
+		fmt.Fprintln(stderr, "error: --parallel must be at least 1")
 		return ExitUsage
 	}
 	if cmd == "run" {
@@ -140,19 +146,41 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		mode, report = app.Apply, "apply"
 	}
 	code := ExitOK
-	app.Execute(ctx, mode, hosts, states, dial, app.Events{
-		HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
+	printHost := func(w io.Writer, r app.HostResult) {
+		if r.DialErr != nil {
+			fmt.Fprintf(w, "  ! connection failed: %v\n", r.DialErr)
+		} else {
+			printReport(w, r.Report, report, *verbose)
+		}
+		if r.Failed() {
+			code = ExitFailed
+		}
+	}
+	if *parallel == 1 {
+		app.Execute(ctx, mode, hosts, states, dial, app.Events{
+			HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
+			HostDone:  func(r app.HostResult) { printHost(stdout, r) },
+		})
+		return code
+	}
+	// Several hosts at once: each host is printed whole when it finishes
+	// (HostDone calls never overlap), then a summary in inventory order.
+	results := app.ExecuteParallel(ctx, mode, hosts, states, dial, app.Events{
 		HostDone: func(r app.HostResult) {
-			if r.DialErr != nil {
-				fmt.Fprintf(stdout, "  ! connection failed: %v\n", r.DialErr)
-			} else {
-				printReport(stdout, r.Report, report, *verbose)
-			}
-			if r.Failed() {
-				code = ExitFailed
-			}
+			var b bytes.Buffer
+			fmt.Fprintf(&b, "== %s (%s)\n", r.Host.Name, r.Host.Address)
+			printHost(&b, r)
+			stdout.Write(b.Bytes())
 		},
-	})
+	}, *parallel)
+	fmt.Fprintln(stdout, "== summary")
+	for _, r := range results {
+		if r.DialErr != nil {
+			fmt.Fprintf(stdout, "%s: connection failed\n", r.Host.Name)
+		} else {
+			fmt.Fprintln(stdout, reportSummary(r.Report, report))
+		}
+	}
 	return code
 }
 
@@ -389,16 +417,35 @@ func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
 			}
 		}
 	}
+	fmt.Fprintln(w, summaryLine(rep.Host, n, failed, cmd))
+}
+
+// reportSummary is the last line printReport prints for rep.
+func reportSummary(rep domain.HostReport, cmd string) string {
+	n, failed := 0, 0
+	for _, r := range rep.Resources {
+		if r.Err != nil {
+			failed++
+			if cmd == "apply" {
+				continue // its changes are not counted
+			}
+		}
+		n += len(r.Changes)
+	}
+	return summaryLine(rep.Host, n, failed, cmd)
+}
+
+func summaryLine(host string, n, failed int, cmd string) string {
 	verb := "pending"
 	if cmd == "apply" {
 		verb = "applied"
 	}
 	switch {
 	case n == 0 && failed == 0:
-		fmt.Fprintf(w, "%s: no changes\n", rep.Host)
+		return host + ": no changes"
 	case failed > 0:
-		fmt.Fprintf(w, "%s: %d change(s) %s, %d resource(s) failed\n", rep.Host, n, verb, failed)
+		return fmt.Sprintf("%s: %d change(s) %s, %d resource(s) failed", host, n, verb, failed)
 	default:
-		fmt.Fprintf(w, "%s: %d change(s) %s\n", rep.Host, n, verb)
+		return fmt.Sprintf("%s: %d change(s) %s", host, n, verb)
 	}
 }

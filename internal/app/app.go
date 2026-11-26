@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/secretsfile"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
@@ -181,33 +182,76 @@ type Events struct {
 // Execute plans or applies states[i] on hosts[i], one host after another. A
 // host that cannot be reached is reported and the run continues.
 func Execute(ctx context.Context, mode Mode, hosts []nxyaml.Host, states [][]ports.Resource, dial Dialer, ev Events) []HostResult {
-	results := make([]HostResult, 0, len(hosts))
-	for i, h := range hosts {
-		if ev.HostStart != nil {
-			ev.HostStart(h)
+	return ExecuteParallel(ctx, mode, hosts, states, dial, ev, 1)
+}
+
+// ExecuteParallel is Execute with up to n hosts running at once (n <= 1: one
+// after another). The events of one host fire in their order and never at the
+// same time as another event; the results keep the order of hosts.
+func ExecuteParallel(ctx context.Context, mode Mode, hosts []nxyaml.Host, states [][]ports.Resource, dial Dialer, ev Events, n int) []HostResult {
+	results := make([]HostResult, len(hosts))
+	if n <= 1 {
+		for i, h := range hosts {
+			results[i] = runHost(ctx, mode, h, states[i], dial, ev)
 		}
-		r := HostResult{Host: h}
-		t, err := dial(ctx, h)
-		if err != nil {
-			r.DialErr = err
-		} else {
-			var notify func(domain.ResourceReport)
-			if ev.Resource != nil {
-				notify = func(rr domain.ResourceReport) { ev.Resource(h, rr) }
-			}
-			if mode == Apply {
-				r.Report = engine.ApplyNotify(ctx, h.Name, t, states[i], notify)
-			} else {
-				r.Report = engine.PlanNotify(ctx, h.Name, t, states[i], notify)
-			}
-			t.Close()
-		}
-		results = append(results, r)
-		if ev.HostDone != nil {
-			ev.HostDone(r)
-		}
+		return results
 	}
+	ev = ev.serialized()
+	slots := make(chan struct{}, n)
+	var wg sync.WaitGroup
+	for i, h := range hosts {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			results[i] = runHost(ctx, mode, h, states[i], dial, ev)
+		}()
+	}
+	wg.Wait()
 	return results
+}
+
+// runHost plans or applies state on h and fires its events.
+func runHost(ctx context.Context, mode Mode, h nxyaml.Host, state []ports.Resource, dial Dialer, ev Events) HostResult {
+	if ev.HostStart != nil {
+		ev.HostStart(h)
+	}
+	r := HostResult{Host: h}
+	t, err := dial(ctx, h)
+	if err != nil {
+		r.DialErr = err
+	} else {
+		var notify func(domain.ResourceReport)
+		if ev.Resource != nil {
+			notify = func(rr domain.ResourceReport) { ev.Resource(h, rr) }
+		}
+		if mode == Apply {
+			r.Report = engine.ApplyNotify(ctx, h.Name, t, state, notify)
+		} else {
+			r.Report = engine.PlanNotify(ctx, h.Name, t, state, notify)
+		}
+		t.Close()
+	}
+	if ev.HostDone != nil {
+		ev.HostDone(r)
+	}
+	return r
+}
+
+// serialized wraps the callbacks of ev so no two of them run at once.
+func (ev Events) serialized() Events {
+	var mu sync.Mutex
+	out := Events{}
+	if f := ev.HostStart; f != nil {
+		out.HostStart = func(h nxyaml.Host) { mu.Lock(); defer mu.Unlock(); f(h) }
+	}
+	if f := ev.Resource; f != nil {
+		out.Resource = func(h nxyaml.Host, rr domain.ResourceReport) { mu.Lock(); defer mu.Unlock(); f(h, rr) }
+	}
+	if f := ev.HostDone; f != nil {
+		out.HostDone = func(r HostResult) { mu.Lock(); defer mu.Unlock(); f(r) }
+	}
+	return out
 }
 
 // ResolveAgeKey picks the age key: the flag, then NXGANS_AGE_KEY_FILE, then

@@ -52,6 +52,7 @@ go build -o nxgans ./cmd/nxgans
 | `--ask-ssh-pass` | Prompt once for an SSH login password used for every selected host (or set `NXGANS_SSH_PASS`). A fallback for servers without your key yet; the key is still tried first |
 | `--ask-become-pass` | Prompt once for the sudo password of hosts with `become: true` (or set `NXGANS_BECOME_PASS`). Checked once per host before anything runs |
 | `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
+| `--parallel <n>` | Run up to `n` hosts at once (default `1`). Each host is printed whole when it finishes, then a summary in inventory order |
 | `-v` | Print the shell commands of each change |
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.

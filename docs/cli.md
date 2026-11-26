@@ -48,6 +48,7 @@ on `plan` and `apply`.
 | `--group <name>` | run only against the hosts of this inventory group (cannot be combined with `--host`) |
 | `--ask-ssh-pass` | prompt once for an SSH login password used for every selected host; the key is still tried first ([password login](connection/password-login.md)) |
 | `--ask-become-pass` | prompt once for the sudo password of hosts with `become: true` ([sudo](connection/sudo.md)) |
+| `--parallel <n>` | run up to `n` hosts at once (default `1`: one after another, printed live). With `n` > 1 each host is printed whole when it finishes, in the order hosts finish, then `== summary` lists every host in inventory order. Passwords are still asked once, before any host runs |
 | `-v` | print the shell commands and uploads of each change |
 
 Examples:
@@ -64,6 +65,9 @@ nxgans apply -i inventory.yaml -s state.yaml --host web1 --ask-become-pass
 # Only a group, secrets layered (later wins)
 nxgans apply -i inventory.yaml -s state.yaml --group web \
   --secrets base.secrets.yaml.age --secrets prod.secrets.yaml.age
+
+# Many hosts, 10 at a time
+nxgans apply -i inventory.yaml -s state.yaml --parallel 10
 
 # A one-off action declared with manual: true (restart, rebuild...)
 nxgans run rebuild-shop -i inventory.yaml -s state.yaml --host web1
