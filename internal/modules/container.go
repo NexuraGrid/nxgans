@@ -47,11 +47,25 @@ type Container struct {
 	Env     map[string]string // container environment variables
 	Command []string          // optional command and arguments
 	Runtime string            // docker (default), podman or nerdctl
+	// User runs the container under this user's rootless Podman (podman
+	// only); empty is root's Podman.
+	User string
 }
 
 func (c Container) ID() string { return "container[" + c.Name + "]" }
 
 func (c Container) envFile() string { return path.Join(containerEnvDir, c.Name+".env") }
+
+// podmanUser is the rootless Podman user, or "" for root's runtime.
+func (c Container) podmanUser() string {
+	if runtimeCLI(c.Runtime) != RuntimePodman {
+		return ""
+	}
+	return c.User
+}
+
+// cli is the command that runs the container's runtime.
+func (c Container) cli() string { return runtimeCmd(c.Runtime, c.podmanUser()) }
 
 // SpecHash identifies the desired spec; any change to it recreates the container.
 func (c Container) SpecHash() string {
@@ -69,8 +83,11 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 	if err != nil {
 		return nil, err
 	}
+	if err := checkRootless(ctx, t, c.ID(), c.podmanUser()); err != nil {
+		return nil, err
+	}
 	// The name filter is a regular expression: escape dots so "a.b" cannot match "axb".
-	out, err := run(ctx, t, listContainer(c.Runtime, c.Name))
+	out, err := run(ctx, t, listContainer(c.Runtime, c.podmanUser(), c.Name))
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +95,7 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 	exists := line != ""
 	hash, status, _ := strings.Cut(line, "|")
 	status = containerState(c.Runtime, status)
-	cli := runtimeCLI(c.Runtime)
+	cli := c.cli()
 
 	rm := cli + " rm -f -- " + q(c.Name)
 	rmEnv := "rm -f -- " + q(c.envFile())
@@ -109,6 +126,9 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 	}
 	if len(c.Env) > 0 {
 		ch.Uploads = []domain.Upload{{Path: c.envFile(), Content: renderEnv(c.Env), Mode: 0o600}}
+		if g := grantRootless(c.podmanUser(), []string{path.Dir(containerEnvDir), containerEnvDir}, "", c.envFile()); g != "" {
+			ch.Commands = append(ch.Commands, g)
+		}
 	} else {
 		ch.Commands = append(ch.Commands, rmEnv)
 	}
@@ -118,7 +138,7 @@ func (c Container) Plan(ctx context.Context, t ports.Transport) ([]domain.Change
 
 // planStop stops a container that should exist without running.
 func (c Container) planStop(status string) []domain.Change {
-	cli := runtimeCLI(c.Runtime)
+	cli := c.cli()
 	stop := cli + " stop -- " + q(c.Name)
 	switch status {
 	case "running", "restarting":
@@ -131,7 +151,7 @@ func (c Container) planStop(status string) []domain.Change {
 
 // runCommand creates the container with verb "run -d" (started) or "create" (never started).
 func (c Container) runCommand(verb string) string {
-	cmd := runtimeCLI(c.Runtime) + " " + verb + " --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
+	cmd := c.cli() + " " + verb + " --name " + q(c.Name) + " --label " + q(specLabel+"="+c.SpecHash())
 	if c.Restart != "" {
 		cmd += " --restart " + q(c.Restart)
 	}
@@ -181,6 +201,9 @@ func validEnv(id string, env map[string]string) error {
 func (c Container) validate() (string, error) {
 	if !containerName.MatchString(c.Name) {
 		return "", fmt.Errorf("invalid container name %q", c.Name)
+	}
+	if c.User != "" && !ValidPodmanUser(c.User) {
+		return "", fmt.Errorf("%s: invalid podman user %q", c.ID(), c.User)
 	}
 	state, err := validRunState(c.State)
 	if err != nil || state == StateAbsent {

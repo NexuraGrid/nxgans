@@ -194,16 +194,57 @@ hosts:
 | Runtime | Containers | Compose stacks | Needs on the host | Limits |
 |---------|------------|----------------|-------------------|--------|
 | `docker` | `docker run` | `docker compose` | docker + compose plugin | none |
-| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose`, chosen with [`compose_provider`](#compose-provider-podman) | rootful only (see below); with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
+| `podman` | `podman run` | `podman compose` | podman + a provider: the docker-compose plugin (with `systemctl enable --now podman.socket`) or `podman-compose`, chosen with [`compose_provider`](#compose-provider-podman) | rootful by default, rootless with [`podman_user`](#rootless-podman); with `podman-compose`, `up --remove-orphans` does not remove services deleted from the file |
 | `nerdctl` | `nerdctl run` | `nerdctl compose` | nerdctl (`ctr` is not supported) | env values ending with whitespace are rejected (`--env-file` trims them); `compose up` output is hidden because nerdctl prints env values |
 
 - The runtime must already be installed (the `packages` section can do it: `docker.io`, `podman`...).
-- **Podman is rootful only.** nxgans writes its files under `/etc/nxgans` and `/opt/nxgans` and runs git with
+- **Podman is rootful by default.** nxgans writes its files under `/etc/nxgans` and `/opt/nxgans` and runs git with
   `runuser`, so it needs root: connect as `root` or set `become: true`. The containers then run under root's
   Podman (`sudo podman ps`), not under the SSH user's rootless Podman (`podman ps` as that user shows nothing).
-  Rootless Podman is not supported.
+  To run them under a user's Podman instead, set [`podman_user`](#rootless-podman).
 - Changing a host's runtime does not move its containers: the new runtime creates them again, and the old
   runtime's containers keep running until you remove them.
+
+### Rootless Podman
+
+With `podman_user`, a Podman host runs its containers and compose stacks under that user's rootless Podman: the
+same one `podman ps` as that user and Podman Desktop show. Only the podman commands change; nxgans itself still
+runs as root (files, packages, services, repos):
+
+```yaml
+hosts:
+  - name: desk
+    address: 10.0.1.8
+    user: ana
+    become: true                # runuser, which switches to ana, needs root
+    container_runtime: podman
+    compose_provider: docker-compose
+    podman_user: ana
+```
+
+- The podman commands run with `runuser -u ana`, with ana's `HOME` (where its images and containers live), its
+  runtime directory `/run/user/<uid>` (its Podman socket) and its session bus.
+- The paths stay the same. The directories stay root's: `/etc/nxgans`, `/etc/nxgans/containers`, `/opt/nxgans`
+  and `/opt/nxgans/compose` become traversable (`0711`) and the stack directory readable (`0755`); only the files
+  podman reads (`compose.yaml`, `.env`, `<container>.env`) belong to ana, still with mode `0600`. Ana can never
+  redirect a later write of nxgans to another file.
+- **ana must be logged in**, or have lingering on: rootless Podman needs `/run/user/<uid>`, which exists only
+  during a session. For a server, run `loginctl enable-linger ana` once; `plan` fails with
+  `rootless Podman of ana needs /run/user/1000, which exists only while ana is logged in` otherwise.
+- **docker-compose** needs ana's Podman socket, not root's: `systemctl --user -M ana@ enable --now podman.socket`
+  (Podman Desktop usually has it on). `podman-compose` needs no socket.
+- **Repo stacks**: ana must be able to read the repo's working tree (build contexts, configs), and the `.env`
+  next to its compose file when the stack has no `env`. Give the repo `owner: ana`, or keep them readable.
+- **Volumes**: host paths are mounted with ana's permissions; ana must be able to read (and write) them.
+- **Limits of rootless Podman** (not of nxgans): ports below 1024 need
+  `sysctl net.ipv4.ip_unprivileged_port_start=80` (or similar); without lingering the containers stop when ana
+  logs out; `restart: always` after a reboot needs ana's `systemctl --user enable podman-restart.service`.
+- Switching a host between rootful and rootless does not move its containers: stacks are re-applied (their
+  spec includes the user) and containers are created again under the new Podman, while the old ones keep running
+  in root's Podman until you remove them there: `sudo podman rm -f <container>`, and for a stack
+  `sudo podman compose -p <stack> -f /opt/nxgans/compose/<stack>/compose.yaml down`. Both Podmans use the same
+  stack directory, so do not delete it.
+- `podman_user: root` is refused: root's Podman is the default.
 
 ### Compose provider (Podman)
 
