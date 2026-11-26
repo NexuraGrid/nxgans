@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -67,18 +69,23 @@ type Data struct {
 type hostView struct {
 	Name             string
 	Address          string
-	Vars             map[string]any // every variable, plus the dotted ones as nested maps
+	Vars             hostVars // every variable, plus the dotted ones as nested maps
 	Groups           []string
 	OS               string
 	ContainerRuntime string
 }
 
+// hostVars holds the host variables a template sees: strings, and the
+// nested maps of the dotted names. A missing name read with index is "", as
+// it was when the variables were a map of strings.
+type hostVars map[string]any
+
 // viewVars returns vars with each dotted name (hola.como.si) also stored as
 // nested maps, so {{ .Host.Vars.hola.como.si }} reads it. The dotted name
 // stays too, for {{ index .Host.Vars "hola.como.si" }}. A plain value is
 // never replaced by a map: with db and db.host, .Host.Vars.db stays the value.
-func viewVars(vars map[string]string) map[string]any {
-	out := make(map[string]any, len(vars))
+func viewVars(vars map[string]string) hostVars {
+	out := make(hostVars, len(vars))
 	for k, v := range vars {
 		out[k] = v
 	}
@@ -98,13 +105,13 @@ func viewVars(vars map[string]string) map[string]any {
 		}
 		m := out
 		for _, p := range parts[:len(parts)-1] {
-			child, ok := m[p].(map[string]any)
+			child, ok := m[p].(hostVars)
 			if !ok {
 				if _, taken := m[p]; taken {
 					m = nil // a plain value is in the way
 					break
 				}
-				child = map[string]any{}
+				child = hostVars{}
 				m[p] = child
 			}
 			m = child
@@ -149,6 +156,79 @@ func Render(ctx context.Context, name string, src []byte, vars map[string]string
 	return buf.Bytes(), nil
 }
 
+// index is the builtin index, except that a name missing from the host
+// variables gives "" instead of no value, so {{ index .Host.Vars "x" }} and
+// eq (index .Host.Vars "x") "" keep working now that the variables are not
+// all strings.
+func index(item reflect.Value, indexes ...reflect.Value) (reflect.Value, error) {
+	item = indirect(item)
+	if !item.IsValid() {
+		return reflect.Value{}, errors.New("index of untyped nil")
+	}
+	for _, i := range indexes {
+		i = indirect(i)
+		if item.Kind() == reflect.Pointer && item.IsNil() {
+			return reflect.Value{}, errors.New("index of nil pointer")
+		}
+		item = reflect.Indirect(item)
+		switch item.Kind() {
+		case reflect.Array, reflect.Slice, reflect.String:
+			var x int64
+			switch {
+			case i.CanInt():
+				x = i.Int()
+			case i.CanUint() && i.Uint() <= math.MaxInt64:
+				x = int64(i.Uint())
+			case !i.IsValid():
+				return reflect.Value{}, errors.New("cannot index slice/array with nil")
+			default:
+				return reflect.Value{}, fmt.Errorf("cannot index slice/array with type %s", i.Type())
+			}
+			if x < 0 || x >= int64(item.Len()) {
+				return reflect.Value{}, fmt.Errorf("index out of range: %d", x)
+			}
+			item = item.Index(int(x))
+		case reflect.Map:
+			key := item.Type().Key()
+			if i.IsValid() && (i.CanInt() || i.CanUint()) && (reflect.Zero(key).CanInt() || reflect.Zero(key).CanUint()) {
+				i = i.Convert(key) // like the builtin, 1 indexes a map[int64]
+			}
+			if !i.IsValid() || !i.Type().AssignableTo(key) {
+				return reflect.Value{}, fmt.Errorf("value has type %v; should be %s", typeOf(i), key)
+			}
+			switch x := item.MapIndex(i); {
+			case x.IsValid():
+				item = indirect(x)
+			case item.Type() == reflect.TypeFor[hostVars]():
+				item = reflect.ValueOf("")
+			default:
+				item = reflect.Zero(item.Type().Elem())
+			}
+		default:
+			return reflect.Value{}, fmt.Errorf("can't index item of type %s", item.Type())
+		}
+	}
+	return item, nil
+}
+
+// indirect returns the value inside an interface, or no value for a nil one.
+func indirect(v reflect.Value) reflect.Value {
+	if v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return reflect.Value{}
+		}
+		return v.Elem()
+	}
+	return v
+}
+
+func typeOf(v reflect.Value) any {
+	if !v.IsValid() {
+		return "nil"
+	}
+	return v.Type()
+}
+
 // Check parses src without rendering it, so a syntax error is reported
 // before any host is known.
 func Check(name string, src []byte) error {
@@ -175,6 +255,7 @@ func parse(ctx context.Context, name string, src []byte, host Host, secrets port
 			}
 			return secret(host.Name + "." + p + "." + key)
 		},
+		"index": index,
 		"has": func(list []string, v string) bool {
 			for _, x := range list {
 				if x == v {

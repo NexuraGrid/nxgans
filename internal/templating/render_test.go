@@ -121,3 +121,24 @@ func TestRenderShorterDottedVarWinsWhateverTheOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderIndexOfMissingHostVarIsEmpty(t *testing.T) {
+	host := templating.Host{Vars: map[string]string{"db.host": "db1"}, Groups: []string{"web", "eu"}}
+	for src, want := range map[string]string{
+		`[{{ index .Host.Vars "optional" }}]`:                                 "[]",
+		`{{ if eq (index .Host.Vars "optional") "" }}empty{{ end }}`:          "empty",
+		`[{{ index .Host.Vars.db "nope" }}]`:                                  "[]",
+		`{{ index .Host.Vars.db "host" }} {{ index .Host.Vars "db" "host" }}`: "db1 db1",
+		`[{{ index .Vars "optional" }}] {{ index .Host.Groups 1 }}`:           "[] eu",
+	} {
+		out, err := templating.Render(context.Background(), "t", []byte(src), nil, host, nil)
+		if err != nil || string(out) != want {
+			t.Fatalf("%s: got %q err=%v, want %q", src, out, err, want)
+		}
+	}
+	for _, src := range []string{`{{ index .Host.Groups 5 }}`, `{{ index .Host.Vars.db.host "x" }}`} {
+		if _, err := templating.Render(context.Background(), "t", []byte(src), nil, host, nil); err == nil {
+			t.Fatalf("%s: want an error", src)
+		}
+	}
+}
