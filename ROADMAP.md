@@ -2,6 +2,17 @@
 
 Items deliberately left out of the first version (agentless MVP), roughly in suggested order.
 
+## Priority
+
+The next work, in this order (`odd/tasks/nxgans-priority-ops.md`):
+
+1. **CI**: run `go vet ./...` and `go test ./...` on every pull request and on `main`. Today no PR runs checks.
+2. **`--parallel` hosts and ssh-agent support**: with more than 5 or 10 hosts, applying one by one and without an
+   agent gets in the way.
+3. **`plan --detailed-exitcode`** (exit 2 when changes are pending): needed to run `plan` in pipelines and detect drift.
+4. **Timeout for `compose up`**: a healthcheck that never passes (`depends_on: condition: service_healthy`) leaves
+   `apply` waiting forever (any runtime).
+
 ## Done
 
 - **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), system-wide Flatpak apps (`manager: flatpak`), and AppImages checked by sha256 (`appimages`).
@@ -64,8 +75,6 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
     - After a failed `up`, the next `plan` says `update stack (compose file or env changed)` for a stack that was
       never created (the stack directory already exists from the upload, so `plan` takes it as an update).
     - A failed `compose up` is summarized by its first output line (`Network web_default Creating`), not by the error.
-    - `compose up` has no timeout: a healthcheck that never passes (`depends_on: condition: service_healthy`)
-      leaves `apply` waiting forever (any runtime).
 - **More `state` values** (beyond `stopped` for containers and compose, done): `packages: latest` (upgrade to the
   newest repository version on every apply), and keeping a `repos` clone without following `ref` (today: set `ref` to
   a commit or tag). Not chosen for now (2026-11-25).
@@ -89,8 +98,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Improvements to the current version
 
-- SSH: encrypted keys and ssh-agent support; `--parallel` hosts.
-- `plan --detailed-exitcode` (exit 2 when changes are pending) for CI.
+- SSH: encrypted keys (ssh-agent and `--parallel` are under "Priority").
 - Host groups and per-host variables in the inventory.
 - Exact group membership mode (remove every member not listed).
 - Integration test suite against a container with `sshd` in CI.
