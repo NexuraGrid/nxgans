@@ -168,6 +168,9 @@ func LoadInventory(path string) ([]Host, error) {
 		for k, v := range h.Vars { // host vars override defaults, groups and vars_file
 			out.Vars[k] = v
 		}
+		if err := checkVarPaths(out.Vars); err != nil {
+			return nil, fmt.Errorf("%s: host %s: %w", path, h.Name, err)
+		}
 		out.Groups = append([]string{}, h.Groups...)
 		route := [2]*string{d.ProxyCommand, d.Jump}
 		if h.ProxyCommand != nil || h.Jump != nil { // a host route replaces the default one
@@ -1092,9 +1095,9 @@ func relativeTo(base, p string) string {
 }
 
 // readVarsFile reads a host vars_file, relative to the inventory: a map of
-// string variables. Nested maps are flattened with _ (hola: {perro: x} is
-// hola_perro), so .Host.Vars stays a flat map of strings. An empty file has
-// no variables.
+// string variables. Nested maps are joined with dots (hola: {perro: x} is
+// hola.perro), which templates read as {{ .Host.Vars.hola.perro }}. An empty
+// file has no variables.
 func readVarsFile(inventory, file string) (map[string]string, error) {
 	data, err := os.ReadFile(relativeTo(inventory, file))
 	if err != nil {
@@ -1115,42 +1118,60 @@ func readVarsFile(inventory, file string) (map[string]string, error) {
 		return nil, fmt.Errorf("want a map of variables (key: value), got %s", nodeKind(root))
 	}
 	vars := map[string]string{}
-	lines := map[string]int{} // line where each flattened key was set
-	return vars, flattenVars(root, "", "", vars, lines)
+	lines := map[string]int{} // line where each key was set
+	return vars, flattenVars(root, "", vars, lines)
 }
 
 // flattenVars adds the scalars of the mapping m to vars, keyed by their path
-// joined with _. path is the same path joined with . for error messages.
-func flattenVars(m *yaml.Node, prefix, path string, vars map[string]string, lines map[string]int) error {
+// joined with dots.
+func flattenVars(m *yaml.Node, prefix string, vars map[string]string, lines map[string]int) error {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k, v := m.Content[i], resolveAlias(m.Content[i+1])
 		if k.Tag == "!!merge" {
 			return fmt.Errorf("line %d: merge keys (<<) are not supported; write the variables out", k.Line)
 		}
-		key, at := k.Value, k.Value
+		key := k.Value
 		if prefix != "" {
-			key, at = prefix+"_"+k.Value, path+"."+k.Value
+			key = prefix + "." + k.Value
 		}
 		switch v.Kind {
 		case yaml.MappingNode:
-			if err := flattenVars(v, key, at, vars, lines); err != nil {
+			if err := flattenVars(v, key, vars, lines); err != nil {
 				return err
 			}
 			continue
 		case yaml.SequenceNode:
-			return fmt.Errorf("line %d: %s is a list; use one string per key", k.Line, at)
+			return fmt.Errorf("line %d: %s is a list; use one string per key", k.Line, key)
 		}
 		if first, ok := lines[key]; ok {
-			if at == key {
-				return fmt.Errorf("line %d: %s is already set on line %d", k.Line, key, first)
-			}
-			return fmt.Errorf("line %d: %s becomes %s, which is already set on line %d", k.Line, at, key, first)
+			return fmt.Errorf("line %d: %s is already set on line %d", k.Line, key, first)
 		}
 		lines[key] = k.Line
 		if v.Tag == "!!null" {
 			vars[key] = ""
 		} else {
 			vars[key] = v.Value
+		}
+	}
+	return nil
+}
+
+// checkVarPaths rejects a variable that is both a value and the parent of
+// another one (db and db.host): {{ .Host.Vars.db.host }} could not be read.
+func checkVarPaths(vars map[string]string) error {
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // report the same error on every run
+	for _, k := range keys {
+		for i := range k {
+			if k[i] != '.' {
+				continue
+			}
+			if _, ok := vars[k[:i]]; ok {
+				return fmt.Errorf("variable %s has a value and also %s (a variable cannot be a value and a group of values; rename one)", k[:i], k)
+			}
 		}
 	}
 	return nil

@@ -1319,8 +1319,8 @@ the next `apply`. When the values are really shared by many hosts that are not r
 
 ### Case 5: group related values with nested maps
 
-When a host has many values, nest them by topic. nxgans flattens each nested key with `_`, so the template
-reads one plain variable:
+When a host has many values, nest them by topic, and read them in the template with the same path, one
+`.` per level:
 
 ```yaml
 # host_vars/web1.yaml
@@ -1337,29 +1337,39 @@ mail:
 
 | In the file | Variable | In a template |
 |-------------|----------|---------------|
-| `db:` / `host:` | `db_host` | `{{ .Host.Vars.db_host }}` |
-| `db:` / `port:` | `db_port` | `{{ .Host.Vars.db_port }}` |
-| `mail:` / `smtp:` / `host:` | `mail_smtp_host` | `{{ .Host.Vars.mail_smtp_host }}` |
+| `db:` / `host:` | `db.host` | `{{ .Host.Vars.db.host }}` |
+| `db:` / `port:` | `db.port` | `{{ .Host.Vars.db.port }}` |
+| `mail:` / `smtp:` / `host:` | `mail.smtp.host` | `{{ .Host.Vars.mail.smtp.host }}` |
 
 ```yaml
 # state.yaml
 containers:
   - name: shop-api
     env:
-      DB_HOST: "{{ .Host.Vars.db_host }}"
-      DB_PORT: "{{ .Host.Vars.db_port }}"
-      SMTP_HOST: "{{ .Host.Vars.mail_smtp_host }}"
+      DB_HOST: "{{ .Host.Vars.db.host }}"
+      DB_PORT: "{{ .Host.Vars.db.port }}"
+      SMTP_HOST: "{{ .Host.Vars.mail.smtp.host }}"
 ```
 
-- The flattened name is what counts for precedence: an inline `vars: {db_host: db2.internal}` overrides
-  `db: {host: ...}` from the file, and a group or `defaults.vars` value named `db_host` is overridden by it.
-- `{{ .Host.Vars.db.host }}` does not work: `.Host.Vars` is always one level of text values.
-- Any depth works, and the names keep their case: `Hola: {Como: {estas: {si: x}}}` is
-  `{{ .Host.Vars.Hola_Como_estas_si }}`, and `hola_como_estas_si` is a different, missing variable. Lowercase
-  keys avoid that surprise.
-- Writing the same variable twice in one file is an error, also when one is nested: `db_host: x` and
-  `db: {host: y}` both are `db_host`.
-- Lists are not accepted (`hosts: [a, b]`): use one key per value, or one string such as `hosts: "a,b"`.
+- **Any depth works**, and the names keep their case:
+
+  ```yaml
+  hola:
+    como:
+      estas:
+        si: "Aqui hay un valor"
+  ```
+
+  is `{{ .Host.Vars.hola.como.estas.si }}`. With `Hola:` in the file it is `.Host.Vars.Hola...`, and
+  `.Host.Vars.hola...` is a different, missing variable: lowercase keys avoid that surprise.
+- **The dotted name is the variable**: the file above sets `db.host`, and that name is what counts for
+  precedence. An inline `vars: {db.host: db2.internal}` overrides it for one host; a group or `defaults.vars`
+  value named `db.host` is overridden by the file. `{{ index .Host.Vars "db.host" }}` reads it too.
+- **The same variable twice is an error**, also when one is nested: `db.host: x` and `db: {host: y}` are both
+  `db.host`.
+- **A variable is a value or a group of values, not both**: `db: x` (from any level) together with
+  `db: {host: y}` is an error that names both.
+- **Lists are not accepted** (`hosts: [a, b]`): use one key per value, or one string such as `hosts: "a,b"`.
 
 ### Case 6: secrets stay out of host_vars
 
@@ -1395,7 +1405,11 @@ error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: open host_vars/
 ```
 
 ```
-error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: line 3: db.host becomes db_host, which is already set on line 1
+error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: line 3: db.host is already set on line 1
+```
+
+```
+error: inventory.yaml: host web1: variable db has a value and also db.host (a variable cannot be a value and a group of values; rename one)
 ```
 
 | Message | Means | Fix |
@@ -1403,7 +1417,9 @@ error: inventory.yaml: host web1: vars_file host_vars/web1.yaml: line 3: db.host
 | `no such file or directory` | wrong path, or it was taken as relative to the current folder | make it relative to the inventory file |
 | `want a map of variables (key: value), got a list` | the file is a list (`- value`) | write `key: value` lines |
 | `line 2: domains is a list; use one string per key` | a value is a list (`domains: [a, b]`) | one string per key, for example `domains: "a,b"` |
-| `db.host becomes db_host, which is already set on line 1` | the same variable is written twice, once nested | keep only one of them |
+| `db.host is already set on line 1` | the same variable is written twice, maybe once nested (`db.host:` and `db:` / `host:`) | keep only one of them |
+| `variable db has a value and also db.host` | `db` is a value somewhere (a group, `defaults`, inline) and a map in the file | rename one of them |
+| `can't evaluate field como in type interface {}` (from `plan`, in a template) | the path goes through a value: `hola` is text, not a map | check the levels in the file, or the path in the template |
 | `merge keys (<<) are not supported` | the file uses YAML anchors to copy a map | write the variables out |
 | `map has no entry for key "api_tag"` (from `plan`, in the state) | that host has no such variable anywhere | add it to the host's vars_file, a group or `defaults.vars` |
 
