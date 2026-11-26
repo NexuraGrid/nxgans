@@ -15,7 +15,7 @@ Objective: planned work at the top of `ROADMAP.md` ("Priority"), not started. Or
 
 ## Tasks
 
-- [ ] T1 (S1, S1a) CI workflow: vet and tests on PRs and `main` (Risk: item 5, CI)
+- [x] T1 (S1, S1a) CI workflow: vet and tests on PRs and `main` (Risk: item 5, CI) — inline — branch `ci/go-checks`
 - [ ] T2 (S2, S2a, S2b) `--parallel` hosts, then ssh-agent; starts with one product question (default value of `--parallel`, output order) (Risk: item 4, concurrency)
 - [ ] T3 (S3, S3a) `plan --detailed-exitcode`
 - [ ] T4 (S4) timeout for `compose up`; starts with one product question (default value, configurable per stack)
@@ -25,3 +25,4 @@ Objective: planned work at the top of `ROADMAP.md` ("Priority"), not started. Or
 - L1 (2026-11-25, user): "Ok por favor, anotame en el ODD como prioridad mayor esto: 1. CI. Hoy ningún PR corre checks. Mergeaste el #85 confiando solo en tests locales. Es lo más barato y lo más importante. 2. --parallel y ssh-agent. Con más de 5 o 10 hosts, aplicar uno por uno y sin agente se vuelve molesto. 3. plan --detailed-exitcode. Es lo que permite usarlo en pipelines y detectar drift automáticamente. 4. Timeout en compose up. Un healthcheck que nunca pasa deja apply colgado para siempre. Eso es un riesgo en producción. creo que es hora de encarar esos ya que son de mucha mucha utilidad asi que ponlos como prioridad"
 - L2 (2026-11-25): Checked before writing: no `.github/` directory; no `parallel`, `SSH_AUTH_SOCK`, `ssh-agent` or `detailed-exitcode` in the Go code; no timeout in `internal/modules/compose.go`. The four items moved from ROADMAP "Next" and "Improvements to the current version" to a new "Priority" section at the top.
 - L3: Next step: T1 (CI).
+- L4 (2026-11-26, user): "Si por favor" (merge #86 and start T1). #86 merged (main e0f1478). T1: `.github/workflows/ci.yml` (pull_request, push to main; read-only token; Go from `go.mod`; `actions/checkout@v7`, `actions/setup-go@v7`, latest releases checked with `gh api`; 15 min timeout). No RED test applies (workflow file); local `go vet ./...` and `go test ./...` pass; tests that need `pwsh` or root skip themselves. Proof: the workflow run on its own PR.

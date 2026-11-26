@@ -6,7 +6,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 The next work, in this order (`odd/tasks/nxgans-priority-ops.md`):
 
-1. **CI**: run `go vet ./...` and `go test ./...` on every pull request and on `main`. Today no PR runs checks.
+1. **CI**: done. `.github/workflows/ci.yml` runs `go vet ./...` and `go test ./...` on every pull request and on pushes to `main`.
 2. **`--parallel` hosts and ssh-agent support**: with more than 5 or 10 hosts, applying one by one and without an
    agent gets in the way.
 3. **`plan --detailed-exitcode`** (exit 2 when changes are pending): needed to run `plan` in pipelines and detect drift.
