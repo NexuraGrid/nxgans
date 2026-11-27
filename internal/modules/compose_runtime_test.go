@@ -29,7 +29,7 @@ func shopWith(r string) modules.ComposeStack {
 func TestComposePodmanUsesPodmanCompose(t *testing.T) {
 	s := shopWith("podman")
 	changes, err := s.Plan(context.Background(), podmanReady(autoCLI, true).On(readShopSpec, ports.Output{ExitCode: 3}))
-	if err != nil || len(changes) != 1 || changes[0].Commands[0] != shopPodman+" up -d --remove-orphans" {
+	if err != nil || len(changes) != 1 || changes[0].Commands[0] != up10(shopPodman+" up -d --remove-orphans") {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 }
@@ -42,7 +42,7 @@ func TestComposePodmanListsRunningServicesByLabel(t *testing.T) {
 
 	changes, err := s.Plan(context.Background(), fake)
 
-	if err != nil || !reflect.DeepEqual(commands(changes), []string{shopPodman + " up -d --remove-orphans"}) || !strings.Contains(changes[0].Summary, "db") {
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{up10(shopPodman + " up -d --remove-orphans")}) || !strings.Contains(changes[0].Summary, "db") {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
 }
@@ -50,7 +50,7 @@ func TestComposePodmanListsRunningServicesByLabel(t *testing.T) {
 func TestComposeNerdctlHidesUpOutput(t *testing.T) {
 	s := shopWith("nerdctl")
 	changes, err := s.Plan(context.Background(), porttest.NewFake().On(readShopSpec, ports.Output{ExitCode: 3}))
-	if err != nil || len(changes) != 1 || changes[0].Commands[0] != nerdctlUp {
+	if err != nil || len(changes) != 1 || changes[0].Commands[0] != up10(nerdctlUp) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 }
@@ -63,7 +63,7 @@ func TestComposeNerdctlStoppedServiceIsStarted(t *testing.T) {
 
 	changes, _ := s.Plan(context.Background(), fake)
 
-	if !reflect.DeepEqual(commands(changes), []string{nerdctlUp}) {
+	if !reflect.DeepEqual(commands(changes), []string{up10(nerdctlUp)}) {
 		t.Fatalf("got %v", commands(changes))
 	}
 }

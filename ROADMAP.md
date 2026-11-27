@@ -10,7 +10,7 @@ The next work, in this order (`odd/tasks/nxgans-priority-ops.md`):
 2. **`--parallel` hosts and ssh-agent support** (done: `--parallel` and keys from ssh-agent via `SSH_AUTH_SOCK`): with more than 5 or 10 hosts, applying one by one and without an
    agent gets in the way.
 3. **`plan --detailed-exitcode`** (done: 0 no changes, 2 changes pending, 1 any error): needed to run `plan` in pipelines and detect drift.
-4. **Timeout for `compose up`**: a healthcheck that never passes (`depends_on: condition: service_healthy`) leaves
+4. **Timeout for `compose up`** (done: 10 minutes by default, `timeout:` per stack): a healthcheck that never passes (`depends_on: condition: service_healthy`) leaves
    `apply` waiting forever (any runtime).
 
 ## Done

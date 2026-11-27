@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -335,6 +336,9 @@ type stateFile struct {
 		File  string            `yaml:"file"` // relative to the state file, or to repo when set
 		Repo  string            `yaml:"repo"` // path of a repos entry the stack runs from
 		Env   map[string]string `yaml:"env"`
+		// Timeout bounds "compose up" (a duration like 45m); empty is the
+		// module default.
+		Timeout string `yaml:"timeout"`
 	} `yaml:"compose"`
 	// origins names, per section (its yaml name), the state file that holds
 	// each entry, in entry order (see decodeState); projectSecret takes the
@@ -535,6 +539,16 @@ func loadState(path string, secrets ports.Secrets, host templating.Host, render 
 	}
 	for _, s := range f.Compose {
 		stack := modules.ComposeStack{Name: s.Name, State: s.State, Env: s.Env, Runtime: host.ContainerRuntime, Provider: host.ComposeProvider, User: host.PodmanUser}
+		if s.Timeout != "" {
+			d, err := time.ParseDuration(s.Timeout)
+			switch {
+			case err != nil:
+				return nil, fmt.Errorf("%s: compose stack %q: timeout %q is not a duration (like 45m or 1h)", path, s.Name, s.Timeout)
+			case d <= 0:
+				return nil, fmt.Errorf("%s: compose stack %q: timeout must be more than 0", path, s.Name)
+			}
+			stack.Timeout = d
+		}
 		if s.Repo != "" {
 			repo, ok := repoByPath[s.Repo]
 			switch {
