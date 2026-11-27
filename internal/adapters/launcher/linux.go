@@ -41,6 +41,9 @@ const StopMargin = 2 * time.Minute
 // unit exists.
 const launchWindow = 120
 
+// idGlob matches a job ID (jobdir.NewID) as a shell pattern.
+const idGlob = "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]"
+
 // Paths the probe looks at; tests point them elsewhere.
 var (
 	systemdMarker   = "/run/systemd/system" // exists when systemd is the init system
@@ -69,16 +72,13 @@ func Unit(id string) string { return "nxgans-job-" + id + ".service" }
 // jobs: systemd as init, flock for the jobs lock, the key's directory in RAM
 // and, for a rootless job, linger for the user. root says how nxgans runs
 // there: as root (user root or become; t then runs as root) or as the SSH
-// user.
+// user. A user with uid 0 always gets a root job.
 func Probe(ctx context.Context, t ports.Transport, host string, root bool) (Target, error) {
-	keyBase := rootKeyBase
-	if !root {
-		keyBase = userRuntimeBase + `/$(id -u)`
-	}
 	script := "[ -d " + q(systemdMarker) + " ] && command -v systemd-run >/dev/null && command -v systemctl >/dev/null || { echo refuse=systemd; exit 0; }\n" +
 		"command -v flock >/dev/null || { echo refuse=flock; exit 0; }\n" +
 		"printf 'user=%s\\nuid=%s\\nhome=%s\\n' \"$(id -un)\" \"$(id -u)\" \"$HOME\"\n" +
-		"printf 'keyfs=%s\\n' \"$(stat -f -c %T -- \"" + keyBase + "\" 2>/dev/null)\"\n"
+		"printf 'rootfs=%s\\n' \"$(stat -f -c %T -- " + q(rootKeyBase) + " 2>/dev/null)\"\n" +
+		"printf 'userfs=%s\\n' \"$(stat -f -c %T -- \"" + userRuntimeBase + "/$(id -u)\" 2>/dev/null)\"\n"
 	if !root {
 		script += "printf 'linger=%s\\n' \"$(loginctl show-user -p Linger --value -- \"$(id -un)\" 2>/dev/null)\"\n"
 	}
@@ -101,14 +101,18 @@ func Probe(ctx context.Context, t ports.Transport, host string, root bool) (Targ
 	case "flock":
 		return Target{}, refused("service mode is not supported on %s: no flock (util-linux)", host)
 	}
-	tg := Target{Host: host, Root: root, User: v["user"], UID: v["uid"], Home: v["home"]}
+	tg := Target{Host: host, User: v["user"], UID: v["uid"], Home: v["home"]}
 	if _, err := strconv.Atoi(tg.UID); err != nil || tg.User == "" {
 		return Target{}, fmt.Errorf("%s: check service mode: unexpected answer %q", host, out.Stdout)
 	}
-	if root && tg.UID != "0" {
+	// Whoever logs in as root runs root jobs: the runner, as root, looks for
+	// the key under /run.
+	tg.Root = tg.UID == "0"
+	if root && !tg.Root {
 		return Target{}, fmt.Errorf("%s: a root job needs nxgans to run as root there (user root or become), it runs as %s", host, tg.User)
 	}
-	if !root {
+	keyBase, keyFS := rootKeyBase, v["rootfs"]
+	if !tg.Root {
 		if !strings.HasPrefix(tg.Home, "/") {
 			return Target{}, fmt.Errorf("%s: check service mode: %s has no home directory", host, tg.User)
 		}
@@ -116,9 +120,9 @@ func Probe(ctx context.Context, t ports.Transport, host string, root bool) (Targ
 		if v["linger"] != "yes" {
 			return Target{}, refused(`service mode needs linger for %s on %s: ask an administrator to run "loginctl enable-linger %s"`, tg.User, host, tg.User)
 		}
-		keyBase = tg.RuntimeDir
+		keyBase, keyFS = tg.RuntimeDir, v["userfs"]
 	}
-	if !slices.Contains(ramFS, v["keyfs"]) {
+	if !slices.Contains(ramFS, keyFS) {
 		return Target{}, refused("service mode is not supported on %s: %s is not in RAM (tmpfs), where the job key must be", host, keyBase)
 	}
 	return tg, nil
@@ -179,8 +183,10 @@ func Launch(ctx context.Context, t ports.Transport, tg Target, runner string, b 
 	if err := run(ctx, t, "write the job key", "umask 077\nmkdir -p -m 0700 -- "+q(path.Dir(keyPath))+"\nset -C\ncat > "+q(keyPath)+"\n", []byte(key)); err != nil {
 		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
 	}
-	if err := run(ctx, t, "start the job", systemdRun(tg, job, runner, b.Timeout), nil); err != nil {
-		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
+	// Started under the lock's guard, and only while this job still holds
+	// it: a launch slower than the launch window may have lost it.
+	if err := jobdir.Holding(ctx, t, root, id, systemdRun(tg, job, runner, b.Timeout)); err != nil {
+		return Job{}, fmt.Errorf("%s: start the job: %w", tg.Host, err)
 	}
 	launched = true
 	return job, nil
@@ -205,14 +211,15 @@ func systemdRun(tg Target, job Job, runner string, timeout time.Duration) string
 	return userEnv(tg) + strings.Join(args, " ") + "\n"
 }
 
-// alive is the lock's shell condition (see jobdir.Acquire): the unit of the
-// holder is running, or the holder took the lock moments ago and has not
-// started yet.
+// alive is the lock's shell condition (see jobdir.Acquire): the holder is
+// a job ID and its unit is running, or it took the lock moments ago and has
+// not started yet. A lock from the future (the clock stepped back) is stale.
 func alive(tg Target) string {
-	return "{ " + userEnv(tg) + "case $(systemctl " + userFlag(tg) + "show -p ActiveState --value -- \"nxgans-job-$holder.service\" 2>/dev/null) in " +
+	return "case $holder in " + idGlob + ") ;; *) false ;; esac && " +
+		"{ { " + userEnv(tg) + "case $(systemctl " + userFlag(tg) + "show -p ActiveState --value -- \"nxgans-job-$holder.service\" 2>/dev/null) in " +
 		"active|activating|deactivating|reloading) true ;; *) false ;; esac; } || " +
 		"{ [ ! -e " + q(tg.JobsRoot()) + "/\"$holder\"/" + jobdir.StatusFile + " ] && " +
-		"taken=$(stat -c %Y -- \"$lock\") && [ $(( $(date +%s) - taken )) -lt " + strconv.Itoa(launchWindow) + " ]; }"
+		"taken=$(stat -c %Y -- \"$lock\") && age=$(( $(date +%s) - taken )) && [ \"$age\" -ge 0 ] && [ \"$age\" -lt " + strconv.Itoa(launchWindow) + " ]; }; }"
 }
 
 // rollback deletes what Launch wrote for job and releases its lock, unless
