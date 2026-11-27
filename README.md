@@ -10,7 +10,7 @@ Current scope: system packages (apt, dnf, yum), OS users, groups, file ownership
 The complete documentation lives in [`docs/`](docs/README.md): how it works, a step-by-step setup guide,
 one page per connection case ([direct](docs/connection/direct.md),
 [Cloudflare Access / cloudflared](docs/connection/cloudflared.md), [bastion](docs/connection/bastion.md),
-[password bootstrap](docs/connection/password-login.md), [sudo](docs/connection/sudo.md)), the CLI,
+[password bootstrap](docs/connection/password-login.md), [keys with a passphrase](docs/connection/ssh-agent.md), [sudo](docs/connection/sudo.md)), the CLI,
 inventory and state references, templating, secrets, Windows, the terminal UI, security, architecture,
 troubleshooting and a [cookbook of complete examples](docs/examples.md).
 
