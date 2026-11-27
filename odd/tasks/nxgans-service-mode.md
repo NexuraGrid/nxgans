@@ -5,7 +5,7 @@ Objective: an opt-in way to run `apply` as a job that the target finishes on its
 ## Specs
 
 - S1: "no para todo se haran servicios solo cuando usuario quiera osea podran seguir funcionando las cosas como ahor con el plan y el apply y esperar pero los servicios son el futuro y la otra base a cubrir" — service mode is opt-in.
-  - S1a (assumption): one new flag, `nxgans apply --detach`. Without it `plan`, `apply`, `run`, `tui` and `adopt` behave, print and exit exactly as today (byte-identical output, same exit codes).
+  - S1a (L12, user chose "--detach (Recommended)"): one new flag, `nxgans apply --detach` (with `--timeout` and `--runner-binary`). Without it `plan`, `apply`, `run`, `tui` and `adopt` behave, print and exit exactly as today (byte-identical output, same exit codes).
   - S1b (assumption): `--detach` is only for `apply`; with `plan`, `run` or `tui` it is a usage error (exit 2). It combines with `-i`, `-s`, `--secrets`, `--age-key`, `--host`, `--group`, `--ask-become-pass`, `--ask-ssh-pass` and `--parallel` (which then only limits how many hosts are launched at once).
   - S1c (assumption): `apply --detach` runs the same preflight as `apply` (load, render, connect, become check), launches one job per selected host, prints one line per host with the job ID and how to follow it, and exits: `0` every host launched, `1` any host could not be launched (the others still are), `2` usage or file error.
 - S2: "que si pasa algo como se me apaga mi pc aquel siga con su configuracion y demas esto es por si se pierde la conexion ssh  que pasa mucho o si se me va la luz a mi el oro no se dañe o pare por eso si no que peuda seguir haciendo todo sin problemas hasta que termine" — once launched, the job runs to the end on the target whatever happens to the SSH session or the operator's PC.
@@ -13,11 +13,15 @@ Objective: an opt-in way to run `apply` as a job that the target finishes on its
   - S2b: "tiene que ser root? lo digo porque acuerdate que hay usuarios pues e acuerdas lo de podman como ejemplo o otras cosas que hicimos que esta el dueno del pc el cual es el que tiene el usuario" — Linux rootless (spike: lab L, P): a host without root (`become: false`, a non-root `user`) runs the job as a transient user unit, `systemd-run --user --collect …`, only when that user has linger (`loginctl show-user <user> -p Linger` is `yes`). Without linger the job would be killed about 10 s after the last session ends, so nxgans refuses before touching anything: `service mode needs linger for <user> on <host>: ask an administrator to run "loginctl enable-linger <user>"`. nxgans never enables linger itself. A rootless job can only manage what that user can manage; resources that need root fail inside the job exactly as they fail in `apply` today.
   - S2c (spike: Windows W1): Windows hosts (`os: windows`, already managed over OpenSSH with PowerShell): the job is a one-shot Scheduled Task `nxgans-job-<id>` running as SYSTEM, with an execution time limit equal to the timeout, started once and unregistered when the job ends. The SSH user must be an administrator; otherwise nxgans refuses before touching anything.
   - S2d (spike: lab N): there is no fallback to `nohup`, `setsid`, `screen`, `tmux` or `&` (they die on hosts with `KillUserProcesses=yes`). A host without systemd (Alpine/OpenRC, BusyBox) or without the Task Scheduler is refused before touching anything: `service mode is not supported on <host>: no systemd`. `apply` without `--detach` still works there.
-  - S2e (assumption): a job has a timeout, default `2h`, set with `apply --detach --timeout <duration>` (`45m`, `3h`; zero or negative is a usage error). When it runs out, systemd or the Task Scheduler stops the job and its status is `timeout`.
+  - S2e (L12, user chose "2 horas (Recommended)"): a job has a timeout, default `2h`, set with `apply --detach --timeout <duration>` (`45m`, `3h`; zero or negative is a usage error). When it runs out, systemd or the Task Scheduler stops the job and its status is `timeout`.
 - S3 (assumption, design from the spike): the job is run on the target by the same nxgans binary, so resource logic is not duplicated.
   - S3a: a new local transport adapter implements `ports.Transport` (`Run`, `RunInput`, `Close`) by running commands on the machine itself (`sh -c` on Linux, PowerShell on Windows). The engine (`engine.ApplyNotify`) runs unchanged on top of it.
   - S3b: a hidden subcommand, `nxgans runner <job-dir>`, used only by the launcher, decrypts the bundle, runs the job, writes its status and fires its hooks. It is not documented as a user command.
-  - S3c: the operator's nxgans uploads a runner binary of the same version for the target's OS and architecture (`uname -sm`, or `$env:PROCESSOR_ARCHITECTURE`) to `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/…` rootless, `C:\ProgramData\nxgans\bin\<version>\nxgans.exe`), checked by SHA-256 and reused while it matches. The binary is the operator's own when OS and architecture match; otherwise it is downloaded from the installer site for the same version, or taken from `--runner-binary <file>` when the operator is offline. Only one version is kept; older ones are removed at launch.
+  - S3c (L12, user chose "Tu PC lo sube (Recommended)"): the operator's PC uploads, over the same SSH connection, a runner binary of its own version for the target's OS and architecture (`uname -sm`, or `$env:PROCESSOR_ARCHITECTURE`) to `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/…` rootless, `C:\ProgramData\nxgans\bin\<version>\nxgans.exe`), checked by SHA-256 and reused while it matches. The target never needs internet for this. Which binary:
+    - the operator's own, when OS and architecture match;
+    - otherwise the operator's PC downloads `/bin/<os>-<arch>/nxgans[.exe]` from the installer site and uploads it, only when the site's `/version` equals the operator's version (the site publishes only the latest version, `deploy/installer/README.md`);
+    - `--runner-binary <file>` overrides both (offline, or a different version), and is checked by running it with `-V` on the target before use.
+    - When none applies the host is refused before anything is written: `<host>: no nxgans <version> binary for linux/arm64: pass --runner-binary`. Only one version is kept on the target; older ones are removed at launch.
   - S3d: the bundle holds what `apply` would apply to that host and nothing else: the resolved resources and the rendered file contents, with secrets.
 - S4: "Si que soporte lo de los secretos pero no podemos hacer algo apra que cuendo se esen enviando se envien hasheados o algo y que cuando lleguen se deshashene" — secrets are supported in service mode and never sit in clear text on the target's disk. (A hash cannot be reversed, so this is done with encryption; the transfer itself is already encrypted by SSH, the risk is the copy at rest.)
   - S4a (assumption): the bundle is encrypted with age (the `agecrypt` adapter) to an ephemeral key created for that job only. The encrypted bundle may be written to disk.
@@ -38,16 +42,42 @@ Objective: an opt-in way to run `apply` as a job that the target finishes on its
   - S7a (assumption): `nxgans jobs list|status|wait|logs -i <inventory> [--host <name> | --group <name>] [<job-id>]` connects to the selected hosts like `plan` does, using the same connection, become and password flags, and reads the job directories. Without a job ID it uses the host's latest job.
   - S7b: `list` prints the host's jobs, newest first (ID, state, started, finished). `status` prints one job's state and counts. `logs` prints its log. `wait` reconnects until the job leaves `running`, surviving its own SSH drops (it retries with backoff), then prints the status.
   - S7c: exit codes like `apply`: `0` succeeded, `1` failed, timeout, interrupted or unreachable host, `2` usage error or unknown job ID.
-  - S7d (assumption): `nxgans jobs cancel` stops a running job (it stops the unit or the task; the runner still cleans up and reports `failed` with `cancelled`). A service that cannot be stopped is a way to block things (S6).
+  - S7d (L12, user chose "Sí, incluirlo (Recommended)"): `nxgans jobs cancel` stops a running job (it stops the unit or the task; the runner still cleans up, reports `failed` with `cancelled`, and fires the `failure` hooks). A service that cannot be stopped is a way to block things (S6).
 - S8: "Push (hooks): el servidor dispara un webhook o una notificación a ntfy o Slack al terminar o fallar. Te llega al celular aunque la PC esté apagada." — push channel; the first request also asked for "tener hooks" and "que avise cuando termine o cuando haya problema".
-  - S8a (assumption): hooks are declared in the inventory, at the top level and optionally per group or host (the most specific list wins), each with `on:` (`success`, `failure`, or both; `failure` covers `failed`, `timeout` and `cancelled`) and one sink: `webhook: <url>` (HTTP POST of a JSON payload), `ntfy: <topic-url>`, `slack: <incoming-webhook-url>`, or `command: <argv>` (run on the machine that fires the hook).
+  - S8a (L12, user chose "En el inventario (Recommended)"): hooks are declared in the inventory, at the top level and optionally per group or host (the most specific list wins), each with `on:` (`success`, `failure`, or both; `failure` covers `failed`, `timeout` and `cancelled`). A sink is one of `webhook: <url>` (HTTP POST of a JSON payload), `ntfy: <topic-url>`, `slack: <incoming-webhook-url>`, or `command: <argv>` (run on the machine that fires the hook).
+  - S8a1: "se debe poder hacer de las 2 formas poder tener un archivo aparte que que peuda tener 1 o mas lugares apra notificar y desde el inventario poder selecionar cual, esto con el fin de poder tener un archivo de los lugares a notificar y tener las cosas organizadas al igual que siemplemente ponerlo en el inventario" — both ways work, also mixed:
+    - a separate notifiers file holds one or more named destinations, each with one sink; a hook selects them by name with `notify: [<name>, …]`;
+    - a hook can still carry its sink inline in the inventory, as in S8a.
+    - (assumption) The inventory points to the file with a top-level `notifiers: <path>` (relative to the inventory file), so no extra flag is needed. Only one notifiers file per inventory.
+    - (assumption) Names are unique across the file; a hook that names an unknown destination, a destination with no sink or with two, or a missing file is a load error (exit 2) before anything connects. A file that no hook uses is not an error.
+    - (assumption) The file is read on the operator's PC; only the destinations a host's hooks select travel to that host, inside the encrypted bundle (S8e).
+
+    ```yaml
+    # notifiers.yaml
+    ops-slack:
+      slack: '{{ secret "slack.ops" }}'
+    phone:
+      ntfy: https://ntfy.sh/my-topic
+
+    # inventory.yaml
+    notifiers: notifiers.yaml
+    hooks:
+      - on: [failure]
+        notify: [ops-slack, phone]
+    hosts:
+      - name: web1
+        address: 10.0.0.5
+        hooks:
+          - on: [success, failure]
+            webhook: https://example.com/hook   # inline, still allowed
+    ```
   - S8b: in service mode the runner fires the hooks from the target when the job ends, so they arrive while the operator's PC is off. The target needs outbound HTTPS for URL sinks; `command` runs on the target.
-  - S8c (assumption): the same hooks fire for a plain `apply` too, from the operator's PC, once per run when it ends (the engine already reports every resource through `ApplyNotify`).
+  - S8c (L12, user chose "Sí, en los dos (Recommended)"): the same hooks fire for a plain `apply` too, from the operator's PC, once per run when it ends (the engine already reports every resource through `ApplyNotify`).
   - S8d: the payload carries job ID, host, state, counts, start and end times, and the names of failed resources with their error lines. No secrets, no file contents.
   - S8e: hook URLs may hold tokens, so they can come from secrets (assumption: with the `{{ secret "a.b" }}` syntax of `docs/templating.md`; T8 checks whether the inventory is rendered today and adds it for hook URLs only if not), they are masked in output, and they travel inside the encrypted bundle.
   - S8f: a hook that cannot be delivered (timeout 10 s, 3 attempts with backoff) never changes the job's result or `apply`'s exit code. The failure is written to the job status and printed as a warning.
   - S8g: an `interrupted` job cannot fire hooks (its runner is gone). `nxgans jobs` reports it on the next read; this limit is documented.
-- S9: documentation. A new `docs/service-mode.md` (what it is, when to use it, Linux root and rootless, Windows, secrets at rest, notifications with the pull and push channels and the S8g limit, what it never changes on the system, unsupported hosts); `docs/cli.md` (`--detach`, `--timeout`, `--runner-binary`, `nxgans jobs`); `docs/inventory.md` (`hooks`); `docs/security.md` (the encrypted bundle and the RAM-only key); `docs/troubleshooting.md` (linger, no systemd, non-admin Windows, stale lock, a hook that is not delivered); README; and the nexuradocs mirror.
+- S9: documentation. A new `docs/service-mode.md` (what it is, when to use it, Linux root and rootless, Windows, secrets at rest, notifications with the pull and push channels and the S8g limit, what it never changes on the system, unsupported hosts); `docs/cli.md` (`--detach`, `--timeout`, `--runner-binary`, `nxgans jobs`); `docs/inventory.md` (`hooks`, `notifiers`, and the notifiers file format); `docs/security.md` (the encrypted bundle and the RAM-only key); `docs/troubleshooting.md` (linger, no systemd, non-admin Windows, stale lock, a hook that is not delivered); README; and the nexuradocs mirror.
 
 ## Tasks
 
@@ -60,7 +90,7 @@ Routes: inline unless a Writer trigger reason appears. Each task closes with tes
 - [ ] T5 (S2c, S2e) Windows launcher: one-shot Scheduled Task as SYSTEM, admin check, time limit, unregister at end — inline — Risk: item 2 → independent verifier; live host as in the spike
 - [ ] T6 (S1, S1a-S1c, S3c) `apply --detach`, `--timeout`, `--runner-binary`; runner binary delivery and reuse by SHA-256; output and exit codes — inline — Risk: item 5 (delivers a binary to targets) → independent verifier
 - [ ] T7 (S7, S7a-S7d) `nxgans jobs list|status|wait|logs|cancel` — inline — Risk: none expected (new command)
-- [ ] T8 (S8, S8a-S8g) hooks: inventory schema, sinks, firing from the runner and from plain `apply`, masking, bounded retries — inline — Risk: item 3 (inventory format grows; optional field) and item 2 (tokens in URLs)
+- [ ] T8 (S8, S8a, S8a1, S8b-S8g) hooks: inventory schema, notifiers file and `notify:` names, sinks, firing from the runner and from plain `apply`, masking, bounded retries — inline — Risk: item 3 (inventory format grows; optional field) and item 2 (tokens in URLs)
 - [ ] T9 (S9) `docs/service-mode.md`, security and troubleshooting pages, README, nexuradocs mirror (each earlier task already documents its own flags) — inline — Risk: none (passive docs)
 
 Order: T1 → T2 → T3 → T4 → T6 (first usable slice on Linux) → T7 → T8 → T5 → T9.
@@ -78,4 +108,6 @@ Order: T1 → T2 → T3 → T4 → T6 (first usable slice on Linux) → T7 → T
 - L9 (2026-11-26, user): "Ok si por favor, no se te olvide agregar eso que me digise de : La notificación, con honestidad técnica: una PC apagada no puede recibir nada. Por eso hay dos canales: - Pull: nxgans jobs status|wait|logs se reconecta por SSH y lee el estado. Cuando tu PC vuelve, se entera. - Push (hooks): el servidor dispara un webhook o una notificación a ntfy o Slack al terminar o fallar. Te llega al celular aunque la PC esté apagada."
 - L10 (2026-11-26): Disposable lab (Fedora 43, `KillUserProcesses=yes`, no `--privileged`): R root system unit 60/60, L lingered user unit 60/60, P user unit without linger killed ~10 s after the drop, N `setsid nohup` killed at the drop. Container removed. Spike committed ca2ff32 on `spike/detached-jobs`.
 - L11 (2026-11-26, user): "Si por ahora dejemos listo eso la documentacion bien hecha bien completa de  la funcionalidad con las specs y las tareas" — this document. Assumptions to confirm before T1: flag names (`--detach`, `--timeout`, `--runner-binary`), default timeout `2h`, hooks in the inventory, hooks also on plain `apply` (S8c), `jobs cancel` (S7d), runner binary delivery (S3c).
-- L12: Next step: the user reviews the assumptions in L11, then T1.
+- L12 (2026-11-26, user): "ok vamos a arrancar con la confirmaciond e las cosas asi que hasme las preguntas de esto" — asked one at a time. Answers: flags "--detach (Recommended)"; timeout "2 horas (Recommended)"; hooks "En el inventario (Recommended)"; hooks on plain apply "Sí, en los dos (Recommended)"; jobs cancel "Sí, incluirlo (Recommended)"; runner binary "Tu PC lo sube (Recommended)". Checked for S3c: the installer site serves `/bin/<os>-<arch>/nxgans[.exe]` (linux, darwin, windows × amd64, arm64) and `/version`, latest version only.
+- L13 (2026-11-26, user): "Ok ahora pensando en eso de lugares para noificacar pues a donde se debe notificar se debe poder hacer de las 2 formas poder tener un archivo aparte que que peuda tener 1 o mas lugares apra notificar y desde el inventario poder selecionar cual, esto con el fin de poder tener un archivo de los lugares a notificar y tener las cosas organizadas al igual que siemplemente ponerlo en el inventario," — added S8a1. Chosen without asking (marked as assumptions): the inventory points to the file with `notifiers: <path>`, names are validated at load.
+- L14: Next step: the user reviews the S8a1 assumptions, then T1.
