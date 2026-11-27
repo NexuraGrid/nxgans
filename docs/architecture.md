@@ -14,6 +14,7 @@ flowchart TB
   MOD --> PORTS[(ports.Transport<br/>ports.Resource<br/>ports.Secrets)]
   SSH[adapters/ssh] -.implements.-> PORTS
   BEC[adapters/become] -.wraps.-> SSH
+  LOC[adapters/local] -.implements.-> PORTS
   YAML --> TPL[internal/templating]
 ```
 
@@ -27,13 +28,16 @@ flowchart TB
 | `internal/engine/` | `Plan` and `Apply` over a list of resources; atomic uploads (temp file + rename) |
 | `internal/modules/` | one file per resource type: `package`, `flatpak`, `appimage`, `user`, `group`, `repo`, `repo_key(s)`, `file`, `template`, `sudoers`, `container`, `compose`, and Windows `winget`, `winfile` |
 | `internal/adapters/ssh/` | `Transport` over SSH: keys, password, `known_hosts`, `proxy_command`, `jump`, POSIX `sh` and PowerShell payloads |
+| `internal/adapters/local/` | `Transport` on the machine nxgans runs on (POSIX `sh` or PowerShell, as over SSH); used by the runner of a detached job on the target |
+| `internal/adapters/pwsh/` | the PowerShell script preparation and encoding shared by `ssh` and `local` |
+| `internal/adapters/bundle/` | the job bundle: the resolved resources of one host as JSON, read only by the runner of the same nxgans version |
 | `internal/adapters/become/` | wraps a transport so commands run through `sudo -n`, with the password on stdin |
 | `internal/adapters/yaml/` | loads the inventory and the state, renders per-host values, builds resources in the safe order |
 | `internal/adapters/secretsfile/` | `Secrets` from plain or age-encrypted YAML files, layered |
 | `internal/adapters/agecrypt/` | age encryption and key handling |
 | `internal/templating/` | template rendering (`.Vars`, `.Host`, `secret`, `has`, `missingkey=error`) |
 | `internal/app/` | plan/apply orchestration shared by the CLI and the TUI: load, select hosts, render, connect, reconcile; never prints |
-| `internal/cli/` | argument parsing, prompts, output, `secrets` subcommands |
+| `internal/cli/` | argument parsing, prompts, output, `secrets` subcommands, the hidden `runner` of detached jobs |
 | `internal/tui/` | optional terminal UI (Bubble Tea) |
 
 ## The ports
@@ -70,7 +74,7 @@ resource sees the effects of the previous ones.
 
 | To add | Do |
 |--------|----|
-| a capability (a new resource type) | a module in `internal/modules/` implementing `ports.Resource`, a section in `adapters/yaml` (with its place in the order), tests with `porttest`, and docs in `docs/state/` |
+| a capability (a new resource type) | a module in `internal/modules/` implementing `ports.Resource`, a section in `adapters/yaml` (with its place in the order), its kind in `adapters/bundle` (a test fails until it is there), tests with `porttest`, and docs in `docs/state/` |
 | a way to reach hosts (for example an agent) | a new `ports.Transport` adapter; modules do not change |
 | a secrets backend (SOPS, Vault) | a new `ports.Secrets` adapter |
 | a front end (web UI) | call `internal/app` like the CLI and the TUI do |

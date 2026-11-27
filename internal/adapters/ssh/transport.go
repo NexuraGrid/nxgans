@@ -15,12 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
@@ -425,13 +425,7 @@ func (t *Transport) Close() error {
 const maxCmdLine = 8191
 
 func powershell(cmd string) string {
-	script := "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" + cmd
-	units := utf16.Encode([]rune(script))
-	raw := make([]byte, 2*len(units))
-	for i, u := range units {
-		raw[2*i], raw[2*i+1] = byte(u), byte(u>>8)
-	}
-	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
+	return "powershell " + strings.Join(pwsh.Args(cmd), " ")
 }
 
 func portable(cmd string) string {

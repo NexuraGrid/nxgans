@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 
+	"github.com/NexuraGrid/nxgans/internal/ports"
+
 	"github.com/NexuraGrid/nxgans/internal/tui"
 )
 
@@ -26,3 +28,13 @@ func SetTerminal(f func() bool) func() {
 	stdinTerminal = f
 	return func() { stdinTerminal = old }
 }
+
+// SetLocalTransport replaces the transport "nxgans runner" applies through.
+func SetLocalTransport(t ports.Transport) func() {
+	old := localTransport
+	localTransport = func() ports.Transport { return t }
+	return func() { localTransport = old }
+}
+
+// VersionNumber is the version a bundle must carry for this binary.
+func VersionNumber() string { return versionNumber() }
