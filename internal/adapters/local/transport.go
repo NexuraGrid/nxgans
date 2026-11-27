@@ -11,10 +11,18 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
+
+// maxCmdLine is the longest command line CreateProcess accepts on Windows.
+const maxCmdLine = 32767
+
+// waitDelay bounds how long a cancelled command may keep its output open.
+const waitDelay = 5 * time.Second
 
 // Transport runs each command in a new process: POSIX sh on Linux,
 // PowerShell on Windows.
@@ -33,7 +41,14 @@ func (t Transport) Run(ctx context.Context, cmd string) (ports.Output, error) {
 
 func (t Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
 	name, args := t.argv(cmd)
+	if t.windows {
+		if n := len(name) + 1 + len(strings.Join(args, " ")); n > maxCmdLine {
+			return ports.Output{}, fmt.Errorf("run command: the PowerShell script is too long for a command line (%d characters encoded, limit %d); send large content through stdin", n, maxCmdLine)
+		}
+	}
 	c := exec.CommandContext(ctx, name, args...)
+	ownGroup(c)
+	c.WaitDelay = waitDelay
 	if !t.windows {
 		// The same locale the SSH transport sets, so modules parse the same output.
 		c.Env = append(os.Environ(), "LC_ALL=C")

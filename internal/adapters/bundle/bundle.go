@@ -8,7 +8,9 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
@@ -26,6 +28,11 @@ type Bundle struct {
 	OS        string // "linux" or "windows"
 	Resources []ports.Resource
 }
+
+// A kind is encoded with encoding/json, which carries exported fields only.
+// The unexported fields of the modules are set while a run goes (fired by
+// the engine, ownerPath by Plan) or by "nxgans run" (invoked), which a job
+// never does; a test fails when a kind gets another one.
 
 // kinds lists every resource the engine can run, as the zero value of its
 // type. A kind is named after its type in lower case.
@@ -83,6 +90,9 @@ type entry struct {
 func Encode(b Bundle) ([]byte, error) {
 	f := file{Format: Format, Version: b.Version, Host: b.Host, OS: b.OS, Resources: []entry{}}
 	for i, r := range b.Resources {
+		if r == nil {
+			return nil, fmt.Errorf("bundle: resource %d is empty", i+1)
+		}
 		t := reflect.TypeOf(r)
 		if byKind[kindOf(t)] != t {
 			return nil, fmt.Errorf("bundle: resource %d (%s): %s cannot be sent to a job", i+1, r.ID(), t)
@@ -124,8 +134,16 @@ func Decode(data []byte, version string) (Bundle, error) {
 	return b, nil
 }
 
+// strict decodes exactly one JSON value into v, refusing unknown fields and
+// anything after the value.
 func strict(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("unexpected data after the JSON value")
+	}
+	return nil
 }

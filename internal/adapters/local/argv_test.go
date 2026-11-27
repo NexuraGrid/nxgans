@@ -1,7 +1,9 @@
 package local
 
 import (
+	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh"
@@ -21,5 +23,14 @@ func TestArgvOnWindowsIsTheEncodedPowerShellScript(t *testing.T) {
 	want := []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", pwsh.Encode(pwsh.Script("Get-Item C:\\"))}
 	if name != "powershell" || !slices.Equal(args, want) {
 		t.Fatalf("%s %v", name, args)
+	}
+}
+
+// Like the SSH transport, a script too long for a command line is refused
+// before anything starts, with a hint to use stdin.
+func TestRunOnWindowsRefusesAScriptTooLongForACommandLine(t *testing.T) {
+	_, err := Transport{windows: true}.Run(context.Background(), strings.Repeat("x", 13000))
+	if err == nil || !strings.Contains(err.Error(), "too long for a command line") || !strings.Contains(err.Error(), "limit 32767") {
+		t.Fatalf("err = %v", err)
 	}
 }
