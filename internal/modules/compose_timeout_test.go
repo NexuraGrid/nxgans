@@ -15,7 +15,7 @@ import (
 // (10 minutes by default).
 func timedUp(cmd string, secs int, shown string) string {
 	n := strconv.Itoa(secs)
-	return "nxg_start=$(date +%s); timeout -k 30 " + n + " sh -c " + shq(cmd) + "; nxg_rc=$?; " +
+	return "nxg_start=$(date +%s); timeout " + n + " sh -c " + shq(cmd) + "; nxg_rc=$?; " +
 		"if [ $nxg_rc -ne 0 ] && [ $(( $(date +%s) - nxg_start )) -ge " + n + " ]; then " +
 		"echo 'compose up did not finish within " + shown + " and was stopped (set timeout: on this compose entry to wait longer)' >&2; fi; exit $nxg_rc"
 }

@@ -132,11 +132,12 @@ Rules and limits:
 
 `compose up` waits for `depends_on: condition: service_healthy`, so a healthcheck that never passes would leave
 `apply` waiting forever. nxgans runs every `up` of a stack with the host's `timeout` command: after the limit
-(10 minutes unless the stack sets `timeout`), `up` is stopped, the stack is reported as failed and the run goes
-on with the other resources and hosts:
+(10 minutes unless the stack sets `timeout`), `up` gets SIGTERM, the stack is reported as failed and the run goes
+on with the other resources and hosts (the exit code is 124, 143 or 130, depending on the host's `timeout` and on
+compose):
 
 ```
-  ! compose[shop]: create stack: command exited 130: ...
+  ! compose[shop]: create stack: command exited 124: ...
 compose up did not finish within 10m and was stopped (set timeout: on this compose entry to wait longer)
 ```
 
@@ -150,8 +151,8 @@ compose:
 ```
 
 Changing `timeout` does not re-apply the stack. Containers that `up` had already started when it was stopped are
-left as they are; the next `plan` shows what is still missing. The host needs `timeout` (coreutils or BusyBox,
-present on every common distribution) and `date`.
+left as they are; the next `plan` shows what is still missing. The host needs `timeout` and `date` (coreutils, or
+BusyBox, as on Alpine). A process that ignores SIGTERM keeps running; Docker Compose and Podman stop on it.
 
 ### Stacks built from a repo
 
@@ -328,3 +329,4 @@ in `plan`, not halfway through `apply`:
 | `compose stack "x" needs file (relative to the repo)` | add `file` |
 | `compose up did not finish within 10m and was stopped (set timeout: on this compose entry to wait longer)` | find why it waits (`docker compose -p <name> ps`, a healthcheck that never passes), or raise `timeout` on the stack |
 | `compose stack "x": timeout "45" is not a duration (like 45m or 1h)` | write a unit: `45m`, `1h`, `90s` |
+| `compose stack "x": timeout must be more than 0` | remove `timeout` for the default, or set a positive duration |

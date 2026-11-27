@@ -70,12 +70,13 @@ func (s ComposeStack) timeout() time.Duration {
 }
 
 // timed runs cmd on the host with the timeout command (coreutils and BusyBox
-// alike), which stops it after d (and kills it 30s later). Their exit codes
-// for a timeout differ (124, 143), so a failure after the whole time is what
-// names the timeout on stderr; any other result keeps cmd's exit code.
+// alike), which sends SIGTERM after d. No -k: BusyBox before 1.35 lacks it.
+// Their exit codes for a timeout differ (124, 143; compose itself exits 130),
+// so a failure after the whole time is what names the timeout on stderr; any
+// other result keeps cmd's exit code.
 func timed(cmd string, d time.Duration) string {
 	secs := strconv.Itoa(int(math.Ceil(d.Seconds())))
-	return "nxg_start=$(date +%s); timeout -k 30 " + secs + " sh -c " + q(cmd) + "; nxg_rc=$?; " +
+	return "nxg_start=$(date +%s); timeout " + secs + " sh -c " + q(cmd) + "; nxg_rc=$?; " +
 		"if [ $nxg_rc -ne 0 ] && [ $(( $(date +%s) - nxg_start )) -ge " + secs + " ]; then " +
 		"echo " + q("compose up did not finish within "+shortDuration(d)+" and was stopped (set timeout: on this compose entry to wait longer)") +
 		" >&2; fi; exit $nxg_rc"
