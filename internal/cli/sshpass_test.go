@@ -80,12 +80,19 @@ func TestSSHPassWarnsOnceAboutAnUnusableKey(t *testing.T) {
 	inv := filepath.Join(dir, "inventory.yaml")
 	os.WriteFile(inv, []byte("defaults: {key: "+key+"}\nhosts:\n  - name: web1\n    address: 10.0.0.5\n  - name: web2\n    address: 10.0.0.6\n"), 0o600)
 	t.Setenv("NXGANS_SSH_PASS", "pw")
+	t.Setenv("SSH_AUTH_SOCK", "")
 
 	code, out, _ := runSSHPass(t, "plan", "-i", inv, "-s", state)
 
 	want := "warning: ssh key " + key + " cannot be used ("
-	if code != 0 || strings.Count(out, want) != 1 || !strings.Contains(out, "); hosts using it log in with the SSH password") {
+	if code != 0 || strings.Count(out, want) != 1 || !strings.Contains(out, "); hosts using it log in with the SSH password\n") {
 		t.Fatalf("code=%d out=%s", code, out)
+	}
+
+	t.Setenv("SSH_AUTH_SOCK", "/run/agent.sock")
+	_, out, _ = runSSHPass(t, "plan", "-i", inv, "-s", state)
+	if !strings.Contains(out, "); hosts using it log in with the keys of ssh-agent (SSH_AUTH_SOCK), then the SSH password\n") {
+		t.Fatalf("with an agent: out=%s", out)
 	}
 }
 

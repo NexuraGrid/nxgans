@@ -40,8 +40,9 @@ simulates nxgans.
 
 ## Authentication rules (all cases)
 
-- **Keys only by default.** nxgans uses the inventory `key` (default `~/.ssh/id_ed25519`). The key must not
-  have a passphrase; ssh-agent is not used yet.
+- **Keys only by default.** nxgans uses the inventory `key` (default `~/.ssh/id_ed25519`), then, when
+  `SSH_AUTH_SOCK` is set, the keys of your ssh-agent, also for a `jump` host. A key with a passphrase works
+  once it is loaded in the agent (`ssh-add ~/.ssh/id_ed25519`); read from the file alone it cannot be used.
 - **Password as a bootstrap.** `--ask-ssh-pass` adds a password after the key ([password-login.md](password-login.md)).
 - **Host keys are always verified** against `known_hosts`, looked up with the inventory `address` and `port`.
   There is no "accept new key" mode. nxgans asks the server for a key type found in `known_hosts`, so one key

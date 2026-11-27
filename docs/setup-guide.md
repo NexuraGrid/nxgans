@@ -96,8 +96,9 @@ Once the server has your lock installed, it recognizes your key and lets you in 
 ls ~/.ssh/id_ed25519.pub
 ```
 
-If the file does not exist, create one. When it asks for a passphrase, press **Enter** to leave it empty
-(nxgans cannot use a key that has a passphrase):
+If the file does not exist, create one. When it asks for a passphrase, either press **Enter** to leave it
+empty, or set one and load the key in your ssh-agent before running nxgans (`ssh-add ~/.ssh/id_ed25519`;
+nxgans uses the agent when `SSH_AUTH_SOCK` is set):
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519
@@ -378,7 +379,7 @@ When you have several servers, or templates (step 7), add variables. `defaults` 
 ```yaml
 defaults:                     # applies to every host unless the host overrides it
   user: admin                 # SSH user (default: root)
-  key: ~/.ssh/id_ed25519      # private key without passphrase
+  key: ~/.ssh/id_ed25519      # private key; with a passphrase, load it with ssh-add
   known_hosts: ~/.ssh/known_hosts
   become: true                # run commands with sudo (step 4)
   vars: {env: prod}           # variables for every host
@@ -1045,7 +1046,7 @@ it was solved.
 |---------|-------|-----|
 | `Permission denied (publickey,password)` | your key is not on the server | step 2.3, or `--ask-ssh-pass` for now |
 | `ssh_askpass: exec(...): No such file or directory` | the command needed a password but had no terminal | run it yourself in a normal terminal |
-| `parse ssh key ...: passphrase protected` | the key has a passphrase | use a key without one (step 2.1) |
+| `parse ssh key ...: passphrase protected` | the key has a passphrase and no ssh-agent holds it | `ssh-add` the key (with `SSH_AUTH_SOCK` set), or use a key without passphrase (step 2.1) |
 | `load known_hosts ...` or host key error | server not trusted, or wrong address/port | step 3 with the inventory address and port |
 | `ssh` works but nxgans does not connect | the alias uses `ProxyCommand` or `ProxyJump` | add `proxy_command` or `jump` (step 2.5) |
 | `... via proxy_command: ... (proxy_command said: ...)` | the proxy command failed; its own message is in brackets | run that command yourself, e.g. log in to `cloudflared` |

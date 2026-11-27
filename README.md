@@ -95,7 +95,7 @@ Running `apply` twice is safe: the second run reports `no changes`.
 ```yaml
 defaults:                 # applied to every host unless overridden
   user: admin             # SSH user (default: root)
-  key: ~/.ssh/id_ed25519  # private key, unencrypted (default shown)
+  key: ~/.ssh/id_ed25519  # private key (default shown); with a passphrase, ssh-add it
   known_hosts: ~/.ssh/known_hosts
   become: true            # run commands with "sudo -n" (needs NOPASSWD for the SSH user)
   vars: {env: prod}       # template variables for every host
@@ -197,6 +197,11 @@ one (unreadable, passphrase-protected or not a private key) prints
 `warning: ssh key <file> cannot be used (<reason>); hosts using it log in with the SSH password`. Keys remain the preferred
 method: use the password to bootstrap (for example a state that installs your key), then drop it. The password
 never appears on a command line, in output or in files, and host keys are still verified.
+
+When `SSH_AUTH_SOCK` is set, the keys of your ssh-agent are offered after the `key` file and before the password,
+also to a `jump` host, like `ssh` does. That is how a key with a passphrase is used: `ssh-add ~/.ssh/id_ed25519`
+once, then run nxgans. With an agent, the warning above ends with `log in with the keys of ssh-agent (SSH_AUTH_SOCK),
+then the SSH password`.
 
 Host keys are always verified against `known_hosts`. Add a new server first with
 `ssh-keyscan <host> >> ~/.ssh/known_hosts` (and check the fingerprint). nxgans asks the server for a key type

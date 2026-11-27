@@ -26,7 +26,7 @@ First, two quick facts:
 | `ssh` works but nxgans does not connect | nxgans does not read `~/.ssh/config` | copy `User`, `Port`, `ProxyCommand`/`ProxyJump` into the inventory ([connection](connection/README.md)) |
 | `Permission denied (publickey,password)` / `unable to authenticate` | the key is not on the server | `ssh-copy-id`, or `--ask-ssh-pass` for now |
 | `ssh_askpass: exec(...): No such file or directory` | a command needed a password but had no terminal | run it yourself in a normal terminal |
-| `parse ssh key ...: passphrase protected` | the key has a passphrase | use a key without one |
+| `parse ssh key ...: passphrase protected` | the key has a passphrase and no ssh-agent holds it | `ssh-add` the key (with `SSH_AUTH_SOCK` set), or use a key without passphrase |
 | `warning: ssh key <file> cannot be used (...)` | the key is unusable; the password is used | fix the key file |
 | `the SSH password was rejected (...)` | wrong `--ask-ssh-pass` password | check it; it was tried once |
 | `load known_hosts ...` | the file is missing or unreadable | create it / fix `known_hosts` in the inventory |

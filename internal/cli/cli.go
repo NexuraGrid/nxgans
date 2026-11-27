@@ -347,6 +347,10 @@ func setSSHPassword(hosts []nxyaml.Host, ask bool, stderr io.Writer) int {
 // path or a passphrase-protected key. A missing key is normal before it is
 // installed and is not reported.
 func warnUnusableKeys(hosts []nxyaml.Host, stderr io.Writer) {
+	fallback := "the SSH password"
+	if os.Getenv("SSH_AUTH_SOCK") != "" {
+		fallback = "the keys of ssh-agent (SSH_AUTH_SOCK), then the SSH password"
+	}
 	seen := map[string]bool{}
 	for _, h := range hosts {
 		if seen[h.KeyFile] {
@@ -354,7 +358,7 @@ func warnUnusableKeys(hosts []nxyaml.Host, stderr io.Writer) {
 		}
 		seen[h.KeyFile] = true
 		if err := nxssh.UnusableKey(h.KeyFile); err != nil {
-			fmt.Fprintf(stderr, "warning: ssh key %s cannot be used (%v); hosts using it log in with the SSH password\n", h.KeyFile, err)
+			fmt.Fprintf(stderr, "warning: ssh key %s cannot be used (%v); hosts using it log in with %s\n", h.KeyFile, err, fallback)
 		}
 	}
 }

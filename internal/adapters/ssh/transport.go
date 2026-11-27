@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -28,7 +29,7 @@ type Config struct {
 	Address        string
 	Port           int
 	User           string
-	KeyFile        string        // private key (unencrypted) used for authentication; optional when Password is set
+	KeyFile        string        // private key (unencrypted) used for authentication; optional when Password is set or the agent holds a key
 	KnownHostsFile string        // host keys are always verified against this file
 	Timeout        time.Duration // dial timeout; defaults to 10s
 	// ProxyCommand, when set, is run locally with sh -c and its stdin/stdout
@@ -42,6 +43,10 @@ type Config struct {
 	// "keyboard-interactive" auth, also to the jump host. It lets a host log
 	// in before its key is installed; it is never logged or written anywhere.
 	Password string
+	// AgentSocket, when set (SSH_AUTH_SOCK), is an ssh-agent whose keys are
+	// offered after the key file and before the password, also to the jump
+	// host. An agent that cannot be reached or holds no keys is ignored.
+	AgentSocket string
 	// OS is "windows" for a Windows host: commands are PowerShell scripts,
 	// run with powershell -EncodedCommand. Anything else runs POSIX sh.
 	OS string
@@ -61,21 +66,34 @@ var _ ports.Transport = (*Transport)(nil)
 
 // Dial connects and authenticates. Unknown or changed host keys are rejected,
 // also when the connection goes through a proxy command or a jump host.
-func Dial(ctx context.Context, cfg Config) (*Transport, error) {
+func Dial(ctx context.Context, cfg Config) (_ *Transport, err error) {
 	if cfg.ProxyCommand != "" && cfg.Jump != "" {
 		return nil, errors.New("set either proxy_command or jump, not both")
-	}
-	auth, err := authMethods(cfg.KeyFile, cfg.Password)
-	if err != nil {
-		return nil, err
-	}
-	hostKeys, err := knownhosts.New(cfg.KnownHostsFile)
-	if err != nil {
-		return nil, fmt.Errorf("load known_hosts %s: %w", cfg.KnownHostsFile, err)
 	}
 	timeout := cfg.Timeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
+	}
+	// Agent keys sign through the agent connection, which stays open until
+	// every handshake of this Dial (jump host included) is done.
+	agentKeys, closeAgent := agentSigners(cfg.AgentSocket, timeout)
+	defer closeAgent()
+	auth, err := authMethods(cfg.KeyFile, cfg.Password, agentKeys)
+	if err != nil {
+		return nil, err
+	}
+	if _, keyErr := loadKey(cfg.KeyFile); keyErr != nil && len(agentKeys) > 0 && cfg.Password == "" {
+		// Only the agent keys were offered: when none works, say why the key
+		// file was not, as the error did before agent support.
+		defer func() {
+			if err != nil && strings.Contains(err.Error(), "unable to authenticate") {
+				err = fmt.Errorf("%w; %v (no key of ssh-agent was accepted)", err, keyErr)
+			}
+		}()
+	}
+	hostKeys, err := knownhosts.New(cfg.KnownHostsFile)
+	if err != nil {
+		return nil, fmt.Errorf("load known_hosts %s: %w", cfg.KnownHostsFile, err)
 	}
 	port := cfg.Port
 	if port == 0 {
@@ -148,22 +166,25 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 var errPasswordRejected = errors.New("the SSH password was rejected (it is sent only once per host, so a wrong one counts as a single failure)")
 
 // authMethods returns a function giving the auth methods for one handshake:
-// the key first, then the password (when set) through "password" and
-// "keyboard-interactive" auth; many servers only enable the latter. The
-// password is sent at most once per handshake: when the server rejects it and
-// offers the other method, the login stops instead. Without a password the key
-// is required and its errors are returned as they always were; with one, an
-// unreadable or unusable key is skipped (see UnusableKey).
-func authMethods(keyFile, password string) (func() []ssh.AuthMethod, error) {
-	var keys []ssh.AuthMethod
+// the key file first, then the agent keys (except the one equal to the key
+// file, so it does not use up a second attempt), then the password (when set)
+// through "password" and "keyboard-interactive" auth; many servers only enable
+// the latter. The password is sent at most once per handshake: when the server
+// rejects it and offers the other method, the login stops instead. Without a
+// password or agent keys the key file is required and its errors are returned
+// as they always were; otherwise an unreadable or unusable key file is skipped
+// (see UnusableKey).
+func authMethods(keyFile, password string, agentKeys []ssh.Signer) (func() []ssh.AuthMethod, error) {
 	signer, err := loadKey(keyFile)
-	if err == nil {
-		keys = append(keys, ssh.PublicKeys(signer))
+	signers := offeredKeys(signer, agentKeys)
+	if err != nil && password == "" && len(signers) == 0 {
+		return nil, err
+	}
+	var keys []ssh.AuthMethod
+	if len(signers) > 0 {
+		keys = append(keys, ssh.PublicKeys(signers...))
 	}
 	if password == "" {
-		if err != nil {
-			return nil, err
-		}
 		return func() []ssh.AuthMethod { return keys }, nil
 	}
 	return func() []ssh.AuthMethod {
@@ -177,6 +198,44 @@ func authMethods(keyFile, password string) (func() []ssh.AuthMethod, error) {
 		}
 		return append(slices.Clone(keys), ssh.PasswordCallback(send), ssh.KeyboardInteractive(answerWith(send)))
 	}, nil
+}
+
+// offeredKeys is the key file (when loaded) then the agent keys, without the
+// agent key equal to the key file.
+func offeredKeys(file ssh.Signer, agentKeys []ssh.Signer) []ssh.Signer {
+	var out []ssh.Signer
+	if file != nil {
+		out = append(out, file)
+	}
+	for _, k := range agentKeys {
+		if file != nil && bytes.Equal(k.PublicKey().Marshal(), file.PublicKey().Marshal()) {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// agentSigners returns the keys of the ssh-agent at socket and a function
+// closing its connection. No socket, an agent that cannot be reached and an
+// empty agent give no keys.
+func agentSigners(socket string, timeout time.Duration) ([]ssh.Signer, func()) {
+	noop := func() {}
+	if socket == "" {
+		return nil, noop
+	}
+	conn, err := net.DialTimeout("unix", socket, timeout)
+	if err != nil {
+		return nil, noop
+	}
+	conn.SetDeadline(time.Now().Add(timeout))
+	signers, err := agent.NewClient(conn).Signers()
+	if err != nil || len(signers) == 0 {
+		conn.Close()
+		return nil, noop
+	}
+	conn.SetDeadline(time.Time{})
+	return signers, func() { conn.Close() }
 }
 
 // loadKey reads and parses the private key at path.

@@ -6,7 +6,7 @@ public IP, a machine on your LAN, a VPN where the server address is routable.
 ## 1. Key login
 
 ```sh
-ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519   # Enter for an empty passphrase
+ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519   # with a passphrase: ssh-add it
 ssh-copy-id -i ~/.ssh/id_ed25519.pub admin@server.example.com           # asks the server password once
 ssh -o BatchMode=yes admin@server.example.com echo ok                     # must print: ok
 ```
@@ -72,7 +72,7 @@ The first line must be `== vps1 (server.example.com)`.
 | You see | Fix |
 |---------|-----|
 | `Permission denied (publickey,password)` / `unable to authenticate` | the key is not installed: step 1, or `--ask-ssh-pass` |
-| `parse ssh key ...: passphrase protected` | use a key without passphrase |
+| `parse ssh key ...: passphrase protected` | `ssh-add` the key (nxgans uses the agent when `SSH_AUTH_SOCK` is set), or use a key without passphrase |
 | `load known_hosts ...` or a host key mismatch | step 2 with the inventory `address` and `port` |
 | `dial tcp ...: i/o timeout` / `connection refused` | firewall, wrong port, or the server needs a proxy (check `~/.ssh/config`) |
 | `ssh handshake ...: timed out after 10s` | the port answers but SSH does not complete; check `sshd` and the network |
