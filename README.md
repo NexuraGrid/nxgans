@@ -52,10 +52,12 @@ go build -o nxgans ./cmd/nxgans
 | `--ask-ssh-pass` | Prompt once for an SSH login password used for every selected host (or set `NXGANS_SSH_PASS`). A fallback for servers without your key yet; the key is still tried first |
 | `--ask-become-pass` | Prompt once for the sudo password of hosts with `become: true` (or set `NXGANS_BECOME_PASS`). Checked once per host before anything runs |
 | `--group <name>` | Run only against the hosts of an inventory group (cannot be combined with `--host`) |
+| `--detailed-exitcode` | `plan` only, for pipelines: exit `0` no changes, `2` changes pending, `1` any error |
 | `--parallel <n>` | Run up to `n` hosts at once (default `1`). Each host is printed whole when it finishes, then a summary in inventory order |
 | `-v` | Print the shell commands of each change |
 
-Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error.
+Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error. With `plan --detailed-exitcode`:
+`0` no changes, `2` changes pending, `1` any error (see [docs/cli.md](docs/cli.md#plan---detailed-exitcode)).
 
 When `plan` reports variables or lines added on a server by hand (`? ... not managed (run nxgans adopt)`),
 `nxgans adopt -i <inventory> -s <state>` asks, item by item, which ones the state manages: names go to the
