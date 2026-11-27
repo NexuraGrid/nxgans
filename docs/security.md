@@ -49,7 +49,8 @@ somewhere else. nxgans prevents that:
 - **Deploy keys are readable by the repo owner**: give each one read access to a single repository.
 - **Whoever runs `apply` sees every secret of the selected hosts**: split secrets files per environment with
   different age recipients.
-- **Protect your SSH key and `age.key`**: nxgans keys have no passphrase, so the file is the credential.
+- **Protect your SSH key and `age.key`**: a key without passphrase is the credential itself; for SSH you can keep a
+  passphrase and load the key in ssh-agent instead (`ssh-add`).
 - **Rotate secrets after removing a recipient**: they may keep the old decrypted values.
 - **Compose `state: absent` deletes relative bind mounts**: keep data in named volumes or absolute paths.
 

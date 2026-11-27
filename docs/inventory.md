@@ -9,7 +9,7 @@ three top-level keys: `defaults`, `groups` and `hosts`. Unknown fields are rejec
 defaults:                    # applied to every host unless the host overrides it
   user: admin                # SSH user (default: root; Administrator on windows)
   port: 22                   # SSH port (default: 22)
-  key: ~/.ssh/id_ed25519     # private key, no passphrase (default shown)
+  key: ~/.ssh/id_ed25519     # private key (default shown); with a passphrase, ssh-add it
   known_hosts: ~/.ssh/known_hosts
   become: true               # run commands with sudo
   os: linux                  # linux (default) or windows
@@ -61,7 +61,7 @@ hosts:
 | `address` | yes | | IP or DNS name. It is also the name looked up in `known_hosts`, **even behind a proxy or bastion**. |
 | `port` | | `defaults.port`, then `22` | SSH port. Must match the `known_hosts` entry (`[host]:port` when not 22). |
 | `user` | | `defaults.user`, then `root` (`Administrator` on Windows) | SSH login user. |
-| `key` | | `defaults.key`, then `~/.ssh/id_ed25519` | Private key **without passphrase**. `~` is expanded. |
+| `key` | | `defaults.key`, then `~/.ssh/id_ed25519` | Private key, read from the file; it must have no passphrase unless your ssh-agent holds it (keys of the agent are offered after it when `SSH_AUTH_SOCK` is set). `~` is expanded. |
 | `known_hosts` | | `defaults.known_hosts`, then `~/.ssh/known_hosts` | File used to verify the host key. |
 | `become` | | `defaults.become`, then `false` | Run commands through sudo ([sudo](connection/sudo.md)). Not allowed on Windows. |
 | `groups` | | `[]` | Groups the host belongs to; each must be defined under top-level `groups`, and listed once. |
