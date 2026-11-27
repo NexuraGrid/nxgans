@@ -280,3 +280,68 @@ func TestEncodeKeepsResourceOrder(t *testing.T) {
 		t.Fatalf("order %v", ids)
 	}
 }
+
+func TestSealedBundleOpensOnlyWithItsKey(t *testing.T) {
+	b := bundle.Bundle{Version: "v1", Host: "web1", OS: "linux", Resources: []ports.Resource{
+		modules.EnvFile{Path: "/srv/app/.env", Set: map[string]string{"DB_PASSWORD": "hunter2-secret"}},
+	}}
+	sealed, key, err := bundle.Seal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(sealed, []byte("hunter2-secret")) || bytes.Contains(sealed, []byte("DB_PASSWORD")) {
+		t.Fatal("the sealed bundle shows its content")
+	}
+	if !strings.HasPrefix(key, "AGE-SECRET-KEY-1") {
+		t.Fatalf("key %q", key)
+	}
+	got, err := bundle.Open(sealed, key, "v1")
+	if err != nil || !reflect.DeepEqual(got, b) {
+		t.Fatalf("got %#v, %v", got, err)
+	}
+	_, other, err := bundle.Seal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other == key {
+		t.Fatal("two jobs got the same key")
+	}
+	if _, err := bundle.Open(sealed, other, "v1"); err == nil || !strings.HasPrefix(err.Error(), "bundle: cannot decrypt: ") {
+		t.Fatalf("opened with another key: %v", err)
+	}
+}
+
+func TestOpenRefusesAnInvalidKey(t *testing.T) {
+	sealed, _, err := bundle.Seal(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = bundle.Open(sealed, "not-a-key", "v1")
+	if err == nil || err.Error() != "bundle: invalid key" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenRefusesAPlainBundle(t *testing.T) {
+	plain, err := bundle.Encode(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := bundle.Seal(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundle.Open(plain, key, "v1"); err == nil || !strings.HasPrefix(err.Error(), "bundle: cannot decrypt: ") {
+		t.Fatalf("a plain bundle was accepted: %v", err)
+	}
+}
+
+func TestOpenChecksTheVersionInsideTheSeal(t *testing.T) {
+	sealed, key, err := bundle.Seal(bundle.Bundle{Version: "v1.5.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundle.Open(sealed, key, "v1.6.0"); err == nil || err.Error() != "bundle was made by nxgans v1.5.0, this is nxgans v1.6.0" {
+		t.Fatalf("err = %v", err)
+	}
+}
