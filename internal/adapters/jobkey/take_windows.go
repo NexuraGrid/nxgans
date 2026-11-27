@@ -62,9 +62,12 @@ func read(p string) ([]byte, error) {
 	if !os.SameFile(info, opened) {
 		return nil, fmt.Errorf("job key %s changed while it was opened", p)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 4096))
+	data, err := io.ReadAll(io.LimitReader(f, MaxKeySize+1))
 	if err != nil {
 		return nil, fmt.Errorf("job key: %w", err)
+	}
+	if len(data) > MaxKeySize {
+		return nil, fmt.Errorf("job key %s is longer than %d bytes", p, MaxKeySize)
 	}
 	return data, nil
 }

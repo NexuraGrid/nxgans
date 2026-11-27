@@ -32,7 +32,7 @@ func TestIDAcceptsPlainJobDirs(t *testing.T) {
 }
 
 func TestIDRefusesWhatCannotNameAKey(t *testing.T) {
-	for _, dir := range []string{"", "/", ".", "..", "/jobs/..", "job/..", "/jobs/-x", "/jobs/.hidden", "/jobs/a b", "/jobs/a..b", "jöb", "a\nb", `a\b`, "a:b", "job%2f", "/x/" + strings.Repeat("a", 129)} {
+	for _, dir := range []string{"", "/", ".", "..", "/jobs/..", "job/..", "/jobs/-x", "/jobs/.hidden", "/jobs/a b", "/jobs/a..b", "jöb", "a\nb", "job%2f", "/x/" + strings.Repeat("a", 129)} {
 		if _, err := jobkey.ID(dir); err == nil {
 			t.Errorf("%q accepted", dir)
 		}

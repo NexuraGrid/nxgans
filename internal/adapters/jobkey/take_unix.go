@@ -27,6 +27,8 @@ func runtimeDir() string {
 // check is deleted too: a key is never used twice nor left behind.
 func take(_, id string) (string, error) {
 	p := LinuxPath(os.Geteuid() == 0, runtimeDir(), id)
+	// O_NOFOLLOW refuses a symbolic link; O_NONBLOCK keeps a FIFO planted at
+	// the path from blocking the runner (it is then refused as not regular).
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -63,9 +65,12 @@ func read(f *os.File, p string) (string, error) {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return "", fmt.Errorf("job key %s belongs to another user (uid %d)", p, st.Uid)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 4096))
+	data, err := io.ReadAll(io.LimitReader(f, MaxKeySize+1))
 	if err != nil {
 		return "", fmt.Errorf("job key: %w", err)
+	}
+	if len(data) > MaxKeySize {
+		return "", fmt.Errorf("job key %s is longer than %d bytes", p, MaxKeySize)
 	}
 	return strings.TrimSpace(string(data)), nil
 }

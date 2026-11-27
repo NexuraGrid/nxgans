@@ -200,39 +200,29 @@ func TestDecodeRefusesDataAfterAResourceSpec(t *testing.T) {
 // them must be a field only a run sets, never part of the desired state.
 func TestNoKindHasAFieldTheBundleDrops(t *testing.T) {
 	runtimeOnly := map[string]bool{"Command.fired": true, "Command.invoked": true, "Repo.ownerPath": true}
-	var check func(owner string, t reflect.Type)
-	check = func(owner string, t reflect.Type) {
-		switch t.Kind() {
+	var check func(owner string, ty reflect.Type)
+	check = func(owner string, ty reflect.Type) {
+		switch ty.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-			check(owner, t.Elem())
-			return
+			check(owner, ty.Elem())
 		case reflect.Interface, reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128:
-			panic(owner + ": field of kind " + t.Kind().String() + " cannot be encoded")
+			t.Errorf("%s: a field of kind %s cannot be encoded", owner, ty.Kind())
 		case reflect.Struct:
-		default:
-			return
-		}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			name := t.Name() + "." + f.Name
-			if !f.IsExported() || f.Tag.Get("json") == "-" {
-				if !runtimeOnly[name] {
-					panic(name + " would be lost by the bundle")
+			for i := 0; i < ty.NumField(); i++ {
+				f := ty.Field(i)
+				name := ty.Name() + "." + f.Name
+				if !f.IsExported() || f.Tag.Get("json") == "-" {
+					if !runtimeOnly[name] {
+						t.Errorf("%s would be lost by the bundle", name)
+					}
+					continue
 				}
-				continue
+				check(name, f.Type)
 			}
-			check(name, f.Type)
 		}
 	}
 	for _, r := range bundle.Kinds() {
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					t.Error(p)
-				}
-			}()
-			check(reflect.TypeOf(r).Name(), reflect.TypeOf(r))
-		}()
+		check(reflect.TypeOf(r).Name(), reflect.TypeOf(r))
 	}
 }
 

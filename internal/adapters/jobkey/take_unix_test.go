@@ -154,3 +154,25 @@ func TestTakeDeletesAKeyItCannotOpen(t *testing.T) {
 		t.Fatal("the key is still there")
 	}
 }
+
+// A backslash and a colon are not separators here, so they are refused as
+// characters of the ID (on Windows they split the path instead).
+func TestIDRefusesBackslashAndColon(t *testing.T) {
+	for _, dir := range []string{`a\b`, "a:b"} {
+		if _, err := jobkey.ID(dir); err == nil {
+			t.Errorf("%q accepted", dir)
+		}
+	}
+}
+
+// A key file longer than any key is refused, never cut, and deleted.
+func TestTakeRefusesAKeyTooLong(t *testing.T) {
+	p := keyFile(t, "job1", strings.Repeat("k", jobkey.MaxKeySize+1), 0o600)
+	_, err := jobkey.Take("/j/job1")
+	if err == nil || !strings.Contains(err.Error(), "is longer than 4096 bytes") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the key is still there")
+	}
+}

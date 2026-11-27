@@ -1,5 +1,5 @@
 // Package jobkey keeps the key of a detached job's sealed bundle off the
-// target's disk. On Linux the key is a file in /run (a tmpfs, so RAM only):
+// target's disk. On Linux (and any other non-Windows system) the key is a file in /run (a tmpfs, so RAM only):
 // /run/nxgans/jobs/<id>.key for a root job, $XDG_RUNTIME_DIR/nxgans/jobs/<id>.key
 // (/run/user/<uid>/...) for a rootless one. On Windows it sits in the job
 // directory as key.dpapi, protected with DPAPI for the local machine, so only
@@ -19,6 +19,10 @@ import (
 // WindowsFile is the name of the DPAPI-protected key inside a Windows job
 // directory.
 const WindowsFile = "key.dpapi"
+
+// MaxKeySize bounds a key file. An age key is about 75 bytes; a longer file
+// is refused, never cut.
+const MaxKeySize = 4096
 
 // ErrGone is returned when the key is not there: the target restarted (the
 // tmpfs was emptied) or the job already ran.
