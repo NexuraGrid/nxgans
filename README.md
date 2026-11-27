@@ -55,6 +55,9 @@ go build -o nxgans ./cmd/nxgans
 | `--detailed-exitcode` | `plan` only, for pipelines: exit `0` no changes, `2` changes pending, `1` any error |
 | `--parallel <n>` | Run up to `n` hosts at once (default `1`). Each host is printed whole when it finishes, then a summary in inventory order |
 | `-v` | Print the shell commands of each change |
+| `--detach` | `apply` only: each host runs its apply as a job that finishes even if the connection or this PC goes away; see [docs/cli.md](docs/cli.md#apply---detach) |
+| `--timeout <duration>` | With `--detach`: each job's time limit (default `2h`) |
+| `--runner-binary <file>` | With `--detach`: the nxgans binary the hosts run their job with |
 
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error. With `plan --detailed-exitcode`:
 `0` no changes, `2` changes pending, `1` any error (see [docs/cli.md](docs/cli.md#plan---detailed-exitcode)).

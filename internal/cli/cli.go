@@ -36,6 +36,7 @@ const (
 type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
+       nxgans apply --detach -i <inventory.yaml> -s <state.yaml> [--timeout <duration>] [--runner-binary <file>] [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>]
        nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
@@ -45,7 +46,9 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
 Commands:
   plan     show what would change on each host, without modifying anything; with --detailed-exitcode
            (plan only) exit 0 when nothing would change, 2 when changes are pending, 1 on any error
-  apply    apply the changes needed to reach the desired state
+  apply    apply the changes needed to reach the desired state; with --detach, each host runs its
+           apply as a job of its own (a transient systemd unit) that finishes even if the connection
+           or this PC goes away, and nxgans exits once every job is launched
   run      run the named manual commands of the state (manual: true) now, on the selected hosts
   tui      optional terminal UI: pick hosts, review the plan and apply it
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts
@@ -119,6 +122,9 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
 	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 	detailedFlag := fs.Bool("detailed-exitcode", false, "plan only: exit 0 when no host has changes, 2 when changes are pending, 1 on any error")
+	detach := fs.Bool("detach", false, "apply only: launch each host's apply as a job that runs on the host to the end, whatever happens to this connection")
+	timeout := fs.Duration("timeout", defaultTimeout, "with --detach: the time limit of each job (45m, 3h); when it runs out the job stops as timeout")
+	runnerBinary := fs.String("runner-binary", "", "with --detach: the nxgans binary for the hosts to run their job with (for offline use or another platform)")
 	// Known before parsing, so invalid arguments also exit 1 with the flag.
 	detailed = cmd == "plan" && askedDetailed(rest)
 	if err := fs.Parse(rest); err != nil {
@@ -128,6 +134,26 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	if *detailedFlag && cmd != "plan" {
 		fmt.Fprintln(stderr, "error: --detailed-exitcode is only for plan")
 		return ExitUsage, false, false
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *detach && cmd != "apply" {
+		fmt.Fprintln(stderr, "error: --detach is only for apply")
+		return ExitUsage, detailed, false
+	}
+	if !*detach && (set["timeout"] || set["runner-binary"]) {
+		fmt.Fprintln(stderr, "error: --timeout and --runner-binary need --detach")
+		return ExitUsage, detailed, false
+	}
+	if *runnerBinary != "" {
+		if info, err := os.Stat(*runnerBinary); err != nil || !info.Mode().IsRegular() {
+			fmt.Fprintf(stderr, "error: --runner-binary %s is not a file\n", *runnerBinary)
+			return ExitUsage, detailed, false
+		}
+	}
+	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "error: --timeout must be more than zero")
+		return ExitUsage, detailed, false
 	}
 	if *parallel < 1 {
 		fmt.Fprintln(stderr, "error: --parallel must be at least 1")
@@ -173,6 +199,10 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 			fmt.Fprintln(stderr, "error:", err)
 			return ExitUsage, detailed, false
 		}
+	}
+
+	if *detach {
+		return runDetach(ctx, hosts, states, dial, detachOptions{inventory: *inv, timeout: *timeout, runnerBinary: *runnerBinary, parallel: *parallel}, stdout), false, false
 	}
 
 	mode := app.Plan
