@@ -77,3 +77,11 @@ func SetJobGuard(f func(context.Context, nxyaml.Host, ports.Transport) error) fu
 	jobGuard = f
 	return func() { jobGuard = old }
 }
+
+// SetJobsWait paces "nxgans jobs wait" (poll interval, first retry delay and
+// how long a host may stay unreachable) and returns a function restoring it.
+func SetJobsWait(poll, retry, giveUp time.Duration) func() {
+	old := jobsWait
+	jobsWait.poll, jobsWait.retry, jobsWait.maxRetry, jobsWait.giveUp = poll, retry, retry, giveUp
+	return func() { jobsWait = old }
+}

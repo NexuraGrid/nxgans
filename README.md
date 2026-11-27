@@ -59,6 +59,8 @@ go build -o nxgans ./cmd/nxgans
 | `--timeout <duration>` | With `--detach`: each job's time limit (default `2h`) |
 | `--runner-binary <file>` | With `--detach`: the nxgans binary the hosts run their job with |
 
+Follow the detached jobs with `nxgans jobs list|status|wait|logs|cancel -i inventory.yaml [--host <name>] [<job-id>]`; see [docs/cli.md](docs/cli.md#jobs).
+
 Exit codes: `0` success, `1` a host or resource failed, `2` usage or file error. With `plan --detailed-exitcode`:
 `0` no changes, `2` changes pending, `1` any error (see [docs/cli.md](docs/cli.md#plan---detailed-exitcode)).
 
