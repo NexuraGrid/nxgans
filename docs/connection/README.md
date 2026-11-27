@@ -24,6 +24,7 @@ Whatever your case, two more questions:
 | Question | If yes | Page |
 |----------|--------|------|
 | Is your SSH key **not** installed on the server yet? | use `--ask-ssh-pass` until it is | [password-login.md](password-login.md) |
+| Does your key have a **passphrase**? | unlock it with `ssh-add`; nxgans uses the agent | [ssh-agent.md](ssh-agent.md) |
 | Does `sudo` ask for a password? (`ssh myserver 'sudo -n true'` prints `a password is required`) | use `become: true` + `--ask-become-pass` | [sudo.md](sudo.md) |
 
 ## The four checks every connection needs
@@ -42,7 +43,8 @@ simulates nxgans.
 
 - **Keys only by default.** nxgans uses the inventory `key` (default `~/.ssh/id_ed25519`), then, when
   `SSH_AUTH_SOCK` is set, the keys of your ssh-agent, also for a `jump` host. A key with a passphrase works
-  once it is loaded in the agent (`ssh-add ~/.ssh/id_ed25519`); read from the file alone it cannot be used.
+  once it is loaded in the agent (`ssh-add ~/.ssh/id_ed25519`); read from the file alone it cannot be used
+  ([ssh-agent.md](ssh-agent.md)).
 - **Password as a bootstrap.** `--ask-ssh-pass` adds a password after the key ([password-login.md](password-login.md)).
 - **Host keys are always verified** against `known_hosts`, looked up with the inventory `address` and `port`.
   There is no "accept new key" mode. nxgans asks the server for a key type found in `known_hosts`, so one key

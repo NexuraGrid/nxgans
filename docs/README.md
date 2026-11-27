@@ -28,6 +28,7 @@ Connection setups are documented separately. Find your case and read only that p
 | Through **Cloudflare Access** (`ProxyCommand cloudflared access ssh ...` in `~/.ssh/config`) | [Cloudflare Access (cloudflared)](connection/cloudflared.md) |
 | Through a bastion / jump host (`ProxyJump` or `ssh -J`) | [Bastion (jump host)](connection/bastion.md) |
 | Only with a password for now (the key is not installed yet) | [Password login (bootstrap)](connection/password-login.md) |
+| With a key that has a passphrase (or several keys, or from CI) | [Keys with a passphrase: ssh-agent](connection/ssh-agent.md) |
 
 Then, for any of them: [sudo and privileges (`become`)](connection/sudo.md). The overview with a decision
 table is in [connection/README.md](connection/README.md).
@@ -48,6 +49,7 @@ table is in [connection/README.md](connection/README.md).
 - [Cloudflare Access (cloudflared)](connection/cloudflared.md)
 - [Bastion (jump host)](connection/bastion.md)
 - [Password login (bootstrap)](connection/password-login.md)
+- [Keys with a passphrase: ssh-agent](connection/ssh-agent.md)
 - [sudo and privileges (`become`)](connection/sudo.md)
 
 **Reference**
