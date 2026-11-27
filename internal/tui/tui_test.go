@@ -267,3 +267,27 @@ func modelWithDial(t *testing.T, dial app.Dialer) tea.Model {
 	}
 	return m
 }
+
+// An apply leaves a host whose detached job runs to that job.
+func TestApplyRefusesAHostWhoseJobRuns(t *testing.T) {
+	fake := pendingFake("juan")
+	dial := func(_ context.Context, h nxyaml.Host) (ports.Transport, error) { return fake, nil }
+	cfg := config(t, options(t), dial)
+	cfg.Guard = func(_ context.Context, h nxyaml.Host, _ ports.Transport) error {
+		return errors.New(h.Name + ": job 20261127T120000Z-cccccc is running (nxgans jobs status)")
+	}
+	m, err := tui.New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := 0
+	m2 := press(t, m, "down", "down", "enter")
+	planned = len(fake.Ran)
+	m2 = press(t, m2, "a", "y")
+	if v := view(m2); !strings.Contains(v, "! web1: job 20261127T120000Z-cccccc is running (nxgans jobs status)") {
+		t.Fatalf("view:\n%s", v)
+	}
+	if len(fake.Ran) != planned {
+		t.Fatalf("apply ran commands on a refused host: %v", fake.Ran[planned:])
+	}
+}

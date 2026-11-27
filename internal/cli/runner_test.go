@@ -264,7 +264,9 @@ func TestRunnerRefusesABundleForAnotherOS(t *testing.T) {
 func TestRunnerIsNotListedInTheUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := cli.Run(context.Background(), nil, &out, &errOut, nil)
-	if code != cli.ExitUsage || strings.Contains(out.String()+errOut.String(), "runner") {
+	// The hidden command, not the --runner-binary flag of apply --detach.
+	usage := out.String() + errOut.String()
+	if code != cli.ExitUsage || strings.Contains(usage, "nxgans runner") || strings.Contains(usage, "\n  runner ") {
 		t.Fatalf("code=%d usage=%q", code, errOut.String())
 	}
 }

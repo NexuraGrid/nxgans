@@ -4,6 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
+	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 
 	"github.com/NexuraGrid/nxgans/internal/tui"
@@ -45,4 +49,31 @@ func SetClock(f func() time.Time) func() {
 	old := now
 	now = f
 	return func() { now = old }
+}
+
+// DetachSteps replaces the steps of launching a detached job.
+type DetachSteps struct {
+	Probe    func(ctx context.Context, t ports.Transport, host string, root bool) (launcher.Target, error)
+	Platform func(ctx context.Context, t ports.Transport) (string, string, error)
+	Pick     func(ctx context.Context, s runnerbin.Source, goos, goarch string) (runnerbin.Binary, error)
+	Install  func(ctx context.Context, t ports.Transport, dir string, bin runnerbin.Binary) (string, string, error)
+	Launch   func(ctx context.Context, t ports.Transport, tg launcher.Target, runner string, b bundle.Bundle, now time.Time) (launcher.Job, error)
+}
+
+// SetDetachSteps replaces the steps of apply --detach and returns a function
+// restoring them.
+func SetDetachSteps(d DetachSteps) func() {
+	old := steps
+	steps = detachSteps{probe: d.Probe, platform: d.Platform, pick: d.Pick, install: d.Install, launch: d.Launch}
+	return func() { steps = old }
+}
+
+// JobGuard is the check apply and run make for a running detached job.
+var JobGuard = jobGuard
+
+// SetJobGuard replaces that check and returns a function restoring it.
+func SetJobGuard(f func(context.Context, nxyaml.Host, ports.Transport) error) func() {
+	old := jobGuard
+	jobGuard = f
+	return func() { jobGuard = old }
 }

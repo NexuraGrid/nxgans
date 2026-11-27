@@ -2,6 +2,7 @@
 
 ```
 nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
+nxgans apply --detach -i <inventory.yaml> -s <state.yaml> [--timeout <duration>] [--runner-binary <file>] [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>]
 nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
 nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 ```
@@ -50,7 +51,10 @@ on `plan` and `apply`.
 | `--ask-become-pass` | prompt once for the sudo password of hosts with `become: true` ([sudo](connection/sudo.md)) |
 | `--detailed-exitcode` | `plan` only: exit `0` when nothing would change, `2` when changes are pending, `1` on any error ([exit codes](#plan---detailed-exitcode)) |
 | `--parallel <n>` | run up to `n` hosts at once (default `1`: one after another, printed live). With `n` > 1 each host is printed whole when it finishes, in the order hosts finish, then `== summary` lists every host in inventory order. Passwords are still asked once, before any host runs |
-| `-v` | print the shell commands and uploads of each change |
+| `-v` | print the shell commands and uploads of each change (not with `--detach`: the job prints on the host, in its log) |
+| `--detach` | `apply` only: each host runs its apply as a job of its own, which finishes even if the connection or this PC goes away ([`apply --detach`](#apply---detach)) |
+| `--timeout <duration>` | with `--detach`: the time limit of each job (default `2h`; `45m`, `3h`). When it runs out the job stops and its state is `timeout` |
+| `--runner-binary <file>` | with `--detach`: the nxgans binary the hosts run their job with, instead of this one or the installer site's (offline use, another platform) |
 
 Examples:
 
@@ -79,6 +83,46 @@ nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host new1 --ask-ssh-pas
 
 > Write every argument out in full. A variable such as `$ARGS` is not split into words by zsh or fish, so
 > nxgans would receive all of them as one argument (`flag provided but not defined: -i inventory.yaml ...`).
+
+## `apply --detach`
+
+`apply --detach` does the same checks as `apply` (it loads and renders the files, connects to each host and
+checks sudo), then starts on each host a job that applies that host's state there, and exits. The job keeps
+running to the end if the SSH connection drops or this PC turns off. Without `--detach`, every command works
+exactly as before.
+
+```sh
+nxgans apply --detach -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --timeout 3h
+```
+
+It prints one line per host, as each one is launched:
+
+```
+web1: job 20261127T130000Z-3fa9c1 launched; follow it with: nxgans jobs status -i inventory.yaml --host web1 20261127T130000Z-3fa9c1
+web2: not launched: service mode needs linger for deploy on web2: ask an administrator to run "loginctl enable-linger deploy"
+```
+
+Exit codes: `0` every host was launched, `1` a host could not be launched (the others still are), `2` usage
+or file error. `--parallel <n>` launches up to `n` hosts at once.
+
+- **Which hosts.** Linux hosts with systemd. A host with `user: root` or `become: true` runs its job as a
+  transient system unit as root; the sudo password is used once, at launch, and never written anywhere. Any
+  other host runs it as a user unit of its SSH user, which needs linger (`loginctl enable-linger <user>`, done
+  by an administrator; nxgans never enables it). A host without systemd, or a Windows host, is refused before
+  anything is written: plain `apply` still works there.
+- **Only one job per host.** While a host's job runs, `apply --detach`, a plain `apply`, `run` and an apply
+  from `tui` all refuse that host with `<host>: job <id> is running (nxgans jobs status)`, so nothing races the
+  job; the other hosts go on. `plan` only reads and is not refused.
+- **The binary.** The job runs the same nxgans version. This PC sends it over the same SSH connection to
+  `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/...` for a user unit) and reuses it while
+  its SHA-256 matches; the host never needs internet for it. For a host of another platform (`linux/arm64`
+  from an `amd64` PC), the binary is downloaded from the installer site (or `NXGANS_BASE_URL`) when the site
+  publishes this same version, checked against its `SHA256SUMS`. Otherwise the host is refused with
+  `no nxgans <version> binary for linux/arm64: pass --runner-binary`; `--runner-binary <file>` gives the binary
+  (it is checked by running it with `-V` on the host).
+- **Secrets.** What the job applies is sent encrypted with a key made for that job only. The key is kept in
+  RAM on the host (`/run`) and deleted by the job when it starts; nothing secret stays on the host's disk
+  except the files the state itself writes.
 
 ## `adopt`
 
@@ -139,6 +183,7 @@ nxgans secrets rekey *.age
 | `NXGANS_SSH_PASS` | `plan`, `apply`, `tui` | SSH login password, instead of `--ask-ssh-pass` |
 | `NXGANS_BECOME_PASS` | `plan`, `apply`, `tui` | sudo password, instead of `--ask-become-pass` |
 | `NXGANS_AGE_KEY_FILE` | all | age private key, when `--age-key` is not given |
+| `NXGANS_BASE_URL` | `apply --detach` | installer site runner binaries for other platforms are downloaded from (default `https://nxgans.nexuragrid.com`) |
 | `VISUAL`, `EDITOR` | `secrets edit`, `tui` (`e`) | editor to open; run through `sh` (`EDITOR="code --wait"` works); falls back to `vi` |
 
 `NXGANS_SSH_PASS` and `NXGANS_BECOME_PASS` are **not** passed to a `proxy_command` (for example

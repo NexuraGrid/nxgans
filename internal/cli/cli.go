@@ -19,6 +19,7 @@ import (
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/tui"
 )
 
@@ -36,6 +37,7 @@ const (
 type Dialer = app.Dialer
 
 const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
+       nxgans apply --detach -i <inventory.yaml> -s <state.yaml> [--timeout <duration>] [--runner-binary <file>] [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>]
        nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
@@ -45,7 +47,9 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
 Commands:
   plan     show what would change on each host, without modifying anything; with --detailed-exitcode
            (plan only) exit 0 when nothing would change, 2 when changes are pending, 1 on any error
-  apply    apply the changes needed to reach the desired state
+  apply    apply the changes needed to reach the desired state; with --detach, each host runs its
+           apply as a job of its own (a transient systemd unit) that finishes even if the connection
+           or this PC goes away, and nxgans exits once every job is launched
   run      run the named manual commands of the state (manual: true) now, on the selected hosts
   tui      optional terminal UI: pick hosts, review the plan and apply it
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts
@@ -119,6 +123,9 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
 	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
 	detailedFlag := fs.Bool("detailed-exitcode", false, "plan only: exit 0 when no host has changes, 2 when changes are pending, 1 on any error")
+	detach := fs.Bool("detach", false, "apply only: launch each host's apply as a job that runs on the host to the end, whatever happens to this connection")
+	timeout := fs.Duration("timeout", defaultTimeout, "with --detach: the time limit of each job (45m, 3h); when it runs out the job stops as timeout")
+	runnerBinary := fs.String("runner-binary", "", "with --detach: the nxgans binary for the hosts to run their job with (for offline use or another platform)")
 	// Known before parsing, so invalid arguments also exit 1 with the flag.
 	detailed = cmd == "plan" && askedDetailed(rest)
 	if err := fs.Parse(rest); err != nil {
@@ -128,6 +135,30 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	if *detailedFlag && cmd != "plan" {
 		fmt.Fprintln(stderr, "error: --detailed-exitcode is only for plan")
 		return ExitUsage, false, false
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *detach && cmd != "apply" {
+		fmt.Fprintln(stderr, "error: --detach is only for apply")
+		return ExitUsage, detailed, false
+	}
+	if *detach && *verbose {
+		fmt.Fprintln(stderr, "error: -v does not apply to --detach: the job prints on the host (its log)")
+		return ExitUsage, detailed, false
+	}
+	if !*detach && (set["timeout"] || set["runner-binary"]) {
+		fmt.Fprintln(stderr, "error: --timeout and --runner-binary need --detach")
+		return ExitUsage, detailed, false
+	}
+	if *runnerBinary != "" {
+		if info, err := os.Stat(*runnerBinary); err != nil || !info.Mode().IsRegular() {
+			fmt.Fprintf(stderr, "error: --runner-binary %s is not a file\n", *runnerBinary)
+			return ExitUsage, detailed, false
+		}
+	}
+	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "error: --timeout must be more than zero")
+		return ExitUsage, detailed, false
 	}
 	if *parallel < 1 {
 		fmt.Fprintln(stderr, "error: --parallel must be at least 1")
@@ -175,15 +206,25 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		}
 	}
 
+	if *detach {
+		return runDetach(ctx, hosts, states, dial, detachOptions{inventory: *inv, timeout: *timeout, runnerBinary: *runnerBinary, parallel: *parallel}, stdout), false, false
+	}
+
 	mode := app.Plan
 	report := cmd
 	if cmd == "apply" || cmd == "run" {
 		mode, report = app.Apply, "apply"
 	}
 	code = ExitOK
+	var guard func(context.Context, nxyaml.Host, ports.Transport) error
+	if mode == app.Apply {
+		guard = jobGuard // a host whose detached job runs is left to it
+	}
 	printHost := func(w io.Writer, r app.HostResult) {
 		if r.DialErr != nil {
 			fmt.Fprintf(w, "  ! connection failed: %v\n", r.DialErr)
+		} else if r.Refused != nil {
+			fmt.Fprintf(w, "  ! %v\n", r.Refused)
 		} else {
 			printReport(w, r.Report, report, *verbose)
 			if n, _ := changeCount(r.Report, report); n > 0 {
@@ -198,6 +239,7 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		app.Execute(ctx, mode, hosts, states, dial, app.Events{
 			HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
 			HostDone:  func(r app.HostResult) { printHost(stdout, r) },
+			Guard:     guard,
 		})
 		return code, detailed, pending
 	}
@@ -210,11 +252,14 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 			printHost(&b, r)
 			stdout.Write(b.Bytes())
 		},
+		Guard: guard,
 	}, *parallel)
 	fmt.Fprintln(stdout, "== summary")
 	for _, r := range results {
 		if r.DialErr != nil {
 			fmt.Fprintf(stdout, "%s: connection failed\n", r.Host.Name)
+		} else if r.Refused != nil {
+			fmt.Fprintf(stdout, "%v\n", r.Refused)
 		} else {
 			fmt.Fprintln(stdout, reportSummary(r.Report, report))
 		}
@@ -308,7 +353,7 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 		setPasswords(s.Hosts, sshPass, becomePass)
 		return s, nil
 	}
-	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial}); err != nil {
+	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial, Guard: jobGuard}); err != nil {
 		fmt.Fprintln(stderr, "error:", err) // ErrApplyFailed included: exit 1 like plan/apply
 		return ExitFailed
 	}

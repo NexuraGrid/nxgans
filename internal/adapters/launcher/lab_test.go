@@ -219,3 +219,78 @@ func TestLabJobRunsOutOfTime(t *testing.T) {
 	}
 	assertCleanedUp(t, j, "/run/nxgans/jobs/"+j.ID+".key", tg.JobsRoot(), "systemctl")
 }
+
+// The real CLI: apply --detach sends its own binary over SSH, launches the
+// job and exits; the job applies the state on the host after the CLI is
+// gone. A second launch reuses the binary.
+func TestLabApplyDetach(t *testing.T) {
+	bin := labEnv(t, "NXGANS_LAB_RUNNER")
+	dir := t.TempDir()
+	inv := dir + "/inventory.yaml"
+	state := dir + "/state.yaml"
+	must(t, os.WriteFile(inv, []byte("hosts:\n"+
+		"  - name: lab-root\n    address: 127.0.0.1\n    port: "+labEnv(t, "NXGANS_LAB_PORT")+"\n    user: admin\n    become: true\n"+
+		"    key: "+labEnv(t, "NXGANS_LAB_KEY")+"\n    known_hosts: "+labEnv(t, "NXGANS_LAB_KNOWN_HOSTS")+"\n"+
+		"  - name: lab-user\n    address: 127.0.0.1\n    port: "+labEnv(t, "NXGANS_LAB_PORT")+"\n    user: lingered\n"+
+		"    key: "+labEnv(t, "NXGANS_LAB_KEY")+"\n    known_hosts: "+labEnv(t, "NXGANS_LAB_KNOWN_HOSTS")+"\n"), 0o600))
+	must(t, os.WriteFile(state, []byte("commands:\n  - name: mark\n    run: sleep 8; id -un > /var/tmp/lab/detach.$(id -un)\n    always: true\n"), 0o600))
+	inLab(t, "rm -f /var/tmp/lab/detach.*")
+
+	launch := func() map[string]string {
+		cmd := exec.Command(bin, "apply", "--detach", "-i", inv, "-s", state, "--parallel", "2")
+		cmd.Env = append(os.Environ(), "NXGANS_BECOME_PASS=lab")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("apply --detach: %v\n%s", err, out)
+		}
+		ids := map[string]string{}
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 4 || f[1] != "job" || f[3] != "launched;" {
+				t.Fatalf("unexpected line %q\n%s", line, out)
+			}
+			ids[strings.TrimSuffix(f[0], ":")] = f[2]
+		}
+		if len(ids) != 2 {
+			t.Fatalf("launched %v\n%s", ids, out)
+		}
+		return ids
+	}
+	wait := func(ids map[string]string) {
+		for host, root := range map[string]string{"lab-root": "/var/lib/nxgans/jobs", "lab-user": "/home/lingered/.local/state/nxgans/jobs"} {
+			if st := waitEnd(t, root+"/"+ids[host], 90*time.Second); st.State != jobdir.Succeeded {
+				t.Fatalf("%s: %+v\n%s", host, st, dump(t, root+"/"+ids[host]))
+			}
+		}
+	}
+
+	plain := func(args ...string) (string, int) {
+		cmd := exec.Command(bin, append([]string{"apply", "-i", inv, "-s", state, "--host", "lab-root"}, args...)...)
+		cmd.Env = append(os.Environ(), "NXGANS_BECOME_PASS=lab")
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+
+	ids := launch()
+	// A plain apply leaves the host to its running job.
+	if out, code := plain(); code != 1 || !strings.Contains(out, "  ! lab-root: job "+ids["lab-root"]+" is running (nxgans jobs status)") {
+		t.Fatalf("plain apply during the job: exit %d\n%s", code, out)
+	}
+	wait(ids)
+	// Once it ended, a plain apply runs as always.
+	if out, code := plain(); code != 0 || !strings.Contains(out, "lab-root: 1 change(s) applied") {
+		t.Fatalf("plain apply after the job: exit %d\n%s", code, out)
+	}
+	if got := inLab(t, "cat /var/tmp/lab/detach.root /var/tmp/lab/detach.lingered"); got != "root\nlingered" {
+		t.Fatalf("ran as %q", got)
+	}
+	if got := inLab(t, "ls /var/lib/nxgans/bin /home/lingered/.local/lib/nxgans/bin; stat -c %U:%a /var/lib/nxgans/bin/lab/nxgans /home/lingered/.local/lib/nxgans/bin/lab/nxgans"); got != "/home/lingered/.local/lib/nxgans/bin:\nlab\n\n/var/lib/nxgans/bin:\nlab\nroot:755\nlingered:755" {
+		t.Fatalf("binaries:\n%s", got)
+	}
+	before := inLab(t, "stat -c %Y /var/lib/nxgans/bin/lab/nxgans")
+	time.Sleep(1100 * time.Millisecond)
+	wait(launch())
+	if after := inLab(t, "stat -c %Y /var/lib/nxgans/bin/lab/nxgans"); after != before {
+		t.Fatal("the runner binary was sent again although it had not changed")
+	}
+}

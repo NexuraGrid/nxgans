@@ -112,7 +112,7 @@ func TestALockHolderNeverRunsAsCode(t *testing.T) {
 // A home directory with quotes, spaces and $() reaches every script quoted.
 func TestAnOddHomeStaysOneQuotedArgument(t *testing.T) {
 	h := newHost(t)
-	odd := filepath.Join(h.dir, `ho'me $(touch PWN) "x"`)
+	odd := filepath.Join(h.dir, "ho'me `touch PWN` \"x\" ;touch PWN")
 	must(t, os.MkdirAll(odd, 0o700))
 	t.Setenv("HOME", odd)
 	tg := h.probe(local.New())
@@ -145,5 +145,57 @@ func TestALockFromTheFutureIsStale(t *testing.T) {
 	must(t, err)
 	if h.lock() != j.ID {
 		t.Fatalf("lock held by %q", h.lock())
+	}
+}
+
+// systemd would expand % and $ in the unit's command: such a path is
+// refused before anything is written.
+func TestLaunchRefusesPathsSystemdWouldExpand(t *testing.T) {
+	for _, home := range []string{"h%n", "h$USER"} {
+		h := newHost(t)
+		odd := filepath.Join(h.dir, home)
+		must(t, os.MkdirAll(odd, 0o700))
+		t.Setenv("HOME", odd)
+		tg := h.probe(local.New())
+		_, err := launcher.Launch(ctx, local.New(), tg, runner, job(), start)
+		if err == nil || !strings.Contains(err.Error(), "holds % or $, which systemd would expand") {
+			t.Fatalf("%s: err = %v", home, err)
+		}
+		if entries, _ := os.ReadDir(odd); len(entries) != 0 {
+			t.Fatalf("%s: written: %v", home, entries)
+		}
+	}
+	h := newHost(t)
+	tg := h.probe(local.New())
+	if _, err := launcher.Launch(ctx, local.New(), tg, "/opt/nx%i/nxgans", job(), start); err == nil {
+		t.Fatal("a runner path with % was accepted")
+	}
+}
+
+// Running uses the lock's own condition, without taking the lock.
+func TestRunningReportsTheJobThatHoldsTheLock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(h *fakeHost)
+		want  string
+	}{
+		"no job ever ran": {func(*fakeHost) {}, ""},
+		"a unit runs": {func(h *fakeHost) {
+			holdLock(t, h, time.Hour)
+			h.write("state.nxgans-job-"+other+".service", "active\n")
+		}, other},
+		"a job is being launched": {func(h *fakeHost) { holdLock(t, h, 5*time.Second) }, other},
+		"a stale lock":            {func(h *fakeHost) { holdLock(t, h, time.Hour) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			tc.setup(h)
+			got, err := launcher.Running(ctx, local.New(), false)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+			if tc.want != "" && h.lock() != other {
+				t.Fatal("Running changed the lock")
+			}
+		})
 	}
 }
