@@ -141,3 +141,16 @@ func TestTakeRefusesADirectoryOrAFIFO(t *testing.T) {
 		t.Fatalf("a FIFO: %v", err)
 	}
 }
+
+// A key the runner cannot even open (mode 0000) is refused and deleted.
+func TestTakeDeletesAKeyItCannotOpen(t *testing.T) {
+	p := keyFile(t, "job1", "AGE-SECRET-KEY-1ABC", 0o600)
+	os.Chmod(p, 0)
+	_, err := jobkey.Take("/j/job1")
+	if err == nil || errors.Is(err, jobkey.ErrGone) || strings.Contains(err.Error(), "AGE-SECRET") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the key is still there")
+	}
+}

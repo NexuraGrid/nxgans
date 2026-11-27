@@ -35,6 +35,7 @@ func take(_, id string) (string, error) {
 		os.Remove(p) // the link only, never its target
 		return "", fmt.Errorf("job key %s is not a regular file", p)
 	case err != nil:
+		os.Remove(p) // a key that cannot be used is not left behind either
 		return "", fmt.Errorf("job key: %w", err)
 	}
 	defer f.Close()
