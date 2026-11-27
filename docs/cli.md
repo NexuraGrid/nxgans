@@ -1,7 +1,7 @@
 # CLI reference
 
 ```
-nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [-v]
+nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
 nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
 nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 ```
@@ -48,6 +48,7 @@ on `plan` and `apply`.
 | `--group <name>` | run only against the hosts of this inventory group (cannot be combined with `--host`) |
 | `--ask-ssh-pass` | prompt once for an SSH login password used for every selected host; the key is still tried first ([password login](connection/password-login.md)) |
 | `--ask-become-pass` | prompt once for the sudo password of hosts with `become: true` ([sudo](connection/sudo.md)) |
+| `--detailed-exitcode` | `plan` only: exit `0` when nothing would change, `2` when changes are pending, `1` on any error ([exit codes](#plan---detailed-exitcode)) |
 | `--parallel <n>` | run up to `n` hosts at once (default `1`: one after another, printed live). With `n` > 1 each host is printed whole when it finishes, in the order hosts finish, then `== summary` lists every host in inventory order. Passwords are still asked once, before any host runs |
 | `-v` | print the shell commands and uploads of each change |
 
@@ -151,6 +152,23 @@ script).
 | `0` | success | written, nothing to adopt, all skipped, or answered `N` | no failed or interrupted apply | success |
 | `1` | a host was unreachable or a resource failed | refused, a host could not be read, or input ended | an apply failed or was interrupted | the operation failed |
 | `2` | usage error, or a file could not be loaded | usage error, a file could not be loaded, no terminal, or missing recipients | usage error | usage error |
+
+### `plan --detailed-exitcode`
+
+For pipelines and drift checks, `plan --detailed-exitcode` uses the Terraform convention instead:
+
+| Code | Meaning |
+|------|---------|
+| `0` | no host has changes pending (notes such as `? ... not managed` are not changes) |
+| `1` | any error: a host was unreachable, a resource failed, or a usage or file error |
+| `2` | at least one host has changes pending, and nothing failed |
+
+The flag is only for `plan`; with `apply` or `run` it is a usage error. Without it the codes above stay as they are.
+
+```sh
+nxgans plan -i inventory.yaml -s state.yaml --detailed-exitcode
+case $? in 0) echo "in sync" ;; 2) echo "drift: changes pending" ;; *) echo "plan failed"; exit 1 ;; esac
+```
 
 ## Output
 

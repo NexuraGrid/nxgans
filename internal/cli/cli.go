@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -26,12 +27,15 @@ const (
 	ExitOK     = 0
 	ExitFailed = 1
 	ExitUsage  = 2
+	// ExitChanges is plan --detailed-exitcode with changes pending; with that
+	// flag every error exits ExitFailed.
+	ExitChanges = 2
 )
 
 // Dialer opens a transport to a host.
 type Dialer = app.Dialer
 
-const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
+const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
        nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
@@ -39,7 +43,8 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
        nxgans -V | -version | --version | version
 
 Commands:
-  plan     show what would change on each host, without modifying anything
+  plan     show what would change on each host, without modifying anything; with --detailed-exitcode
+           (plan only) exit 0 when nothing would change, 2 when changes are pending, 1 on any error
   apply    apply the changes needed to reach the desired state
   run      run the named manual commands of the state (manual: true) now, on the selected hosts
   tui      optional terminal UI: pick hosts, review the plan and apply it
@@ -68,6 +73,25 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
 	}
+	code, detailed, pending := runHosts(ctx, args, stdout, stderr, dial)
+	if !detailed {
+		return code
+	}
+	// --detailed-exitcode (plan only), like Terraform: 0 no changes, 2 changes
+	// pending, 1 any error (usage and file errors included).
+	switch {
+	case code != ExitOK:
+		return ExitFailed
+	case pending:
+		return ExitChanges
+	}
+	return ExitOK
+}
+
+// runHosts runs plan, apply or run. It also reports whether plan was asked
+// for --detailed-exitcode (also when the arguments are invalid) and whether a
+// host has changes pending.
+func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dialer) (code int, detailed, pending bool) {
 	cmd := args[0]
 	// "nxgans run" takes command names before or after the flags.
 	var names []string
@@ -91,52 +115,60 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	var secretFiles stringList
 	fs.Var(&secretFiles, "secrets", "secrets file: plain YAML (mode 0600) or age-encrypted; repeat to layer files, later ones win")
 	ageKey := fs.String("age-key", "", "age private key for encrypted secrets (default: $NXGANS_AGE_KEY_FILE or ~/.config/nxgans/age.key)")
+	detailedFlag := fs.Bool("detailed-exitcode", false, "plan only: exit 0 when no host has changes, 2 when changes are pending, 1 on any error")
+	// Known before parsing, so invalid arguments also exit 1 with the flag.
+	detailed = cmd == "plan" && askedDetailed(rest)
 	if err := fs.Parse(rest); err != nil {
-		return ExitUsage
+		return ExitUsage, detailed, false
+	}
+	detailed = cmd == "plan" && *detailedFlag
+	if *detailedFlag && cmd != "plan" {
+		fmt.Fprintln(stderr, "error: --detailed-exitcode is only for plan")
+		return ExitUsage, false, false
 	}
 	if *parallel < 1 {
 		fmt.Fprintln(stderr, "error: --parallel must be at least 1")
-		return ExitUsage
+		return ExitUsage, detailed, false
 	}
 	if cmd == "run" {
 		names = append(names, fs.Args()...)
 		if len(names) == 0 {
 			fmt.Fprintln(stderr, "error: nxgans run needs the name of a manual command")
 			fs.Usage()
-			return ExitUsage
+			return ExitUsage, detailed, false
 		}
 	}
 	if *inv == "" || *statePath == "" {
 		fmt.Fprintln(stderr, "error: -i and -s are required")
 		fs.Usage()
-		return ExitUsage
+		return ExitUsage, detailed, false
 	}
 
 	session, err := app.Open(app.Options{Inventory: *inv, State: *statePath, SecretFiles: secretFiles, AgeKeyFile: resolveAgeKeyIf(secretFiles, *ageKey)})
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		return ExitUsage, detailed, false
 	}
 	hosts, err := app.SelectHosts(session.Hosts, *only, *group)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		return ExitUsage, detailed, false
 	}
 	if code := setSSHPassword(hosts, *askSSHPass, stderr); code != ExitOK {
-		return code
+		return code, detailed, pending
 	}
 	if code := setBecomePassword(hosts, *askBecomePass, stderr); code != ExitOK {
-		return code
+		return code, detailed, pending
 	}
 	states, err := session.Render(hosts)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		return ExitUsage, detailed, false
 	}
 	if cmd == "run" {
 		if states, err = app.SelectManual(states, names); err != nil {
 			fmt.Fprintln(stderr, "error:", err)
-			return ExitUsage
+			return ExitUsage, detailed, false
 		}
 	}
 
@@ -145,12 +177,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if cmd == "apply" || cmd == "run" {
 		mode, report = app.Apply, "apply"
 	}
-	code := ExitOK
+	code = ExitOK
 	printHost := func(w io.Writer, r app.HostResult) {
 		if r.DialErr != nil {
 			fmt.Fprintf(w, "  ! connection failed: %v\n", r.DialErr)
 		} else {
 			printReport(w, r.Report, report, *verbose)
+			if n, _ := changeCount(r.Report, report); n > 0 {
+				pending = true
+			}
 		}
 		if r.Failed() {
 			code = ExitFailed
@@ -161,7 +196,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 			HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
 			HostDone:  func(r app.HostResult) { printHost(stdout, r) },
 		})
-		return code
+		return code, detailed, pending
 	}
 	// Several hosts at once: each host is printed whole when it finishes
 	// (HostDone calls never overlap), then a summary in inventory order.
@@ -181,7 +216,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 			fmt.Fprintln(stdout, reportSummary(r.Report, report))
 		}
 	}
-	return code
+	return code, detailed, pending
 }
 
 // becomePassword reads NXGANS_BECOME_PASS or, with ask, prompts once.
@@ -426,17 +461,44 @@ func printReport(w io.Writer, rep domain.HostReport, cmd string, verbose bool) {
 
 // reportSummary is the last line printReport prints for rep.
 func reportSummary(rep domain.HostReport, cmd string) string {
-	n, failed := 0, 0
+	n, failed := changeCount(rep, cmd)
+	return summaryLine(rep.Host, n, failed, cmd)
+}
+
+// changeCount counts the changes and the failed resources of rep as
+// printReport does: in apply, the changes of a failed resource are not counted.
+func changeCount(rep domain.HostReport, cmd string) (n, failed int) {
 	for _, r := range rep.Resources {
 		if r.Err != nil {
 			failed++
 			if cmd == "apply" {
-				continue // its changes are not counted
+				continue
 			}
 		}
 		n += len(r.Changes)
 	}
-	return summaryLine(rep.Host, n, failed, cmd)
+	return n, failed
+}
+
+// askedDetailed reports whether args set --detailed-exitcode (or
+// -detailed-exitcode, with or without a true value), before the flags are
+// parsed.
+func askedDetailed(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		if name != "detailed-exitcode" || !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !hasValue {
+			return true
+		}
+		b, err := strconv.ParseBool(value)
+		return err == nil && b
+	}
+	return false
 }
 
 func summaryLine(host string, n, failed int, cmd string) string {
