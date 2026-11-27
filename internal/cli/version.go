@@ -16,13 +16,7 @@ var Version = ""
 // can compare their build against the repository.
 func versionString() string {
 	info, ok := debug.ReadBuildInfo()
-	v := Version
-	if v == "" {
-		v = "dev"
-		if ok {
-			v = moduleVersion(info.Main.Version, buildSetting(info, "vcs.revision"))
-		}
-	}
+	v := versionNumber()
 	if !ok {
 		return "nxgans " + v
 	}
@@ -55,6 +49,19 @@ func versionString() string {
 		return "nxgans " + v
 	}
 	return "nxgans " + v + " (" + strings.Join(extra, ", ") + ")"
+}
+
+// versionNumber is the version alone, as -V shows it first ("v1.2.3",
+// "v1.2.3-dev", "dev").
+func versionNumber() string {
+	if Version != "" {
+		return Version
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	return moduleVersion(info.Main.Version, buildSetting(info, "vcs.revision"))
 }
 
 func buildSetting(info *debug.BuildInfo, key string) string {

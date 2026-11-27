@@ -577,6 +577,8 @@ internal/engine/        plan / apply over a list of resources
 internal/modules/       user, group, file, sudoers
 internal/adapters/ssh/  Transport over SSH
 internal/adapters/become/  runs commands through sudo
+internal/adapters/local/   Transport on the machine itself (detached jobs)
+internal/adapters/bundle/  the job bundle of a detached job
 internal/adapters/yaml/ inventory and state loading
 internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
 internal/adapters/agecrypt/    age encryption

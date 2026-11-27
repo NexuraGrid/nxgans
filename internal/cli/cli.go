@@ -66,6 +66,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if len(args) > 0 && args[0] == "tui" {
 		return runTUI(ctx, args[1:], stderr, dial)
 	}
+	if len(args) > 0 && args[0] == "runner" {
+		return runRunner(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "adopt" {
 		return runAdopt(ctx, args[1:], stdout, stderr, dial)
 	}
