@@ -582,6 +582,7 @@ internal/adapters/bundle/  the job bundle of a detached job (sealed with age)
 internal/adapters/jobkey/  the job key, kept in RAM and used once
 internal/adapters/jobdir/  job status, log, report, lock and retention on the target
 internal/adapters/launcher/ starts a detached job as a transient systemd unit
+internal/adapters/runnerbin/ puts the runner binary on the target, checked by SHA-256
 internal/adapters/yaml/ inventory and state loading
 internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
 internal/adapters/agecrypt/    age encryption

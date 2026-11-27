@@ -112,7 +112,7 @@ func TestALockHolderNeverRunsAsCode(t *testing.T) {
 // A home directory with quotes, spaces and $() reaches every script quoted.
 func TestAnOddHomeStaysOneQuotedArgument(t *testing.T) {
 	h := newHost(t)
-	odd := filepath.Join(h.dir, `ho'me $(touch PWN) "x"`)
+	odd := filepath.Join(h.dir, "ho'me `touch PWN` \"x\" ;touch PWN")
 	must(t, os.MkdirAll(odd, 0o700))
 	t.Setenv("HOME", odd)
 	tg := h.probe(local.New())
@@ -145,5 +145,29 @@ func TestALockFromTheFutureIsStale(t *testing.T) {
 	must(t, err)
 	if h.lock() != j.ID {
 		t.Fatalf("lock held by %q", h.lock())
+	}
+}
+
+// systemd would expand % and $ in the unit's command: such a path is
+// refused before anything is written.
+func TestLaunchRefusesPathsSystemdWouldExpand(t *testing.T) {
+	for _, home := range []string{"h%n", "h$USER"} {
+		h := newHost(t)
+		odd := filepath.Join(h.dir, home)
+		must(t, os.MkdirAll(odd, 0o700))
+		t.Setenv("HOME", odd)
+		tg := h.probe(local.New())
+		_, err := launcher.Launch(ctx, local.New(), tg, runner, job(), start)
+		if err == nil || !strings.Contains(err.Error(), "holds % or $, which systemd would expand") {
+			t.Fatalf("%s: err = %v", home, err)
+		}
+		if entries, _ := os.ReadDir(odd); len(entries) != 0 {
+			t.Fatalf("%s: written: %v", home, entries)
+		}
+	}
+	h := newHost(t)
+	tg := h.probe(local.New())
+	if _, err := launcher.Launch(ctx, local.New(), tg, "/opt/nx%i/nxgans", job(), start); err == nil {
+		t.Fatal("a runner path with % was accepted")
 	}
 }

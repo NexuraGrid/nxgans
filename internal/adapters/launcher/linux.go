@@ -152,6 +152,12 @@ func Launch(ctx context.Context, t ports.Transport, tg Target, runner string, b 
 	if !path.IsAbs(runner) {
 		return Job{}, fmt.Errorf("%s: the runner binary must be an absolute path, got %q", tg.Host, runner)
 	}
+	// systemd expands % specifiers and $VARIABLES in the command it runs.
+	for _, p := range []string{runner, tg.JobsRoot()} {
+		if strings.ContainsAny(p, "%$") {
+			return Job{}, fmt.Errorf("%s: %s holds %% or $, which systemd would expand: service mode cannot use it", tg.Host, p)
+		}
+	}
 	sealed, key, err := bundle.Seal(b)
 	if err != nil {
 		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
