@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
@@ -72,6 +73,9 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "warning:", err)
 		job = jobdir.New(dir)
 	}
+	// The job's hooks, once its bundle is open; before that it has none to
+	// fire (and an interrupted job never fires them).
+	var hs []hooks.Hook
 	// refuse ends a job that cannot start: its bundle is deleted and its
 	// state written, so nxgans jobs can tell why.
 	refuse := func(state string, code int, err error) int {
@@ -83,6 +87,7 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		if werr := job.Finish(state, err.Error(), nil, now()); werr != nil {
 			fmt.Fprintln(stderr, "error:", werr)
 		}
+		jobHooks(hs, job, nil, stderr)
 		return code
 	}
 	if errors.Is(keyErr, jobkey.ErrGone) {
@@ -99,6 +104,7 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err != nil {
 		return refuse(jobdir.Failed, ExitUsage, err)
 	}
+	hs = b.Hooks
 	if b.OS != runtime.GOOS {
 		return refuse(jobdir.Failed, ExitUsage, fmt.Errorf("the job of %s is for %s, this runner runs on %s", b.Host, b.OS, runtime.GOOS))
 	}
@@ -148,5 +154,7 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitFailed
 	}
+	// After the end is written, so nxgans jobs sees it while they are sent.
+	jobHooks(hs, job, report, out)
 	return code
 }

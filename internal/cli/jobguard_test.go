@@ -112,3 +112,15 @@ func TestTheJobCheckReadsTheHostsLock(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A host left to its running job fires its failure hooks with the refusal
+// as the reason and its end time.
+func TestApplyFiresTheHooksOfARefusedHost(t *testing.T) {
+	inv, state := hookedFiles(t, "  - on: [failure]\n    ntfy: https://ntfy.sh/topic\n")
+	busyOn(t, "web1")
+	f := recordHooks(t)
+	run(t, applyFake(), "apply", "-i", inv, "-s", state, "--host", "web1")
+	if len(f.events) != 1 || f.events[0].State != "failed" || !strings.Contains(f.events[0].Reason, "is running") || f.events[0].Finished.IsZero() {
+		t.Fatalf("events %+v", f.events)
+	}
+}

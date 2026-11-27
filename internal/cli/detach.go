@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
@@ -58,7 +59,7 @@ type detachOptions struct {
 // runDetach is "apply --detach": it launches one job per host, up to
 // o.parallel at a time, and prints one line per host as it is launched. It
 // exits ExitOK when every host was launched, ExitFailed otherwise.
-func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resource, dial app.Dialer, o detachOptions, stdout io.Writer) int {
+func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resource, hookLists [][]hooks.Hook, dial app.Dialer, o detachOptions, stdout io.Writer) int {
 	src := runnerbin.Source{Version: versionNumber(), Override: o.runnerBinary, Own: os.Executable,
 		LocalOS: runtime.GOOS, LocalArch: runtime.GOARCH, BaseURL: siteURL()}
 	bins := &binaries{src: src, picked: map[string]pickResult{}}
@@ -72,7 +73,7 @@ func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resour
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			id, err := launchHost(ctx, h, states[i], dial, bins, o)
+			id, err := launchHost(ctx, h, states[i], hookLists[i], dial, bins, o)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -89,7 +90,7 @@ func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resour
 
 // launchHost connects to h, checks it can run a detached job, puts the
 // runner binary there and launches the job of state.
-func launchHost(ctx context.Context, h nxyaml.Host, state []ports.Resource, dial app.Dialer, bins *binaries, o detachOptions) (string, error) {
+func launchHost(ctx context.Context, h nxyaml.Host, state []ports.Resource, hs []hooks.Hook, dial app.Dialer, bins *binaries, o detachOptions) (string, error) {
 	if h.OS == nxyaml.OSWindows {
 		return "", fmt.Errorf("service mode is not supported on %s yet: it is a Windows host", h.Name)
 	}
@@ -116,7 +117,7 @@ func launchHost(ctx context.Context, h nxyaml.Host, state []ports.Resource, dial
 		return "", err
 	}
 	// The runner reads only a bundle of its own version.
-	b := bundle.Bundle{Version: version, Host: h.Name, OS: "linux", Timeout: o.timeout, Resources: state}
+	b := bundle.Bundle{Version: version, Host: h.Name, OS: "linux", Timeout: o.timeout, Resources: state, Hooks: hs}
 	job, err := steps.launch(ctx, t, tg, runner, b, now())
 	if err != nil {
 		return "", err

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
@@ -84,4 +85,12 @@ func SetJobsWait(poll, retry, giveUp time.Duration) func() {
 	old := jobsWait
 	jobsWait.poll, jobsWait.retry, jobsWait.maxRetry, jobsWait.giveUp = poll, retry, retry, giveUp
 	return func() { jobsWait = old }
+}
+
+// SetFireHooks replaces the delivery of hooks and returns a function
+// restoring it.
+func SetFireHooks(f func(context.Context, []hooks.Hook, hooks.Event) []error) func() {
+	old := fireHooks
+	fireHooks = f
+	return func() { fireHooks = old }
 }

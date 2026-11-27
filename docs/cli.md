@@ -120,6 +120,8 @@ or file error. `--parallel <n>` launches up to `n` hosts at once.
   publishes this same version, checked against its `SHA256SUMS`. Otherwise the host is refused with
   `no nxgans <version> binary for linux/arm64: pass --runner-binary`; `--runner-binary <file>` gives the binary
   (it is checked by running it with `-V` on the host).
+- **Hooks.** The host's [hooks](inventory.md#hooks-and-notifiers) go with the job and fire from the host
+  when it ends (also when it is cancelled, as a failure). A plain `apply` fires them from this PC.
 - **Secrets.** What the job applies is sent encrypted with a key made for that job only. The key is kept in
   RAM on the host (`/run`) and deleted by the job when it starts; nothing secret stays on the host's disk
   except the files the state itself writes.
