@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -455,7 +456,9 @@ func TestRunnerStopsAtItsTimeLimit(t *testing.T) {
 func TestRunnerStopsOnSIGTERMAsCancelled(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "after")
 	dir, _ := jobDir(t, job(
-		modules.Command{Name: "term", Run: "kill -TERM $PPID; sleep 10", Always: true},
+		// The runner is this test process; $PPID would be the shell the
+		// command module starts, which dash (unlike bash) keeps.
+		modules.Command{Name: "term", Run: fmt.Sprintf("kill -TERM %d; sleep 10", os.Getpid()), Always: true},
 		modules.Command{Name: "after", Run: "touch '" + marker + "'", Always: true},
 	))
 	start := time.Now()
