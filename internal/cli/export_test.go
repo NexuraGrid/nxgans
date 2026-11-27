@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/ports"
 
@@ -38,3 +39,10 @@ func SetLocalTransport(t ports.Transport) func() {
 
 // VersionNumber is the version a bundle must carry for this binary.
 func VersionNumber() string { return versionNumber() }
+
+// SetClock replaces the clock of the job times "nxgans runner" writes.
+func SetClock(f func() time.Time) func() {
+	old := now
+	now = f
+	return func() { now = old }
+}

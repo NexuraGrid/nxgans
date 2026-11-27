@@ -69,7 +69,7 @@ func TestEveryResourceKindSurvivesARoundTrip(t *testing.T) {
 		fill(v, 0)
 		resources = append(resources, v.Interface().(ports.Resource))
 	}
-	b := bundle.Bundle{Version: "v1.6.0", Host: "web1", OS: "linux", Resources: resources}
+	b := bundle.Bundle{Version: "v1.6.0", Host: "web1", OS: "linux", Timeout: 2 * time.Hour, Resources: resources}
 
 	data, err := bundle.Encode(b)
 	if err != nil {
