@@ -1,6 +1,7 @@
 package jobkey_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
@@ -22,8 +23,16 @@ func TestIDIsTheLastElementOfTheJobDir(t *testing.T) {
 	}
 }
 
+func TestIDAcceptsPlainJobDirs(t *testing.T) {
+	for in, want := range map[string]string{"job1": "job1", "a/b/../job2": "job2", "./job3": "job3", "/x/" + strings.Repeat("a", 128): strings.Repeat("a", 128)} {
+		if got, err := jobkey.ID(in); err != nil || got != want {
+			t.Errorf("ID(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestIDRefusesWhatCannotNameAKey(t *testing.T) {
-	for _, dir := range []string{"/", ".", "/jobs/..", "/jobs/-x", "/jobs/a b", "/jobs/a..b"} {
+	for _, dir := range []string{"", "/", ".", "..", "/jobs/..", "job/..", "/jobs/-x", "/jobs/.hidden", "/jobs/a b", "/jobs/a..b", "jöb", "a\nb", `a\b`, "a:b", "job%2f", "/x/" + strings.Repeat("a", 129)} {
 		if _, err := jobkey.ID(dir); err == nil {
 			t.Errorf("%q accepted", dir)
 		}

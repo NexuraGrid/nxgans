@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
+	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
 	"github.com/NexuraGrid/nxgans/internal/cli"
@@ -256,5 +259,89 @@ func TestRunnerIsNotListedInTheUsage(t *testing.T) {
 	code := cli.Run(context.Background(), nil, &out, &errOut, nil)
 	if code != cli.ExitUsage || strings.Contains(out.String()+errOut.String(), "runner") {
 		t.Fatalf("code=%d usage=%q", code, errOut.String())
+	}
+}
+
+// sealRaw seals plain as it is, to make bundles Seal would never write.
+func sealRaw(t *testing.T, plain []byte) ([]byte, string) {
+	t.Helper()
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := agecrypt.Encrypt(plain, []string{id.Recipient().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed, id.String()
+}
+
+// Every refusal after the job directory is known runs nothing, prints
+// neither the secret nor the key, and deletes the sealed bundle.
+func TestRunnerDeletesTheBundleOnEveryRefusal(t *testing.T) {
+	const secret = "Pr0be-SECRET-value-123"
+	res := modules.EnvFile{Path: "/nonexistent/x/.env", Set: map[string]string{"K": secret}}
+	put := func(dir, keyPath string, sealed []byte, key string) {
+		os.WriteFile(filepath.Join(dir, bundle.SealedFile), sealed, 0o600)
+		os.WriteFile(keyPath, []byte(key), 0o600)
+	}
+	raw := func(spec string) func(dir, k string) {
+		return func(dir, k string) {
+			sealed, key := sealRaw(t, []byte(`{"format":1,"version":"`+cli.VersionNumber()+`","resources":[{"kind":"envfile","spec":`+spec+`}]}`))
+			put(dir, k, sealed, key)
+		}
+	}
+	cases := map[string]func(dir, keyPath string){
+		"invalid key":   func(_, k string) { os.WriteFile(k, []byte("garbage "+secret), 0o600) },
+		"key mode 0644": func(_, k string) { os.Chmod(k, 0o644) },
+		"key symlink": func(_, k string) {
+			data, _ := os.ReadFile(k)
+			real := filepath.Join(filepath.Dir(k), "real")
+			os.WriteFile(real, data, 0o600)
+			os.Remove(k)
+			os.Symlink(real, k)
+		},
+		"unknown field": raw(`{"Path":"x","Set":{"K":"` + secret + `"},"Bogus":"` + secret + `"}`),
+		"type error":    raw(`{"Path":"x","Set":{"K":"` + secret + `"},"Windows":"` + secret + `"}`),
+		"not JSON": func(dir, k string) {
+			sealed, key := sealRaw(t, []byte(secret+" not json"))
+			put(dir, k, sealed, key)
+		},
+		"another OS": func(dir, k string) {
+			b := job(res)
+			b.OS = "plan9"
+			sealed, key, _ := bundle.Seal(b)
+			put(dir, k, sealed, key)
+		},
+		"another version": func(dir, k string) {
+			b := job(res)
+			b.Version = "v0.0.1-other"
+			sealed, key, _ := bundle.Seal(b)
+			put(dir, k, sealed, key)
+		},
+		"truncated bundle": func(dir, _ string) {
+			p := filepath.Join(dir, bundle.SealedFile)
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, data[:len(data)/2], 0o600)
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := porttest.NewFake()
+			defer cli.SetLocalTransport(fake)()
+			dir, keyPath := jobDir(t, job(res))
+			setup(dir, keyPath)
+
+			code, out, errOut := runRunner(t, dir)
+
+			if code != cli.ExitUsage || out != "" || len(fake.Ran) != 0 {
+				t.Fatalf("code=%d out=%q err=%q ran=%v", code, out, errOut, fake.Ran)
+			}
+			if strings.Contains(errOut, secret) || strings.Contains(errOut, "AGE-SECRET-KEY") {
+				t.Fatalf("a secret was printed: %q", errOut)
+			}
+			gone(t, filepath.Join(dir, bundle.SealedFile))
+			gone(t, keyPath)
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
@@ -85,5 +86,58 @@ func TestTakeFallsBackToRunUser(t *testing.T) {
 	_, err := jobkey.Take("/jobs/no-such-job-xyz")
 	if !errors.Is(err, jobkey.ErrGone) || !strings.Contains(err.Error(), "/run/user/") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Every key that fails a check is deleted as well, without its content in
+// the error; a key the checks accept is deleted after it is read.
+func TestTakeDeletesEveryKeyItRefuses(t *testing.T) {
+	for _, m := range []os.FileMode{0o640, 0o604, 0o620, 0o602, 0o601, 0o610, 0o700, 0o400} {
+		p := keyFile(t, "job1", "AGE-SECRET-KEY-1ABC", 0o600)
+		os.Chmod(p, m)
+		_, err := jobkey.Take("/j/job1")
+		if refused := m&0o077 != 0; refused != (err != nil) {
+			t.Errorf("mode %04o: err=%v", m, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "AGE-SECRET") {
+			t.Errorf("mode %04o: the key is in the error", m)
+		}
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("mode %04o: the key is still there", m)
+		}
+	}
+}
+
+func TestTakeDeletesARefusedSymlinkButNotItsTarget(t *testing.T) {
+	p := keyFile(t, "job1", "x", 0o600)
+	os.Remove(p)
+	real := filepath.Join(t.TempDir(), "real")
+	os.WriteFile(real, []byte("AGE-SECRET-KEY-1ABC"), 0o600)
+	os.Symlink(real, p)
+	_, err := jobkey.Take("/j/job1")
+	if err == nil || !strings.Contains(err.Error(), "is not a regular file") || strings.Contains(err.Error(), "AGE-SECRET") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the link is still there")
+	}
+	if data, err := os.ReadFile(real); err != nil || string(data) != "AGE-SECRET-KEY-1ABC" {
+		t.Fatalf("the link target was touched: %q %v", data, err)
+	}
+}
+
+func TestTakeRefusesADirectoryOrAFIFO(t *testing.T) {
+	p := keyFile(t, "job1", "x", 0o600)
+	os.Remove(p)
+	os.Mkdir(p, 0o700)
+	if _, err := jobkey.Take("/j/job1"); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+		t.Fatalf("a directory: %v", err)
+	}
+	os.Remove(p)
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	if _, err := jobkey.Take("/j/job1"); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+		t.Fatalf("a FIFO: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ package jobkey
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -21,12 +22,34 @@ func runtimeDir() string {
 	return "/run/user/" + strconv.Itoa(os.Geteuid())
 }
 
+// take opens the key without following a symbolic link and checks the open
+// file itself, so the file checked is the file read. A key that fails a
+// check is deleted too: a key is never used twice nor left behind.
 func take(_, id string) (string, error) {
 	p := LinuxPath(os.Geteuid() == 0, runtimeDir(), id)
-	info, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("%s: %w", p, ErrGone)
+	case errors.Is(err, syscall.ELOOP):
+		os.Remove(p) // the link only, never its target
+		return "", fmt.Errorf("job key %s is not a regular file", p)
+	case err != nil:
+		return "", fmt.Errorf("job key: %w", err)
 	}
+	defer f.Close()
+	key, checkErr := read(f, p)
+	if err := os.Remove(p); err != nil && checkErr == nil {
+		return "", fmt.Errorf("job key: cannot delete it before use: %w", err)
+	}
+	if checkErr != nil {
+		return "", checkErr
+	}
+	return key, nil
+}
+
+func read(f *os.File, p string) (string, error) {
+	info, err := f.Stat()
 	if err != nil {
 		return "", fmt.Errorf("job key: %w", err)
 	}
@@ -39,12 +62,9 @@ func take(_, id string) (string, error) {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return "", fmt.Errorf("job key %s belongs to another user (uid %d)", p, st.Uid)
 	}
-	data, err := os.ReadFile(p)
+	data, err := io.ReadAll(io.LimitReader(f, 4096))
 	if err != nil {
 		return "", fmt.Errorf("job key: %w", err)
-	}
-	if err := os.Remove(p); err != nil {
-		return "", fmt.Errorf("job key: cannot delete it before use: %w", err)
 	}
 	return strings.TrimSpace(string(data)), nil
 }
