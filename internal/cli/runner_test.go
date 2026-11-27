@@ -568,3 +568,31 @@ func TestRunnerNeverWritesSecretsIntoTheJobState(t *testing.T) {
 		t.Fatalf("code=%d out=%q", code, out)
 	}
 }
+
+// A job whose every resource went through succeeded, even when its time ran
+// out before the runner wrote its end.
+func TestRunnerReportsADoneJobAsSucceededAfterItsLimit(t *testing.T) {
+	b := job(modules.Command{Name: "late", Run: "sleep 0.3", Always: true})
+	b.Timeout = 200 * time.Millisecond
+	dir, _ := jobDir(t, b)
+	defer cli.SetLocalTransport(slowEnd{})()
+
+	code, _, _ := runRunner(t, dir)
+
+	if st := status(t, dir); code != cli.ExitOK || st.State != jobdir.Succeeded || st.Reason != "" {
+		t.Fatalf("code=%d status %+v", code, st)
+	}
+}
+
+// slowEnd runs every command successfully but only returns once the job's
+// time limit has passed, ignoring the context.
+type slowEnd struct{}
+
+func (slowEnd) Run(ctx context.Context, cmd string) (ports.Output, error) {
+	time.Sleep(300 * time.Millisecond)
+	return ports.Output{}, nil
+}
+func (s slowEnd) RunInput(ctx context.Context, cmd string, _ []byte) (ports.Output, error) {
+	return s.Run(ctx, cmd)
+}
+func (slowEnd) Close() error { return nil }

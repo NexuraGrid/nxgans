@@ -12,7 +12,8 @@ import (
 
 // The lock and the retention below run as POSIX sh through a transport, so
 // the launcher runs them over SSH and the runner runs them on the target
-// itself, with the same code. Windows targets get theirs with T5.
+// itself, with the same code. The lock needs flock (util-linux), so it is
+// for Linux targets; Windows targets get theirs with T5.
 
 // BusyError is returned by Acquire when another job of the host is running.
 type BusyError struct{ Holder string }

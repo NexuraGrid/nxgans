@@ -52,7 +52,7 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	stopped, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
 	defer func() {
-		if runtime.GOOS != "windows" { // Windows jobs get their lock with T5
+		if runtime.GOOS == "linux" { // the lock needs flock (util-linux); Windows gets its own with T5
 			releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
 			if err := jobdir.Release(releaseCtx, local.New(), filepath.Dir(filepath.Clean(dir)), id); err != nil {
@@ -108,8 +108,7 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 
 	if err := job.Start(b.Host, versionNumber(), now()); err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return ExitFailed
+		return refuse(jobdir.Failed, ExitFailed, err)
 	}
 	logFile, err := job.OpenLog()
 	if err != nil {
@@ -133,13 +132,17 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	printReport(out, rep, "apply", false)
 
 	state, reason, code := jobdir.Succeeded, "", ExitOK
-	switch {
-	case stopped.Err() != nil:
-		state, reason, code = jobdir.Failed, jobdir.ReasonCancelled, ExitFailed
-	case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
-		state, reason, code = jobdir.Timeout, fmt.Sprintf("the time limit of %s ran out", b.Timeout), ExitFailed
-	case rep.Failed():
+	// The outcome is what happened to the resources: a job whose every
+	// resource went through succeeded, even if it was stopped or ran out of
+	// time right after. Only a failed job is told apart by why it stopped.
+	if rep.Failed() {
 		state, code = jobdir.Failed, ExitFailed
+		switch {
+		case stopped.Err() != nil:
+			reason = jobdir.ReasonCancelled
+		case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
+			state, reason = jobdir.Timeout, fmt.Sprintf("the time limit of %s ran out", b.Timeout)
+		}
 	}
 	if err := job.Finish(state, reason, report, now()); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
