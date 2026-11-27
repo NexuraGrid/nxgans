@@ -1,0 +1,22 @@
+# Disposable lab for the detached-jobs spike: systemd + sshd, KillUserProcesses=yes.
+#   admin    - in wheel, sudo password "spike" (the become password, used once at launch)
+#   lingered - linger enabled
+#   plain    - no linger
+FROM fedora:43
+RUN dnf -y install systemd openssh-server sudo procps-ng && dnf clean all
+RUN systemctl enable sshd \
+ && useradd -m lingered && useradd -m plain && useradd -m -G wheel admin \
+ && echo 'admin:spike' | chpasswd \
+ && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/lingered \
+ && mkdir -p /etc/systemd/logind.conf.d \
+ && printf '[Login]\nKillUserProcesses=yes\n' > /etc/systemd/logind.conf.d/spike.conf \
+ && install -d -m 1777 /var/tmp/spike
+COPY spike_key.pub /tmp/k.pub
+COPY job.sh /usr/local/bin/spike-job
+RUN chmod 755 /usr/local/bin/spike-job \
+ && for u in lingered plain admin; do \
+      install -d -m 700 -o $u -g $u /home/$u/.ssh; \
+      install -m 600 -o $u -g $u /tmp/k.pub /home/$u/.ssh/authorized_keys; \
+    done
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
