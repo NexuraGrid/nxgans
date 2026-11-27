@@ -149,7 +149,10 @@ func keepOnly(ctx context.Context, t ports.Transport, dir, version, tmp string) 
 	if tmp != "" {
 		script += "mkdir -p -- " + q(path.Dir(final)) + "\nmv -f -- " + q(path.Join(tmp, "nxgans")) + " " + q(final) + "\nrmdir -- " + q(tmp) + "\n"
 	}
-	script += "cd -- " + q(dir) + "\nfor e in *; do [ \"$e\" = " + q(version) + " ] || [ ! -e \"$e\" ] || rm -rf -- \"$e\"; done\n"
+	script += "cd -- " + q(dir) + "\nfor e in *; do [ \"$e\" = " + q(version) + " ] || [ ! -e \"$e\" ] || rm -rf -- \"$e\"; done\n" +
+		// Uploads an interrupted launch left behind; a recent one may be
+		// another launch's, still going.
+		"find . -mindepth 1 -maxdepth 1 -name '.upload.*' -mmin +60 -exec rm -rf -- {} +\n"
 	out, err := t.Run(ctx, script)
 	if err != nil {
 		return fmt.Errorf("install the runner binary: %w", err)
@@ -176,9 +179,16 @@ func versionOf(ctx context.Context, t ports.Transport, file string) (string, err
 	return f[1], nil
 }
 
-// ErrNoBinary is returned by Pick when no runner binary of the operator's
-// version is at hand for the target's platform.
+// ErrNoBinary is matched (errors.Is) by the error Pick returns when no
+// runner binary of the operator's version is at hand for the target's
+// platform.
 var ErrNoBinary = errors.New("no runner binary")
+
+// noBinary is that error; its text is the refusal alone.
+type noBinary struct{ msg string }
+
+func (e *noBinary) Error() string        { return e.msg }
+func (e *noBinary) Is(target error) bool { return target == ErrNoBinary }
 
 // Source says where runner binaries can come from.
 type Source struct {
@@ -213,7 +223,7 @@ func Pick(ctx context.Context, s Source, goos, goarch string) (Binary, error) {
 		}
 		return Binary{Data: data, Version: s.Version}, nil
 	}
-	none := fmt.Errorf("%w: no nxgans %s binary for %s/%s: pass --runner-binary", ErrNoBinary, s.Version, goos, goarch)
+	none := &noBinary{fmt.Sprintf("no nxgans %s binary for %s/%s: pass --runner-binary", s.Version, goos, goarch)}
 	if s.BaseURL == "" || (goarch != "amd64" && goarch != "arm64") {
 		return Binary{}, none
 	}
@@ -252,9 +262,20 @@ func fetch(ctx context.Context, s Source, p string, limit int64) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	client := s.Client
-	if client == nil {
-		client = http.DefaultClient
+	client := http.Client{}
+	if s.Client != nil {
+		client = *s.Client
+	}
+	// The checksums come from the same site, so the connection to it is
+	// what vouches for the binary: never follow it off HTTPS.
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if via[0].URL.Scheme == "https" && r.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect from HTTPS to %s", r.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
 	}
 	resp, err := client.Do(req)
 	if err != nil {

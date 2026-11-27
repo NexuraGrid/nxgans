@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
 	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
@@ -222,7 +223,7 @@ func TestPickRefusesWithoutABinaryOfTheOperatorsVersion(t *testing.T) {
 	} {
 		_, err := runnerbin.Pick(ctx, source(tc.base), "linux", tc.arch)
 		want := "no nxgans v1.5.0 binary for linux/" + tc.arch + ": pass --runner-binary"
-		if !errors.Is(err, runnerbin.ErrNoBinary) || !strings.HasSuffix(err.Error(), want) {
+		if !errors.Is(err, runnerbin.ErrNoBinary) || err.Error() != want {
 			t.Fatalf("%s: err = %v", name, err)
 		}
 	}
@@ -246,5 +247,45 @@ func TestPickPrefersTheGivenBinary(t *testing.T) {
 	b, err := runnerbin.Pick(ctx, s, "linux", "amd64")
 	if err != nil || string(b.Data) != "given" || b.Version != "" {
 		t.Fatalf("%v %q %q", err, b.Data, b.Version)
+	}
+}
+
+// The checksums come from the same site: a redirect off HTTPS is refused.
+func TestPickRefusesARedirectFromHTTPSToHTTP(t *testing.T) {
+	bin := []byte("BIN")
+	plain := site(t, "v1.5.0", bin, bin)
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(tlsSrv.Close)
+	s := source(tlsSrv.URL)
+	s.Client = tlsSrv.Client()
+	if b, err := runnerbin.Pick(ctx, s, "linux", "arm64"); err == nil || len(b.Data) != 0 {
+		t.Fatalf("got %q, %v", b.Data, err)
+	}
+}
+
+// An upload an interrupted launch left behind is removed once it is old;
+// a recent one may be another launch's and stays.
+func TestInstallRemovesOldLeftoverUploads(t *testing.T) {
+	linuxOnly(t)
+	dir := filepath.Join(t.TempDir(), "bin")
+	for _, name := range []string{".upload.old111", ".upload.new222"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(filepath.Join(dir, ".upload.old111"), old, old)
+	if _, _, err := runnerbin.Install(ctx, local.New(), dir, runnerbin.Binary{Data: fakeBinary("v1.0.0"), Version: "v1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := os.ReadDir(dir)
+	var got []string
+	for _, e := range es {
+		got = append(got, e.Name())
+	}
+	if !slices.Equal(got, []string{".upload.new222", "v1.0.0"}) {
+		t.Fatalf("dir holds %v", got)
 	}
 }

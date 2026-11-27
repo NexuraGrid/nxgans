@@ -161,6 +161,7 @@ func TestDetachFlagsAreUsageErrorsOutsideApplyDetach(t *testing.T) {
 		{[]string{"apply", "--detach", "--timeout", "0s"}, "error: --timeout must be more than zero"},
 		{[]string{"apply", "--detach", "--timeout", "-5m"}, "error: --timeout must be more than zero"},
 		{[]string{"apply", "--detach", "--runner-binary", "/no/such/nxgans"}, "error: --runner-binary /no/such/nxgans is not a file"},
+		{[]string{"apply", "--detach", "-v"}, "error: -v does not apply to --detach: the job prints on the host (its log)"},
 	} {
 		code, out, dialed := run(t, porttest.NewFake(), append(tc.args, "-i", inv, "-s", state)...)
 		if code != 2 || !strings.Contains(out, tc.want) || len(dialed) != 0 {
@@ -198,5 +199,38 @@ func TestApplyDetachPassesTheGivenRunnerBinary(t *testing.T) {
 	defer restore()
 	if code, out, _ := run(t, porttest.NewFake(), "apply", "--detach", "--runner-binary", given, "-i", inv, "-s", state, "--host", "web1"); code != 0 || override != given {
 		t.Fatalf("code=%d override=%q\n%s", code, override, out)
+	}
+}
+
+// With no binary for the host's platform, the line is the spec's refusal.
+func TestApplyDetachRefusesAHostWithoutABinaryForItsPlatform(t *testing.T) {
+	inv, state := files(t)
+	t.Setenv("NXGANS_BASE_URL", "http://127.0.0.1:1")
+	t.Cleanup(cli.SetDetachSteps(cli.DetachSteps{
+		Probe: func(_ context.Context, _ ports.Transport, host string, root bool) (launcher.Target, error) {
+			return launcher.Target{Host: host, Root: root}, nil
+		},
+		Platform: func(context.Context, ports.Transport) (string, string, error) { return "linux", "riscv64", nil },
+		Pick:     runnerbin.Pick,
+	}))
+	code, out, _ := run(t, porttest.NewFake(), "apply", "--detach", "-i", inv, "-s", state, "--host", "web1")
+	if code != 1 || out != "web1: not launched: no nxgans "+cli.VersionNumber()+" binary for linux/riscv64: pass --runner-binary\n" {
+		t.Fatalf("code=%d %q", code, out)
+	}
+}
+
+// The follow-up command can be pasted: an inventory path with spaces is
+// quoted.
+func TestApplyDetachQuotesTheInventoryInTheFollowUpCommand(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my servers")
+	os.MkdirAll(dir, 0o700)
+	inv := filepath.Join(dir, "inventory.yaml")
+	state := filepath.Join(dir, "state.yaml")
+	os.WriteFile(inv, []byte("hosts:\n  - name: web1\n    address: 10.0.0.5\n"), 0o600)
+	os.WriteFile(state, []byte("{}\n"), 0o600)
+	fakeDetach(t)
+	_, out, _ := run(t, porttest.NewFake(), "apply", "--detach", "-i", inv, "-s", state)
+	if !strings.Contains(out, "nxgans jobs status -i '"+inv+"' --host web1 ") {
+		t.Fatalf("%q", out)
 	}
 }

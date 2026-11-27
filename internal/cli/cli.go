@@ -142,6 +142,10 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		fmt.Fprintln(stderr, "error: --detach is only for apply")
 		return ExitUsage, detailed, false
 	}
+	if *detach && *verbose {
+		fmt.Fprintln(stderr, "error: -v does not apply to --detach: the job prints on the host (its log)")
+		return ExitUsage, detailed, false
+	}
 	if !*detach && (set["timeout"] || set["runner-binary"]) {
 		fmt.Fprintln(stderr, "error: --timeout and --runner-binary need --detach")
 		return ExitUsage, detailed, false

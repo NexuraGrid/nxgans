@@ -51,7 +51,7 @@ on `plan` and `apply`.
 | `--ask-become-pass` | prompt once for the sudo password of hosts with `become: true` ([sudo](connection/sudo.md)) |
 | `--detailed-exitcode` | `plan` only: exit `0` when nothing would change, `2` when changes are pending, `1` on any error ([exit codes](#plan---detailed-exitcode)) |
 | `--parallel <n>` | run up to `n` hosts at once (default `1`: one after another, printed live). With `n` > 1 each host is printed whole when it finishes, in the order hosts finish, then `== summary` lists every host in inventory order. Passwords are still asked once, before any host runs |
-| `-v` | print the shell commands and uploads of each change |
+| `-v` | print the shell commands and uploads of each change (not with `--detach`: the job prints on the host, in its log) |
 | `--detach` | `apply` only: each host runs its apply as a job of its own, which finishes even if the connection or this PC goes away ([`apply --detach`](#apply---detach)) |
 | `--timeout <duration>` | with `--detach`: the time limit of each job (default `2h`; `45m`, `3h`). When it runs out the job stops and its state is `timeout` |
 | `--runner-binary <file>` | with `--detach`: the nxgans binary the hosts run their job with, instead of this one or the installer site's (offline use, another platform) |

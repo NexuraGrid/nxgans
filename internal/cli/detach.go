@@ -80,7 +80,7 @@ func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resour
 				fmt.Fprintf(stdout, "%s: not launched: %s\n", h.Name, strings.TrimPrefix(err.Error(), h.Name+": "))
 				return
 			}
-			fmt.Fprintf(stdout, "%s: job %s launched; follow it with: nxgans jobs status -i %s --host %s %s\n", h.Name, id, o.inventory, h.Name, id)
+			fmt.Fprintf(stdout, "%s: job %s launched; follow it with: nxgans jobs status -i %s --host %s %s\n", h.Name, id, shellWord(o.inventory), shellWord(h.Name), id)
 		}()
 	}
 	wg.Wait()
@@ -162,4 +162,13 @@ var jobGuard = func(ctx context.Context, h nxyaml.Host, t ports.Transport) error
 		return fmt.Errorf("%s: %w", h.Name, &jobdir.BusyError{Holder: holder})
 	}
 	return nil
+}
+
+// shellWord quotes s for a shell when it holds anything but plain path
+// characters, so the printed command can be pasted as it is.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-+=:,@") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
