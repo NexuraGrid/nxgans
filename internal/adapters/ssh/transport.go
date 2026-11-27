@@ -66,7 +66,7 @@ var _ ports.Transport = (*Transport)(nil)
 
 // Dial connects and authenticates. Unknown or changed host keys are rejected,
 // also when the connection goes through a proxy command or a jump host.
-func Dial(ctx context.Context, cfg Config) (*Transport, error) {
+func Dial(ctx context.Context, cfg Config) (_ *Transport, err error) {
 	if cfg.ProxyCommand != "" && cfg.Jump != "" {
 		return nil, errors.New("set either proxy_command or jump, not both")
 	}
@@ -81,6 +81,15 @@ func Dial(ctx context.Context, cfg Config) (*Transport, error) {
 	auth, err := authMethods(cfg.KeyFile, cfg.Password, agentKeys)
 	if err != nil {
 		return nil, err
+	}
+	if _, keyErr := loadKey(cfg.KeyFile); keyErr != nil && len(agentKeys) > 0 && cfg.Password == "" {
+		// Only the agent keys were offered: when none works, say why the key
+		// file was not, as the error did before agent support.
+		defer func() {
+			if err != nil && strings.Contains(err.Error(), "unable to authenticate") {
+				err = fmt.Errorf("%w; %v (no key of ssh-agent was accepted)", err, keyErr)
+			}
+		}()
 	}
 	hostKeys, err := knownhosts.New(cfg.KnownHostsFile)
 	if err != nil {

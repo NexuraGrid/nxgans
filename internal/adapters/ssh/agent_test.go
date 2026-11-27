@@ -152,3 +152,18 @@ func TestDialWithAnUnreachableOrEmptyAgentKeepsTheKeyError(t *testing.T) {
 		})
 	}
 }
+
+func TestDialAuthFailureWithAgentKeysStillNamesTheKeyFileProblem(t *testing.T) {
+	agentKey, _ := newKey(t)
+	sock, _ := sshAgent(t, agentKey) // a key the server does not accept
+	_, pub := newKey(t)
+	addr, hostKey := authServer(t, accepts{key: pub})
+	cfg := configFor(t, addr, hostKey, filepath.Join(t.TempDir(), "no-such-key"))
+	cfg.AgentSocket = sock
+
+	_, err := nxssh.Dial(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") ||
+		!strings.Contains(err.Error(), "; read ssh key: ") || !strings.HasSuffix(err.Error(), " (no key of ssh-agent was accepted)") {
+		t.Fatalf("err = %v", err)
+	}
+}
