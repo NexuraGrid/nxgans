@@ -75,10 +75,15 @@ type Job struct {
 	Status Status
 }
 
+// New is the job directory dir with no status yet.
+func New(dir string) *Job {
+	return &Job{Dir: dir, Status: Status{ID: filepath.Base(filepath.Clean(dir))}}
+}
+
 // Open opens the job directory dir, with the status the launcher wrote in
 // it, if any.
 func Open(dir string) (*Job, error) {
-	j := &Job{Dir: dir, Status: Status{ID: filepath.Base(filepath.Clean(dir))}}
+	j := New(dir)
 	data, err := os.ReadFile(filepath.Join(dir, StatusFile))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -161,6 +166,11 @@ func writeFile(p string, data []byte) error {
 		return fmt.Errorf("job: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("job: %w", err)
+	}
+	// On disk before the rename, so a power loss never leaves an empty file.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("job: %w", err)
 	}

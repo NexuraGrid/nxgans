@@ -47,12 +47,10 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
-	job, err := jobdir.Open(dir)
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
-	}
-	sealedPath := filepath.Join(dir, bundle.SealedFile)
+	// From here on, a SIGTERM cancels the job instead of killing the runner,
+	// so the cleanup below always runs.
+	stopped, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
 	defer func() {
 		if runtime.GOOS != "windows" { // Windows jobs get their lock with T5
 			releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -62,23 +60,36 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			}
 		}
 	}()
+	sealedPath := filepath.Join(dir, bundle.SealedFile)
+	defer os.Remove(sealedPath)
+	// The key first, before anything else can fail.
+	key, keyErr := jobkey.Take(dir)
 
+	job, err := jobdir.Open(dir)
+	if err != nil {
+		// An unreadable status (cut by a power loss, edited by hand) is
+		// replaced: the runner writes the job's state from now on.
+		fmt.Fprintln(stderr, "warning:", err)
+		job = jobdir.New(dir)
+	}
 	// refuse ends a job that cannot start: its bundle is deleted and its
 	// state written, so nxgans jobs can tell why.
 	refuse := func(state string, code int, err error) int {
 		os.Remove(sealedPath)
 		fmt.Fprintln(stderr, "error:", err)
+		if job.Status.Version == "" {
+			job.Status.Version = versionNumber()
+		}
 		if werr := job.Finish(state, err.Error(), nil, now()); werr != nil {
 			fmt.Fprintln(stderr, "error:", werr)
 		}
 		return code
 	}
-	key, err := jobkey.Take(dir)
-	if errors.Is(err, jobkey.ErrGone) {
-		return refuse(jobdir.Interrupted, ExitFailed, err)
+	if errors.Is(keyErr, jobkey.ErrGone) {
+		return refuse(jobdir.Interrupted, ExitFailed, keyErr)
 	}
-	if err != nil {
-		return refuse(jobdir.Failed, ExitUsage, err)
+	if keyErr != nil {
+		return refuse(jobdir.Failed, ExitUsage, keyErr)
 	}
 	sealed, err := os.ReadFile(sealedPath)
 	if err != nil {
@@ -107,8 +118,6 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	defer logFile.Close()
 	out := io.MultiWriter(stdout, logFile)
 
-	stopped, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
-	defer stop()
 	jobCtx, cancel := stopped, context.CancelFunc(func() {})
 	if b.Timeout > 0 {
 		jobCtx, cancel = context.WithTimeout(stopped, b.Timeout)

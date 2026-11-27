@@ -35,7 +35,7 @@ func jobDir(t *testing.T, b bundle.Bundle) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(t.TempDir(), "20261127T130000Z-ab12")
+	dir := filepath.Join(t.TempDir(), "20261127T130000Z-ab12cd")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -501,5 +501,70 @@ func TestRunnerLeavesTheLockOfAnotherJob(t *testing.T) {
 	runRunner(t, dir)
 	if data, _ := os.ReadFile(lock); string(data) != "20261127T120000Z-000000\n" {
 		t.Fatalf("lock %q", data)
+	}
+}
+
+func TestRunnerWithACorruptStatusStillCleansUp(t *testing.T) {
+	for name, content := range map[string]string{"empty": "", "garbage": "{not json", "wrongtype": `{"started":"x"}`} {
+		t.Run(name, func(t *testing.T) {
+			dir, keyPath := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+			os.WriteFile(filepath.Join(dir, jobdir.StatusFile), []byte(content), 0o600)
+			lock := filepath.Join(filepath.Dir(dir), "lock")
+			os.WriteFile(lock, []byte(filepath.Base(dir)+"\n"), 0o600)
+			code, out, errOut := runRunner(t, dir)
+			if code != cli.ExitOK || !strings.Contains(errOut, "warning: job status") {
+				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+			}
+			if st := status(t, dir); st.State != jobdir.Succeeded {
+				t.Fatalf("status %+v", st)
+			}
+			for _, p := range []string{keyPath, filepath.Join(dir, bundle.SealedFile), lock} {
+				if _, err := os.Lstat(p); err == nil {
+					t.Errorf("still there: %s", filepath.Base(p))
+				}
+			}
+		})
+	}
+}
+
+func TestRunnerKeepsTheLaunchedStatusAndPrivateFiles(t *testing.T) {
+	dir, _ := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+	os.WriteFile(filepath.Join(dir, jobdir.StatusFile), []byte(`{"id":"x","started":"2026-01-01T00:00:00Z","future":{"a":1}}`), 0o600)
+	code, _, errOut := runRunner(t, dir)
+	st := status(t, dir)
+	if code != 0 || st.Started.Year() != 2026 || st.Started.Month() != 1 {
+		t.Fatalf("code=%d err=%q st=%+v", code, errOut, st)
+	}
+	// modes and no temp files
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		info, _ := e.Info()
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Errorf("temp left: %s", e.Name())
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("mode %s %04o", e.Name(), info.Mode().Perm())
+		}
+	}
+}
+
+func TestRunnerNeverWritesSecretsIntoTheJobState(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "f")
+	dir, _ := jobDir(t, job(
+		modules.Command{Name: "c", Run: "echo SECRETCMD >/dev/null; exit 3", Always: true},
+		modules.Template{Path: target, Content: []byte("SECRETCONTENT\n"), Mode: "0600", Source: "t.tmpl"},
+	))
+	code, out, errOut := runRunner(t, dir)
+	for _, f := range []string{jobdir.StatusFile, jobdir.LogFile, jobdir.ReportFile} {
+		data, _ := os.ReadFile(filepath.Join(dir, f))
+		if strings.Contains(string(data), "SECRET") {
+			t.Errorf("%s holds a secret: %s", f, data)
+		}
+	}
+	if strings.Contains(out+errOut, "SECRET") {
+		t.Errorf("output holds a secret: %q %q", out, errOut)
+	}
+	if code != cli.ExitFailed {
+		t.Fatalf("code=%d out=%q", code, out)
 	}
 }

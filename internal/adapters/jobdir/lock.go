@@ -18,7 +18,11 @@ import (
 type BusyError struct{ Holder string }
 
 func (e *BusyError) Error() string {
-	return "job " + e.Holder + " is running (nxgans jobs status)"
+	holder := e.Holder
+	if !IsID(holder) { // the lock's bytes are never echoed as they are
+		holder = "(unreadable ID)"
+	}
+	return "job " + holder + " is running (nxgans jobs status)"
 }
 
 // guard serializes every lock operation of a jobs root with flock, so
@@ -43,7 +47,7 @@ func Acquire(ctx context.Context, t ports.Transport, root, id, alive string) err
 	lock := q(path.Join(root, lockFile))
 	tmp := q(path.Join(root, lockFile+".tmp"))
 	body := "if [ -s " + lock + " ]; then\n" +
-		"  holder=$(head -c 64 " + lock + ")\n" +
+		"  holder=$(head -c 64 -- " + lock + ")\n" +
 		"  if " + alive + "; then printf '%s' \"$holder\"; exit 3; fi\n" +
 		"fi\n" +
 		"printf '%s\\n' " + q(id) + " > " + tmp + "\n" +
@@ -64,7 +68,7 @@ func Acquire(ctx context.Context, t ports.Transport, root, id, alive string) err
 // Release drops the lock of the jobs root if job id holds it.
 func Release(ctx context.Context, t ports.Transport, root, id string) error {
 	lock := q(path.Join(root, lockFile))
-	body := "if [ \"$(head -c 64 " + lock + " 2>/dev/null)\" = " + q(id) + " ]; then rm -f -- " + lock + "; fi\n"
+	body := "if [ \"$(head -c 64 -- " + lock + " 2>/dev/null)\" = " + q(id) + " ]; then rm -f -- " + lock + "; fi\n"
 	out, err := t.Run(ctx, guard(root, body))
 	if err != nil {
 		return fmt.Errorf("release the jobs lock: %w", err)
@@ -80,7 +84,8 @@ func Release(ctx context.Context, t ports.Transport, root, id string) error {
 // job but current (a job interrupted by a restart). Only directories named
 // like job IDs are touched.
 func Prune(ctx context.Context, t ports.Transport, root, current string, keep int, sealedFile string) error {
-	out, err := t.Run(ctx, "if [ -d "+q(root)+" ]; then ls -1A -- "+q(root)+"; fi")
+	// NUL-separated, so a name holding a newline cannot pass for a job ID.
+	out, err := t.Run(ctx, "if [ -d "+q(root)+" ]; then cd -- "+q(root)+" && find . -mindepth 1 -maxdepth 1 -print0; fi")
 	if err != nil {
 		return fmt.Errorf("list the jobs: %w", err)
 	}
@@ -88,7 +93,8 @@ func Prune(ctx context.Context, t ports.Transport, root, current string, keep in
 		return fmt.Errorf("list the jobs: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
 	var ids []string
-	for _, name := range strings.Split(out.Stdout, "\n") {
+	for _, name := range strings.Split(out.Stdout, "\x00") {
+		name = strings.TrimPrefix(name, "./")
 		if IsID(name) && name != current {
 			ids = append(ids, name)
 		}
