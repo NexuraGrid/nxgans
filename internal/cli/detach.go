@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
@@ -145,4 +146,20 @@ func (b *binaries) pick(ctx context.Context, goos, goarch string) (runnerbin.Bin
 		b.picked[key] = r
 	}
 	return r.bin, r.err
+}
+
+// jobGuard refuses to apply to a Linux host whose detached job runs, so a
+// plain apply or run never races it. Tests may replace it.
+var jobGuard = func(ctx context.Context, h nxyaml.Host, t ports.Transport) error {
+	if h.OS == nxyaml.OSWindows {
+		return nil // Windows jobs come later, with their own lock
+	}
+	holder, err := launcher.Running(ctx, t, h.User == "root" || h.Become)
+	if err != nil {
+		return fmt.Errorf("%s: %w", h.Name, err)
+	}
+	if holder != "" {
+		return fmt.Errorf("%s: %w", h.Name, &jobdir.BusyError{Holder: holder})
+	}
+	return nil
 }

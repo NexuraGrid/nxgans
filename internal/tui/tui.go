@@ -31,6 +31,8 @@ type Config struct {
 	// state and secrets: the inventory at start, an edited copy to check it.
 	Load func(inventory string) (*app.Session, error)
 	Dial app.Dialer
+	// Guard is asked before applying to a host (see app.Events.Guard).
+	Guard func(ctx context.Context, h nxyaml.Host, t ports.Transport) error
 	// Exec runs the editor; tea.ExecProcess when nil. Replaced in tests.
 	Exec func(*exec.Cmd, tea.ExecCallback) tea.Cmd
 }
@@ -309,6 +311,7 @@ func (m *Model) run(mode app.Mode) tea.Cmd {
 		results := app.Execute(ctx, mode, hosts, states, dial, app.Events{
 			HostStart: func(h nxyaml.Host) { send(hostStartMsg{h}) },
 			Resource:  func(h nxyaml.Host, rr domain.ResourceReport) { send(resourceMsg{h, rr}) },
+			Guard:     m.cfg.Guard,
 		})
 		send(runDoneMsg{results})
 	}()
@@ -457,6 +460,10 @@ func reportLines(results []app.HostResult, mode app.Mode) []string {
 		lines = append(lines, titleStyle.Render(fmt.Sprintf("== %s (%s)", r.Host.Name, r.Host.Address)))
 		if r.DialErr != nil {
 			lines = append(lines, errStyle.Render(fmt.Sprintf("  ! connection failed: %v", r.DialErr)))
+			continue
+		}
+		if r.Refused != nil {
+			lines = append(lines, errStyle.Render(fmt.Sprintf("  ! %v", r.Refused)))
 			continue
 		}
 		n, failed := 0, 0

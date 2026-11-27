@@ -7,6 +7,7 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/runnerbin"
+	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 
 	"github.com/NexuraGrid/nxgans/internal/tui"
@@ -65,4 +66,14 @@ func SetDetachSteps(d DetachSteps) func() {
 	old := steps
 	steps = detachSteps{probe: d.Probe, platform: d.Platform, pick: d.Pick, install: d.Install, launch: d.Launch}
 	return func() { steps = old }
+}
+
+// JobGuard is the check apply and run make for a running detached job.
+var JobGuard = jobGuard
+
+// SetJobGuard replaces that check and returns a function restoring it.
+func SetJobGuard(f func(context.Context, nxyaml.Host, ports.Transport) error) func() {
+	old := jobGuard
+	jobGuard = f
+	return func() { jobGuard = old }
 }

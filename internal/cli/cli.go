@@ -19,6 +19,7 @@ import (
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/domain"
+	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/tui"
 )
 
@@ -211,9 +212,15 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		mode, report = app.Apply, "apply"
 	}
 	code = ExitOK
+	var guard func(context.Context, nxyaml.Host, ports.Transport) error
+	if mode == app.Apply {
+		guard = jobGuard // a host whose detached job runs is left to it
+	}
 	printHost := func(w io.Writer, r app.HostResult) {
 		if r.DialErr != nil {
 			fmt.Fprintf(w, "  ! connection failed: %v\n", r.DialErr)
+		} else if r.Refused != nil {
+			fmt.Fprintf(w, "  ! %v\n", r.Refused)
 		} else {
 			printReport(w, r.Report, report, *verbose)
 			if n, _ := changeCount(r.Report, report); n > 0 {
@@ -228,6 +235,7 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		app.Execute(ctx, mode, hosts, states, dial, app.Events{
 			HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
 			HostDone:  func(r app.HostResult) { printHost(stdout, r) },
+			Guard:     guard,
 		})
 		return code, detailed, pending
 	}
@@ -240,11 +248,14 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 			printHost(&b, r)
 			stdout.Write(b.Bytes())
 		},
+		Guard: guard,
 	}, *parallel)
 	fmt.Fprintln(stdout, "== summary")
 	for _, r := range results {
 		if r.DialErr != nil {
 			fmt.Fprintf(stdout, "%s: connection failed\n", r.Host.Name)
+		} else if r.Refused != nil {
+			fmt.Fprintf(stdout, "%v\n", r.Refused)
 		} else {
 			fmt.Fprintln(stdout, reportSummary(r.Report, report))
 		}
@@ -338,7 +349,7 @@ func runTUI(ctx context.Context, args []string, stderr io.Writer, dial Dialer) i
 		setPasswords(s.Hosts, sshPass, becomePass)
 		return s, nil
 	}
-	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial}); err != nil {
+	if err := startTUI(ctx, tui.Config{Inventory: *inv, Load: load, Dial: dial, Guard: jobGuard}); err != nil {
 		fmt.Fprintln(stderr, "error:", err) // ErrApplyFailed included: exit 1 like plan/apply
 		return ExitFailed
 	}

@@ -270,3 +270,36 @@ func userFlag(tg Target) string {
 }
 
 func q(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Running reports the job that runs on the host, if any: the holder of the
+// jobs lock while it is alive (the same condition the lock uses). root says
+// how nxgans runs there, as for Probe. It only reads, and needs no systemd:
+// a host where no job ever ran has no lock.
+func Running(ctx context.Context, t ports.Transport, root bool) (string, error) {
+	out, err := t.Run(ctx, "printf '%s\\n%s' \"$(id -u)\" \"$HOME\"")
+	if err != nil {
+		return "", fmt.Errorf("check for a running job: %w", err)
+	}
+	uid, home, _ := strings.Cut(out.Stdout, "\n")
+	if out.ExitCode != 0 || uid == "" {
+		return "", fmt.Errorf("check for a running job: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
+	}
+	tg := Target{Root: root || uid == "0", UID: uid, Home: home, RuntimeDir: path.Join(userRuntimeBase, uid)}
+	if !tg.Root && !strings.HasPrefix(home, "/") {
+		return "", nil // no home, so no jobs root either
+	}
+	out, err = t.Run(ctx, "lock="+q(path.Join(tg.JobsRoot(), "lock"))+"\n"+
+		"[ -s \"$lock\" ] || exit 0\n"+
+		"holder=$(head -c 64 -- \"$lock\")\n"+
+		"if "+alive(tg)+"; then printf '%s' \"$holder\"; exit 3; fi\n")
+	if err != nil {
+		return "", fmt.Errorf("check for a running job: %w", err)
+	}
+	switch out.ExitCode {
+	case 0:
+		return "", nil
+	case 3:
+		return strings.TrimSpace(out.Stdout), nil
+	}
+	return "", fmt.Errorf("check for a running job: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
+}

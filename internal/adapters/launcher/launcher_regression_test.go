@@ -171,3 +171,31 @@ func TestLaunchRefusesPathsSystemdWouldExpand(t *testing.T) {
 		t.Fatal("a runner path with % was accepted")
 	}
 }
+
+// Running uses the lock's own condition, without taking the lock.
+func TestRunningReportsTheJobThatHoldsTheLock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(h *fakeHost)
+		want  string
+	}{
+		"no job ever ran": {func(*fakeHost) {}, ""},
+		"a unit runs": {func(h *fakeHost) {
+			holdLock(t, h, time.Hour)
+			h.write("state.nxgans-job-"+other+".service", "active\n")
+		}, other},
+		"a job is being launched": {func(h *fakeHost) { holdLock(t, h, 5*time.Second) }, other},
+		"a stale lock":            {func(h *fakeHost) { holdLock(t, h, time.Hour) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			tc.setup(h)
+			got, err := launcher.Running(ctx, local.New(), false)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+			if tc.want != "" && h.lock() != other {
+				t.Fatal("Running changed the lock")
+			}
+		})
+	}
+}

@@ -233,7 +233,7 @@ func TestLabApplyDetach(t *testing.T) {
 		"    key: "+labEnv(t, "NXGANS_LAB_KEY")+"\n    known_hosts: "+labEnv(t, "NXGANS_LAB_KNOWN_HOSTS")+"\n"+
 		"  - name: lab-user\n    address: 127.0.0.1\n    port: "+labEnv(t, "NXGANS_LAB_PORT")+"\n    user: lingered\n"+
 		"    key: "+labEnv(t, "NXGANS_LAB_KEY")+"\n    known_hosts: "+labEnv(t, "NXGANS_LAB_KNOWN_HOSTS")+"\n"), 0o600))
-	must(t, os.WriteFile(state, []byte("commands:\n  - name: mark\n    run: sleep 5; id -un > /var/tmp/lab/detach.$(id -un)\n    always: true\n"), 0o600))
+	must(t, os.WriteFile(state, []byte("commands:\n  - name: mark\n    run: sleep 8; id -un > /var/tmp/lab/detach.$(id -un)\n    always: true\n"), 0o600))
 	inLab(t, "rm -f /var/tmp/lab/detach.*")
 
 	launch := func() map[string]string {
@@ -264,8 +264,23 @@ func TestLabApplyDetach(t *testing.T) {
 		}
 	}
 
+	plain := func(args ...string) (string, int) {
+		cmd := exec.Command(bin, append([]string{"apply", "-i", inv, "-s", state, "--host", "lab-root"}, args...)...)
+		cmd.Env = append(os.Environ(), "NXGANS_BECOME_PASS=lab")
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+
 	ids := launch()
+	// A plain apply leaves the host to its running job.
+	if out, code := plain(); code != 1 || !strings.Contains(out, "  ! lab-root: job "+ids["lab-root"]+" is running (nxgans jobs status)") {
+		t.Fatalf("plain apply during the job: exit %d\n%s", code, out)
+	}
 	wait(ids)
+	// Once it ended, a plain apply runs as always.
+	if out, code := plain(); code != 0 || !strings.Contains(out, "lab-root: 1 change(s) applied") {
+		t.Fatalf("plain apply after the job: exit %d\n%s", code, out)
+	}
 	if got := inLab(t, "cat /var/tmp/lab/detach.root /var/tmp/lab/detach.lingered"); got != "root\nlingered" {
 		t.Fatalf("ran as %q", got)
 	}

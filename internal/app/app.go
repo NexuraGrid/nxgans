@@ -162,21 +162,29 @@ func SelectManual(states [][]ports.Resource, names []string) ([][]ports.Resource
 	return out, nil
 }
 
-// HostResult is the outcome of one host: a connection error or its report.
+// HostResult is the outcome of one host: a connection error, a refusal by
+// Events.Guard, or its report.
 type HostResult struct {
 	Host    nxyaml.Host
 	DialErr error
+	Refused error // Events.Guard refused the host; nothing was applied
 	Report  domain.HostReport
 }
 
-// Failed reports whether the host could not be reached or a resource failed.
-func (r HostResult) Failed() bool { return r.DialErr != nil || r.Report.Failed() }
+// Failed reports whether the host could not be reached, was refused, or a
+// resource failed.
+func (r HostResult) Failed() bool {
+	return r.DialErr != nil || r.Refused != nil || r.Report.Failed()
+}
 
 // Events are optional callbacks fired while Execute runs, in order.
 type Events struct {
 	HostStart func(h nxyaml.Host)
 	Resource  func(h nxyaml.Host, rr domain.ResourceReport) // each resource as it finishes
 	HostDone  func(r HostResult)
+	// Guard, when set, is asked in Apply mode right after connecting to a
+	// host; an error refuses the host before anything is applied.
+	Guard func(ctx context.Context, h nxyaml.Host, t ports.Transport) error
 }
 
 // Execute plans or applies states[i] on hosts[i], one host after another. A
@@ -220,7 +228,10 @@ func runHost(ctx context.Context, mode Mode, h nxyaml.Host, state []ports.Resour
 	t, err := dial(ctx, h)
 	if err != nil {
 		r.DialErr = err
-	} else {
+	} else if mode == Apply && ev.Guard != nil {
+		r.Refused = ev.Guard(ctx, h, t)
+	}
+	if err == nil && r.Refused == nil {
 		var notify func(domain.ResourceReport)
 		if ev.Resource != nil {
 			notify = func(rr domain.ResourceReport) { ev.Resource(h, rr) }
@@ -230,6 +241,8 @@ func runHost(ctx context.Context, mode Mode, h nxyaml.Host, state []ports.Resour
 		} else {
 			r.Report = engine.PlanNotify(ctx, h.Name, t, state, notify)
 		}
+	}
+	if err == nil {
 		t.Close()
 	}
 	if ev.HostDone != nil {
@@ -251,6 +264,7 @@ func (ev Events) serialized() Events {
 	if f := ev.HostDone; f != nil {
 		out.HostDone = func(r HostResult) { mu.Lock(); defer mu.Unlock(); f(r) }
 	}
+	out.Guard = ev.Guard // asks the host, never prints: runs at the same time
 	return out
 }
 

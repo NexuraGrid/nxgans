@@ -110,7 +110,9 @@ or file error. `--parallel <n>` launches up to `n` hosts at once.
   other host runs it as a user unit of its SSH user, which needs linger (`loginctl enable-linger <user>`, done
   by an administrator; nxgans never enables it). A host without systemd, or a Windows host, is refused before
   anything is written: plain `apply` still works there.
-- **Only one job per host.** A host whose job runs is refused with `job <id> is running (nxgans jobs status)`.
+- **Only one job per host.** While a host's job runs, `apply --detach`, a plain `apply`, `run` and an apply
+  from `tui` all refuse that host with `<host>: job <id> is running (nxgans jobs status)`, so nothing races the
+  job; the other hosts go on. `plan` only reads and is not refused.
 - **The binary.** The job runs the same nxgans version. This PC sends it over the same SSH connection to
   `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/...` for a user unit) and reuses it while
   its SHA-256 matches; the host never needs internet for it. For a host of another platform (`linux/arm64`
