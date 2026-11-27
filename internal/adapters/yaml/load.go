@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 	"github.com/NexuraGrid/nxgans/internal/templating"
@@ -46,6 +47,11 @@ type Host struct {
 	// PodmanUser runs the host's containers and compose stacks under this
 	// user's rootless Podman. Empty is root's Podman (and on non-podman hosts).
 	PodmanUser string `yaml:"podman_user"`
+	// Hooks fire when an apply of the host ends: the most specific list of
+	// the inventory (the host's, else its groups', else the top-level one),
+	// with the notifiers it names resolved. Their URLs are not rendered yet
+	// (see app.Session.Hooks).
+	Hooks []hooks.Hook `yaml:"-"`
 	// BecomePassword is set at run time (--ask-become-pass); never read from files.
 	BecomePassword string `yaml:"-"`
 	// SSHPassword is set at run time (--ask-ssh-pass); never read from files.
@@ -68,9 +74,12 @@ type hostDefaults struct {
 }
 
 type inventoryFile struct {
-	Defaults hostDefaults `yaml:"defaults"`
-	Groups   map[string]struct {
-		Vars map[string]string `yaml:"vars"`
+	Defaults  hostDefaults `yaml:"defaults"`
+	Notifiers string       `yaml:"notifiers"` // the notifiers file, relative to the inventory
+	Hooks     []hookSpec   `yaml:"hooks"`
+	Groups    map[string]struct {
+		Vars  map[string]string `yaml:"vars"`
+		Hooks *[]hookSpec       `yaml:"hooks"`
 	} `yaml:"groups"`
 	Hosts []struct {
 		Name             string            `yaml:"name"`
@@ -89,6 +98,7 @@ type inventoryFile struct {
 		ContainerRuntime string            `yaml:"container_runtime"`
 		ComposeProvider  string            `yaml:"compose_provider"`
 		PodmanUser       string            `yaml:"podman_user"`
+		Hooks            *[]hookSpec       `yaml:"hooks"`
 	} `yaml:"hosts"`
 }
 
@@ -110,6 +120,28 @@ func LoadInventory(path string) ([]Host, error) {
 	for _, name := range names {
 		if !groupName.MatchString(name) {
 			return nil, fmt.Errorf("%s: invalid group name %q (letters, digits, _ and -)", path, name)
+		}
+	}
+	// Hooks are checked even where no host uses them.
+	var notifiers map[string]hooks.Sink
+	if f.Notifiers != "" {
+		var err error
+		if notifiers, err = loadNotifiers(path, f.Notifiers); err != nil {
+			return nil, fmt.Errorf("%s: notifiers %s: %w", path, f.Notifiers, err)
+		}
+	}
+	topHooks, err := resolveHooks(f.Hooks, notifiers, f.Notifiers)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	groupHooks := map[string]*[]hooks.Hook{}
+	for _, name := range names {
+		if specs := f.Groups[name].Hooks; specs != nil {
+			hs, err := resolveHooks(*specs, notifiers, f.Notifiers)
+			if err != nil {
+				return nil, fmt.Errorf("%s: group %s: %w", path, name, err)
+			}
+			groupHooks[name] = &hs
 		}
 	}
 	d := f.Defaults
@@ -220,6 +252,19 @@ func LoadInventory(path string) ([]Host, error) {
 			return nil, fmt.Errorf("%s: host %s: podman_user needs root on the host to run podman as %s (connect as root or set become: true)", path, h.Name, podmanUser)
 		}
 		out.PodmanUser = podmanUser
+		var own *[]hooks.Hook
+		if h.Hooks != nil {
+			hs, err := resolveHooks(*h.Hooks, notifiers, f.Notifiers)
+			if err != nil {
+				return nil, fmt.Errorf("%s: host %s: %w", path, h.Name, err)
+			}
+			own = &hs
+		}
+		var inGroups []*[]hooks.Hook
+		for _, g := range h.Groups {
+			inGroups = append(inGroups, groupHooks[g])
+		}
+		out.Hooks = hostHooks(own, inGroups, topHooks)
 		hosts = append(hosts, out)
 	}
 	if len(hosts) == 0 {

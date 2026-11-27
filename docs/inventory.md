@@ -72,6 +72,7 @@ hosts:
 | `os` | | `defaults.os`, then `linux` | `linux` or `windows` ([Windows hosts](windows.md)). |
 | `container_runtime` | | `defaults.container_runtime`, then `docker` | `docker`, `podman` or `nerdctl` ([containers](state/containers.md)). |
 | `compose_provider` | | `defaults.compose_provider`, then `auto` | Podman hosts only: the tool `podman compose` runs, `auto`, `docker-compose` or `podman-compose` ([compose provider](state/containers.md#compose-provider-podman)). Set on a non-podman host it is an error; a value in `defaults` is ignored by docker and nerdctl hosts. |
+| `hooks` | | the hooks of its groups, then the top-level `hooks` | Notifications when an apply of this host ends ([hooks](#hooks-and-notifiers)). `hooks: []` turns them off for this host. |
 | `podman_user` | | `defaults.podman_user`, then none (rootful) | Podman hosts only: run the containers and compose stacks under this user's rootless Podman ([rootless Podman](state/containers.md#rootless-podman)). Needs root on the host (`user: root` or `become: true`). Set on a non-podman host it is an error; a value in `defaults` is ignored by docker and nerdctl hosts. |
 
 ## `defaults`
@@ -91,7 +92,73 @@ groups:
 - Group names use letters, digits, `_` and `-` (up to 64 characters).
 - A group is used to **select** hosts (`--group web`), to **share variables**, and to test membership in
   templates (`{{ if has .Host.Groups "web" }}`).
+- A group may have `hooks` ([hooks](#hooks-and-notifiers)) for its hosts.
 - Groups of groups are not supported yet.
+
+## Hooks and notifiers
+
+Hooks tell you when an `apply` ends or fails: a webhook, a [ntfy](https://ntfy.sh) message (to your phone),
+a Slack message or a command. They fire for `apply` and `apply --detach`, never for `plan`, `run` or `tui`.
+
+```yaml
+# notifiers.yaml
+ops-slack:
+  slack: '{{ secret "slack.ops" }}'
+phone:
+  ntfy: https://ntfy.sh/my-topic
+
+# inventory.yaml
+notifiers: notifiers.yaml
+hooks:
+  - on: [failure]
+    notify: [ops-slack, phone]
+hosts:
+  - name: web1
+    address: 10.0.0.5
+    hooks:
+      - on: [success, failure]
+        webhook: https://example.com/hook   # inline, still allowed
+```
+
+- **Where.** `hooks` at the top level, under a group, or on a host. The most specific list wins: the host's
+  own, else that of the last of its groups that has one (in the order the host lists them), else the
+  top-level one. An empty list (`hooks: []`) is a list too, with no hooks.
+- **A hook** has `on:` (`success`, `failure`, or both; `failure` is a failed, timed out or cancelled apply)
+  and at least one sink: `notify: [<name>, ...]`, one sink of its own, or both.
+- **A sink** is one of:
+  - `webhook: <url>`: an HTTP POST of the JSON payload below;
+  - `ntfy: <topic-url>`: a text message to a ntfy topic, high priority on failure;
+  - `slack: <incoming-webhook-url>`: a text message to a Slack channel;
+  - `command: [<program>, <args>...]`: runs on the machine that fires the hook (no shell), with the
+    payload on its stdin and `NXGANS_HOOK_EVENT`, `NXGANS_HOST`, `NXGANS_JOB_ID` and `NXGANS_JOB_STATE`.
+- **The notifiers file** (`notifiers:`, relative to the inventory, one per inventory) holds named
+  destinations, one sink each. Names use letters, digits, `_` and `-`, and are unique. A file that no hook
+  uses is fine.
+- **Secrets.** URLs and command arguments are rendered like the state, so a token can come from your
+  secrets files: `'{{ secret "slack.ops" }}'` (with `--secrets`), `{{ hostSecret "..." }}` or host
+  variables. Hook URLs are never printed: messages name the sink as `ops-slack (slack)`, or by its kind for
+  an inline sink.
+- **Who sends it.** A plain `apply` sends each host's hooks from your PC once the whole run ends. With
+  `apply --detach` the job sends them **from the host** when it ends, so they arrive while your PC is off:
+  the rendered hooks travel inside the job's encrypted bundle, and the host needs outbound HTTPS for URL
+  sinks (`command` runs on the host).
+- **Delivery.** Each sink gets 3 attempts of 10 seconds, with a short backoff. A hook that cannot be
+  delivered never changes the result or the exit code: it is printed as
+  `warning: web1: hook not delivered: phone (ntfy): HTTP 500` and, for a job, kept in its status
+  (`nxgans jobs status` shows it). A job that was `interrupted` (its runner was killed, the host
+  rebooted) cannot fire its hooks; `nxgans jobs` reports it the next time you look.
+
+The payload (the webhook body and the command's stdin) never holds secrets or file contents:
+
+```json
+{"event": "failure", "job_id": "20261127T130000Z-3fa9c1", "host": "web1", "state": "failed",
+ "reason": "cancelled", "started": "2026-11-27T13:00:00Z", "finished": "2026-11-27T13:04:10Z",
+ "changed": 2, "unchanged": 5, "failed": 1,
+ "failures": [{"resource": "command[migrate]", "error": "exit status 1"}]}
+```
+
+`job_id` is empty for a plain apply; `reason` is set when it failed without a resource failing
+(`cancelled`, the time limit ran out, `connection failed`, `interrupted` by Ctrl-C).
 
 ## Variables and precedence
 
@@ -178,6 +245,12 @@ hosts:
 | `set either proxy_command or jump, not both` | keep one |
 | `become is not supported on windows hosts` | set `become: false` on the Windows host and connect as an administrator |
 | `no hosts defined` | add at least one host |
+| `hooks #N: notifier "x" is not defined in notifiers.yaml` | add it to the notifiers file, or fix the name |
+| `hooks #N: notify: x needs a notifiers file` | set `notifiers: <path>` at the top of the inventory |
+| `notifier "x": set one of webhook, ntfy, slack or command` (or `..., not 2`) | give each notifier exactly one sink |
+| `hooks #N: on: needs success, failure or both` | add `on: [failure]` (or both) |
+| `hooks #N: set notify or one of webhook, ntfy, slack or command` | give the hook a sink |
+| `webhook must be an http or https URL` | fix the URL (also checked once a secret is rendered into it) |
 
 ## Next
 
