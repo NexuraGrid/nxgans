@@ -63,6 +63,8 @@ func TestHooksThatCannotBeRenderedNameTheHostAndSink(t *testing.T) {
 	for name, c := range map[string]struct{ inventory, secrets, want string }{
 		"missing secret": {"hooks:\n  - on: [failure]\n    webhook: '{{ secret \"hook.url\" }}'\nhosts:\n  - name: web1\n    address: 10.0.0.5\n",
 			"other:\n  x: y\n", `host web1: hook #1 webhook: `},
+		"invalid URL once rendered": {"hooks:\n  - on: [failure]\n    webhook: '{{ secret \"x.u\" }}'\nhosts:\n  - name: web1\n    address: 10.0.0.5\n",
+			"x:\n  u: \"ht!tp://T0KEN/x\"\n", `host web1: hook #1: webhook must be an http or https URL`},
 		"not a URL": {"hooks:\n  - on: [failure]\n    webhook: '{{ secret \"hook.url\" }}'\nhosts:\n  - name: web1\n    address: 10.0.0.5\n",
 			"hook:\n  url: T0KEN-only\n", `host web1: hook #1: webhook must be an http or https URL`},
 	} {

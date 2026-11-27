@@ -78,7 +78,11 @@ func applyHooks(ctx context.Context, results []app.HostResult, lists [][]hooks.H
 		if i >= len(lists) || len(lists[i]) == 0 {
 			continue
 		}
-		ev := hooks.Event{Host: r.Host.Name, State: jobdir.Succeeded, Started: started.UTC(), Finished: ended[r.Host.Name].UTC()}
+		end, ok := ended[r.Host.Name]
+		if !ok { // a host that was never printed (refused, interrupted) ended with the run
+			end = now()
+		}
+		ev := hooks.Event{Host: r.Host.Name, State: jobdir.Succeeded, Started: started.UTC(), Finished: end.UTC()}
 		var report []jobdir.Entry
 		for _, rr := range r.Report.Resources {
 			report = append(report, jobdir.EntryOf(rr))

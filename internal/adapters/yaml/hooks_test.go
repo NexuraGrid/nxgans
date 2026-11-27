@@ -152,3 +152,12 @@ func TestInventoryHookErrors(t *testing.T) {
 		})
 	}
 }
+
+// A last group with hooks: [] turns the hooks of the earlier groups off.
+func TestAnEmptyLastGroupTurnsHooksOff(t *testing.T) {
+	inv := inventoryWith(t, "groups:\n  a:\n    hooks:\n      - on: [failure]\n        ntfy: https://ntfy.sh/a\n  off:\n    hooks: []\nhosts:\n  - name: web1\n    address: 10.0.0.5\n    groups: [a, off]\n", "")
+	hosts, err := nxyaml.LoadInventory(inv)
+	if err != nil || len(hosts[0].Hooks) != 0 {
+		t.Fatalf("hooks = %#v, err = %v", hosts, err)
+	}
+}
