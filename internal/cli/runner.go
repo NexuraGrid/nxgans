@@ -2,15 +2,21 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
+	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/engine"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
@@ -18,49 +24,117 @@ import (
 // localTransport runs the job's commands on this machine; tests replace it.
 var localTransport = func() ports.Transport { return local.New() }
 
+// now is the clock of the job's times; tests may replace it.
+var now = time.Now
+
 // runRunner is "nxgans runner <job-dir>": the hidden command a detached job
 // starts on the target. It takes the job's key (deleting it before anything
 // else), opens the sealed bundle, applies it on this machine with the engine
-// apply uses and prints what apply prints for that host. Whatever the
-// outcome, the sealed bundle is deleted when it ends; the files the state
-// manages stay. It is not a user command and is not listed in the usage.
+// apply uses, and keeps the job's state in its directory: status.json, the
+// log (what apply prints for that host) and report.json. Whatever the
+// outcome, the sealed bundle is deleted and the jobs lock released when it
+// ends; the files the state manages stay. SIGTERM (systemd stopping the
+// job, nxgans jobs cancel) stops it as cancelled, its time limit as timeout.
+// It is not a user command and is not listed in the usage.
 func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || args[0] == "" {
 		fmt.Fprintln(stderr, "usage: nxgans runner <job-dir>")
 		return ExitUsage
 	}
 	dir := args[0]
-	if _, err := jobkey.ID(dir); err != nil {
+	id, err := jobkey.ID(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitUsage
+	}
+	job, err := jobdir.Open(dir)
+	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage
 	}
 	sealedPath := filepath.Join(dir, bundle.SealedFile)
-	defer os.Remove(sealedPath)
-	key, err := jobkey.Take(dir)
-	if err != nil {
+	defer func() {
+		if runtime.GOOS != "windows" { // Windows jobs get their lock with T5
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			if err := jobdir.Release(releaseCtx, local.New(), filepath.Dir(filepath.Clean(dir)), id); err != nil {
+				fmt.Fprintln(stderr, "warning:", err)
+			}
+		}
+	}()
+
+	// refuse ends a job that cannot start: its bundle is deleted and its
+	// state written, so nxgans jobs can tell why.
+	refuse := func(state string, code int, err error) int {
+		os.Remove(sealedPath)
 		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		if werr := job.Finish(state, err.Error(), nil, now()); werr != nil {
+			fmt.Fprintln(stderr, "error:", werr)
+		}
+		return code
+	}
+	key, err := jobkey.Take(dir)
+	if errors.Is(err, jobkey.ErrGone) {
+		return refuse(jobdir.Interrupted, ExitFailed, err)
+	}
+	if err != nil {
+		return refuse(jobdir.Failed, ExitUsage, err)
 	}
 	sealed, err := os.ReadFile(sealedPath)
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		return refuse(jobdir.Failed, ExitUsage, err)
 	}
 	b, err := bundle.Open(sealed, key, versionNumber())
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return ExitUsage
+		return refuse(jobdir.Failed, ExitUsage, err)
 	}
 	if b.OS != runtime.GOOS {
-		fmt.Fprintf(stderr, "error: the job of %s is for %s, this runner runs on %s\n", b.Host, b.OS, runtime.GOOS)
-		return ExitUsage
+		return refuse(jobdir.Failed, ExitUsage, fmt.Errorf("the job of %s is for %s, this runner runs on %s", b.Host, b.OS, runtime.GOOS))
 	}
-	t := localTransport()
-	defer t.Close()
-	rep := engine.ApplyNotify(ctx, b.Host, t, b.Resources, nil)
-	printReport(stdout, rep, "apply", false)
-	if rep.Failed() {
+	// Nothing in the bundle is needed on disk any more.
+	if err := os.Remove(sealedPath); err != nil {
+		fmt.Fprintln(stderr, "warning:", err)
+	}
+
+	if err := job.Start(b.Host, versionNumber(), now()); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
 		return ExitFailed
 	}
-	return ExitOK
+	logFile, err := job.OpenLog()
+	if err != nil {
+		return refuse(jobdir.Failed, ExitFailed, err)
+	}
+	defer logFile.Close()
+	out := io.MultiWriter(stdout, logFile)
+
+	stopped, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
+	jobCtx, cancel := stopped, context.CancelFunc(func() {})
+	if b.Timeout > 0 {
+		jobCtx, cancel = context.WithTimeout(stopped, b.Timeout)
+	}
+	defer cancel()
+
+	t := localTransport()
+	defer t.Close()
+	var report []jobdir.Entry
+	rep := engine.ApplyNotify(jobCtx, b.Host, t, b.Resources, func(rr domain.ResourceReport) {
+		report = append(report, jobdir.EntryOf(rr))
+	})
+	printReport(out, rep, "apply", false)
+
+	state, reason, code := jobdir.Succeeded, "", ExitOK
+	switch {
+	case stopped.Err() != nil:
+		state, reason, code = jobdir.Failed, jobdir.ReasonCancelled, ExitFailed
+	case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
+		state, reason, code = jobdir.Timeout, fmt.Sprintf("the time limit of %s ran out", b.Timeout), ExitFailed
+	case rep.Failed():
+		state, code = jobdir.Failed, ExitFailed
+	}
+	if err := job.Finish(state, reason, report, now()); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return ExitFailed
+	}
+	return code
 }

@@ -31,6 +31,7 @@ flowchart TB
 | `internal/adapters/local/` | `Transport` on the machine nxgans runs on (POSIX `sh` or PowerShell, as over SSH); used by the runner of a detached job on the target |
 | `internal/adapters/pwsh/` | the PowerShell script preparation and encoding shared by `ssh` and `local` |
 | `internal/adapters/bundle/` | the job bundle: the resolved resources of one host as JSON, read only by the runner of the same nxgans version, sealed with age to a key made for that job only |
+| `internal/adapters/jobdir/` | the state of detached jobs on the target: job IDs, `status.json`, `log`, `report.json`, the per-host lock (`flock`, stale holders taken over) and the retention of the last 20 jobs |
 | `internal/adapters/jobkey/` | the job key off the disk: a `/run` (tmpfs) file on Linux, DPAPI-protected on Windows; read and deleted before the runner does anything else |
 | `internal/adapters/become/` | wraps a transport so commands run through `sudo -n`, with the password on stdin |
 | `internal/adapters/yaml/` | loads the inventory and the state, renders per-host values, builds resources in the safe order |

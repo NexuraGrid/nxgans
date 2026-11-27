@@ -580,6 +580,7 @@ internal/adapters/become/  runs commands through sudo
 internal/adapters/local/   Transport on the machine itself (detached jobs)
 internal/adapters/bundle/  the job bundle of a detached job (sealed with age)
 internal/adapters/jobkey/  the job key, kept in RAM and used once
+internal/adapters/jobdir/  job status, log, report, lock and retention on the target
 internal/adapters/yaml/ inventory and state loading
 internal/adapters/secretsfile/ Secrets from local YAML files (plain or age-encrypted)
 internal/adapters/agecrypt/    age encryption

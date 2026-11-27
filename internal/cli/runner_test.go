@@ -3,17 +3,20 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/agecrypt"
 	"github.com/NexuraGrid/nxgans/internal/adapters/bundle"
+	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
 	"github.com/NexuraGrid/nxgans/internal/cli"
 	"github.com/NexuraGrid/nxgans/internal/modules"
@@ -164,9 +167,9 @@ func TestRunnerDeletesTheKeyBeforeTheJobRuns(t *testing.T) {
 	}
 }
 
-// After a restart the key (in RAM) is gone: the job cannot run, and its
-// sealed bundle is deleted.
-func TestRunnerWithoutItsKeyDeletesTheBundle(t *testing.T) {
+// After a restart the key (in RAM) is gone: the job cannot run, is
+// reported as interrupted, and its sealed bundle is deleted.
+func TestRunnerWithoutItsKeyIsInterrupted(t *testing.T) {
 	fake := porttest.NewFake()
 	defer cli.SetLocalTransport(fake)()
 	dir, keyPath := jobDir(t, job(modules.Command{Name: "x", Run: "true", Always: true}))
@@ -174,10 +177,13 @@ func TestRunnerWithoutItsKeyDeletesTheBundle(t *testing.T) {
 
 	code, out, errOut := runRunner(t, dir)
 
-	if code != cli.ExitUsage || out != "" || !strings.Contains(errOut, "the job key is gone") || len(fake.Ran) != 0 {
+	if code != cli.ExitFailed || out != "" || !strings.Contains(errOut, "the job key is gone") || len(fake.Ran) != 0 {
 		t.Fatalf("code=%d out=%q err=%q ran=%v", code, out, errOut, fake.Ran)
 	}
 	gone(t, filepath.Join(dir, bundle.SealedFile))
+	if st := status(t, dir); st.State != jobdir.Interrupted || !strings.Contains(st.Reason, "the job key is gone") || st.Finished == nil {
+		t.Fatalf("status %+v", st)
+	}
 }
 
 func TestRunnerWithAnotherJobsKeyDeletesTheBundle(t *testing.T) {
@@ -343,5 +349,157 @@ func TestRunnerDeletesTheBundleOnEveryRefusal(t *testing.T) {
 			gone(t, filepath.Join(dir, bundle.SealedFile))
 			gone(t, keyPath)
 		})
+	}
+}
+
+// status reads the job's status.json.
+func status(t *testing.T, dir string) jobdir.Status {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, jobdir.StatusFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st jobdir.Status
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestRunnerKeepsTheJobStateInItsDirectory(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	dir, _ := jobDir(t, job(
+		modules.Command{Name: "touch", Run: "touch '" + marker + "'", Always: true},
+		modules.Command{Name: "boom", Run: "exit 4", Always: true},
+		modules.Command{Name: "idle", Run: "true", OnChange: []string{"group[none]"}},
+	))
+	defer cli.SetClock(func() time.Time { return time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC) })()
+
+	code, out, _ := runRunner(t, dir)
+
+	if code != cli.ExitFailed {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	st := status(t, dir)
+	if st.State != jobdir.Failed || st.Reason != "" || st.Host != "web1" || st.Version != cli.VersionNumber() || st.Changed != 1 || st.Failures != 1 || st.Same != 1 || st.Started.IsZero() || st.Finished == nil {
+		t.Fatalf("status %+v", st)
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, jobdir.LogFile))
+	if string(log) != out {
+		t.Fatalf("log %q, printed %q", log, out)
+	}
+	var report []jobdir.Entry
+	data, _ := os.ReadFile(filepath.Join(dir, jobdir.ReportFile))
+	if err := json.Unmarshal(data, &report); err != nil || len(report) != 3 || report[0].Resource != "command[touch]" || !report[0].Applied || report[1].Error == "" {
+		t.Fatalf("report %s (%v)", data, err)
+	}
+}
+
+func TestRunnerReportsSuccess(t *testing.T) {
+	dir, _ := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+	if code, _, _ := runRunner(t, dir); code != cli.ExitOK {
+		t.Fatalf("code=%d", code)
+	}
+	if st := status(t, dir); st.State != jobdir.Succeeded || st.Changed != 1 {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+// The sealed bundle is deleted once it is opened: the job's own commands
+// already find it gone.
+func TestRunnerDeletesTheBundleBeforeTheJobRuns(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "probe")
+	b := job()
+	dir, keyPath := jobDir(t, b)
+	sealedPath := filepath.Join(dir, bundle.SealedFile)
+	b.Resources = []ports.Resource{modules.Command{Name: "probe", Run: "if [ -e '" + sealedPath + "' ]; then echo present; else echo gone; fi > '" + probe + "'", Always: true}}
+	sealed, key, _ := bundle.Seal(b)
+	os.WriteFile(sealedPath, sealed, 0o600)
+	os.WriteFile(keyPath, []byte(key), 0o600)
+
+	runRunner(t, dir)
+
+	if got, _ := os.ReadFile(probe); string(got) != "gone\n" {
+		t.Fatalf("probe %q", got)
+	}
+}
+
+func TestRunnerRefusalIsAFailedJobWithItsReason(t *testing.T) {
+	b := job(modules.Command{Name: "x", Run: "true", Always: true})
+	b.OS = "plan9"
+	dir, _ := jobDir(t, b)
+	runRunner(t, dir)
+	if st := status(t, dir); st.State != jobdir.Failed || st.Reason != "the job of web1 is for plan9, this runner runs on "+runtime.GOOS {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestRunnerStopsAtItsTimeLimit(t *testing.T) {
+	b := job(modules.Command{Name: "slow", Run: "sleep 10", Always: true})
+	b.Timeout = 300 * time.Millisecond
+	dir, _ := jobDir(t, b)
+	start := time.Now()
+
+	code, _, _ := runRunner(t, dir)
+
+	if code != cli.ExitFailed || time.Since(start) > 5*time.Second {
+		t.Fatalf("code=%d after %s", code, time.Since(start))
+	}
+	if st := status(t, dir); st.State != jobdir.Timeout || st.Reason != "the time limit of 300ms ran out" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+// SIGTERM is what systemd sends when it stops the job and what nxgans jobs
+// cancel will send: the runner ends the job as cancelled and still cleans up.
+func TestRunnerStopsOnSIGTERMAsCancelled(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "after")
+	dir, _ := jobDir(t, job(
+		modules.Command{Name: "term", Run: "kill -TERM $PPID; sleep 10", Always: true},
+		modules.Command{Name: "after", Run: "touch '" + marker + "'", Always: true},
+	))
+	start := time.Now()
+
+	code, _, _ := runRunner(t, dir)
+
+	if code != cli.ExitFailed || time.Since(start) > 5*time.Second {
+		t.Fatalf("code=%d after %s", code, time.Since(start))
+	}
+	if st := status(t, dir); st.State != jobdir.Failed || st.Reason != jobdir.ReasonCancelled {
+		t.Fatalf("status %+v", st)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a resource ran after the job was cancelled")
+	}
+}
+
+// The jobs lock (in the jobs root, the parent of the job directory) is
+// released when the job ends, also when it cannot start.
+func TestRunnerReleasesTheJobsLock(t *testing.T) {
+	for name, gone := range map[string]bool{"ran": false, "no key": true} {
+		t.Run(name, func(t *testing.T) {
+			dir, keyPath := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+			if gone {
+				os.Remove(keyPath)
+			}
+			lock := filepath.Join(filepath.Dir(dir), "lock")
+			os.WriteFile(lock, []byte(filepath.Base(dir)+"\n"), 0o600)
+
+			runRunner(t, dir)
+
+			if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("the lock is still there")
+			}
+		})
+	}
+}
+
+func TestRunnerLeavesTheLockOfAnotherJob(t *testing.T) {
+	dir, _ := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+	lock := filepath.Join(filepath.Dir(dir), "lock")
+	os.WriteFile(lock, []byte("20261127T120000Z-000000\n"), 0o600)
+	runRunner(t, dir)
+	if data, _ := os.ReadFile(lock); string(data) != "20261127T120000Z-000000\n" {
+		t.Fatalf("lock %q", data)
 	}
 }

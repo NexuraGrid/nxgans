@@ -13,6 +13,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -23,9 +24,10 @@ const Format = 1
 
 // Bundle is the job of one host.
 type Bundle struct {
-	Version   string // nxgans version that wrote it; the runner must match
-	Host      string // inventory name of the host
-	OS        string // "linux" or "windows"
+	Version   string        // nxgans version that wrote it; the runner must match
+	Host      string        // inventory name of the host
+	OS        string        // "linux" or "windows"
+	Timeout   time.Duration // the job's time limit; 0 for none
 	Resources []ports.Resource
 }
 
@@ -74,11 +76,12 @@ var byKind = func() map[string]reflect.Type {
 }()
 
 type file struct {
-	Format    int     `json:"format"`
-	Version   string  `json:"version"`
-	Host      string  `json:"host"`
-	OS        string  `json:"os"`
-	Resources []entry `json:"resources"`
+	Format    int           `json:"format"`
+	Version   string        `json:"version"`
+	Host      string        `json:"host"`
+	OS        string        `json:"os"`
+	Timeout   time.Duration `json:"timeout,omitempty"`
+	Resources []entry       `json:"resources"`
 }
 
 type entry struct {
@@ -89,7 +92,7 @@ type entry struct {
 // Encode writes b as JSON. A resource whose type is not a known kind is an
 // error: it could not be rebuilt by the runner.
 func Encode(b Bundle) ([]byte, error) {
-	f := file{Format: Format, Version: b.Version, Host: b.Host, OS: b.OS, Resources: []entry{}}
+	f := file{Format: Format, Version: b.Version, Host: b.Host, OS: b.OS, Timeout: b.Timeout, Resources: []entry{}}
 	for i, r := range b.Resources {
 		if r == nil {
 			return nil, fmt.Errorf("bundle: resource %d is empty", i+1)
@@ -120,7 +123,7 @@ func Decode(data []byte, version string) (Bundle, error) {
 	if f.Version != version {
 		return Bundle{}, fmt.Errorf("bundle was made by nxgans %s, this is nxgans %s", f.Version, version)
 	}
-	b := Bundle{Version: f.Version, Host: f.Host, OS: f.OS}
+	b := Bundle{Version: f.Version, Host: f.Host, OS: f.OS, Timeout: f.Timeout}
 	for i, e := range f.Resources {
 		t, ok := byKind[e.Kind]
 		if !ok {
