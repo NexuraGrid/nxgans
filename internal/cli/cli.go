@@ -41,6 +41,7 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
        nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
+       nxgans jobs <list|status|wait|logs|cancel> -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [<job-id>]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
        nxgans -V | -version | --version | version
 
@@ -54,6 +55,8 @@ Commands:
   tui      optional terminal UI: pick hosts, review the plan and apply it
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts
            the state manages (names to the state, values to a secrets file) or ignores
+  jobs     read, wait for or cancel the detached jobs of apply --detach on the hosts
+           (run "nxgans jobs" for help)
   secrets  manage age-encrypted secrets files (run "nxgans secrets" for help)
   version  print the version, git commit and commit date of this build (also -V, -version, --version)
 `
@@ -72,6 +75,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	}
 	if len(args) > 0 && args[0] == "runner" {
 		return runRunner(ctx, args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "jobs" {
+		return runJobs(ctx, args[1:], stdout, stderr, dial)
 	}
 	if len(args) > 0 && args[0] == "adopt" {
 		return runAdopt(ctx, args[1:], stdout, stderr, dial)

@@ -124,6 +124,48 @@ or file error. `--parallel <n>` launches up to `n` hosts at once.
   RAM on the host (`/run`) and deleted by the job when it starts; nothing secret stays on the host's disk
   except the files the state itself writes.
 
+## `jobs`
+
+`nxgans jobs` reads the jobs that `apply --detach` started. It connects to the selected hosts the way `plan`
+does (same inventory, `--host`, `--group`, `--ask-ssh-pass` and `--ask-become-pass`; no state or secrets
+file) and reads the job directories there, so it works from any PC that can reach the hosts, and again
+after this PC was off.
+
+```sh
+nxgans jobs list   -i inventory.yaml --host web1
+nxgans jobs status -i inventory.yaml --host web1 20261127T130000Z-3fa9c1
+nxgans jobs wait   -i inventory.yaml --group web
+nxgans jobs logs   -i inventory.yaml --host web1
+nxgans jobs cancel -i inventory.yaml --host web1
+```
+
+Without a job ID, each command uses the host's latest job. A job ID belongs to one host, so it needs a single
+host selected (`--host`, or an inventory with one host). The ID can go before or after the flags.
+
+| Command | What it does |
+|---------|--------------|
+| `list` | The host's jobs, newest first: ID, state, started, finished (the host keeps its last 20) |
+| `status` | One job's state, with its start and end and, once it ended, its counts |
+| `wait` | Reads the job until it is no longer `running`, then prints its status. When the connection drops it reconnects (2 s, doubled up to 30 s) and gives up when the host stays unreachable for 15 minutes |
+| `logs` | The job's log: what `apply` printed for that host |
+| `cancel` | Stops a running job: its unit is stopped, the runner ends the job as `failed (cancelled)` (or `succeeded`, when every resource had already gone through), cleans up, and `cancel` prints that status |
+
+```
+== web1 (10.0.0.5)
+  job 20261127T130000Z-3fa9c1: failed (cancelled)
+  started 2026-11-27 13:00:00 +0000, finished 2026-11-27 13:04:10 +0000
+  2 changed, 5 unchanged, 1 failed
+```
+
+A job's state is `running`, `succeeded`, `failed` (a resource failed, or it was cancelled), `timeout` (its
+`--timeout` ran out) or `interrupted`: the job is marked running but its unit is gone, so its runner stopped
+without writing its end (the host rebooted, or the process was killed).
+
+Exit codes: `0` the job succeeded (for `status`, also while it still runs; for `list`, `logs` and `cancel`,
+the command did what it was asked), `1` the job failed, timed out or was interrupted, a host could not be
+reached, or `cancel` found no running job, `2` usage error, an inventory that could not be loaded, or an
+unknown job ID. With several hosts, the highest code wins.
+
 ## `adopt`
 
 Manage variables and lines someone added on the servers by hand: `plan` reports them as
