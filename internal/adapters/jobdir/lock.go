@@ -2,9 +2,11 @@ package jobdir
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -40,15 +42,17 @@ func guard(root, body string) string {
 // Acquire takes the lock of the jobs root for job id: one job per host at a
 // time. A lock whose holder is no longer alive is stale and taken over.
 // alive is a shell condition that succeeds while the job named in $holder
-// runs (for example "systemctl is-active --quiet -- \"nxgans-job-$holder\"").
+// runs (for example "systemctl is-active --quiet -- \"nxgans-job-$holder\"");
+// $lock names the lock file, so it can also look at when the lock was taken.
 func Acquire(ctx context.Context, t ports.Transport, root, id, alive string) error {
 	if !IsID(id) {
 		return fmt.Errorf("invalid job ID %q", id)
 	}
 	lock := q(path.Join(root, lockFile))
 	tmp := q(path.Join(root, lockFile+".tmp"))
-	body := "if [ -s " + lock + " ]; then\n" +
-		"  holder=$(head -c 64 -- " + lock + ")\n" +
+	body := "lock=" + lock + "\n" +
+		"if [ -s \"$lock\" ]; then\n" +
+		"  holder=$(head -c 64 -- \"$lock\")\n" +
 		"  if " + alive + "; then printf '%s' \"$holder\"; exit 3; fi\n" +
 		"fi\n" +
 		"printf '%s\\n' " + q(id) + " > " + tmp + "\n" +
@@ -76,6 +80,34 @@ func Release(ctx context.Context, t ports.Transport, root, id string) error {
 	}
 	if out.ExitCode != 0 {
 		return fmt.Errorf("release the jobs lock: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
+	}
+	return nil
+}
+
+// ErrLockLost is returned by Holding when job id no longer holds the lock:
+// it was taken over as stale while the job was being launched.
+var ErrLockLost = errors.New("the jobs lock was taken over by another job")
+
+// lostCode is the exit code of Holding's check, with lostMarker on stderr.
+const (
+	lostCode   = 76
+	lostMarker = "nxgans-jobs-lock: not held"
+)
+
+// Holding runs script under the guard of the jobs root, only while job id
+// holds the lock, so no other launcher can take the lock over in between.
+func Holding(ctx context.Context, t ports.Transport, root, id, script string) error {
+	lock := q(path.Join(root, lockFile))
+	body := "if [ \"$(head -c 64 -- " + lock + " 2>/dev/null | tr -d '\\n')\" != " + q(id) + " ]; then echo '" + lostMarker + "' >&2; exit " + strconv.Itoa(lostCode) + "; fi\n" + script
+	out, err := t.Run(ctx, guard(root, body))
+	if err != nil {
+		return err
+	}
+	if out.ExitCode == lostCode && strings.Contains(out.Stderr, lostMarker) {
+		return ErrLockLost
+	}
+	if out.ExitCode != 0 {
+		return fmt.Errorf("exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
 	return nil
 }
