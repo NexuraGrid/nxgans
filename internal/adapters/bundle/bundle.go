@@ -29,13 +29,14 @@ type Bundle struct {
 	Resources []ports.Resource
 }
 
+// kinds lists every resource the engine can run, as the zero value of its
+// type. A kind is named after its type in lower case.
+//
 // A kind is encoded with encoding/json, which carries exported fields only.
 // The unexported fields of the modules are set while a run goes (fired by
 // the engine, ownerPath by Plan) or by "nxgans run" (invoked), which a job
-// never does; a test fails when a kind gets another one.
-
-// kinds lists every resource the engine can run, as the zero value of its
-// type. A kind is named after its type in lower case.
+// never does; TestNoKindHasAFieldTheBundleDrops fails when a kind gets
+// another one.
 var kinds = []ports.Resource{
 	modules.AppImage{},
 	modules.Block{},

@@ -200,39 +200,29 @@ func TestDecodeRefusesDataAfterAResourceSpec(t *testing.T) {
 // them must be a field only a run sets, never part of the desired state.
 func TestNoKindHasAFieldTheBundleDrops(t *testing.T) {
 	runtimeOnly := map[string]bool{"Command.fired": true, "Command.invoked": true, "Repo.ownerPath": true}
-	var check func(owner string, t reflect.Type)
-	check = func(owner string, t reflect.Type) {
-		switch t.Kind() {
+	var check func(owner string, ty reflect.Type)
+	check = func(owner string, ty reflect.Type) {
+		switch ty.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-			check(owner, t.Elem())
-			return
+			check(owner, ty.Elem())
 		case reflect.Interface, reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128:
-			panic(owner + ": field of kind " + t.Kind().String() + " cannot be encoded")
+			t.Errorf("%s: a field of kind %s cannot be encoded", owner, ty.Kind())
 		case reflect.Struct:
-		default:
-			return
-		}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			name := t.Name() + "." + f.Name
-			if !f.IsExported() || f.Tag.Get("json") == "-" {
-				if !runtimeOnly[name] {
-					panic(name + " would be lost by the bundle")
+			for i := 0; i < ty.NumField(); i++ {
+				f := ty.Field(i)
+				name := ty.Name() + "." + f.Name
+				if !f.IsExported() || f.Tag.Get("json") == "-" {
+					if !runtimeOnly[name] {
+						t.Errorf("%s would be lost by the bundle", name)
+					}
+					continue
 				}
-				continue
+				check(name, f.Type)
 			}
-			check(name, f.Type)
 		}
 	}
 	for _, r := range bundle.Kinds() {
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					t.Error(p)
-				}
-			}()
-			check(reflect.TypeOf(r).Name(), reflect.TypeOf(r))
-		}()
+		check(reflect.TypeOf(r).Name(), reflect.TypeOf(r))
 	}
 }
 
@@ -278,5 +268,70 @@ func TestEncodeKeepsResourceOrder(t *testing.T) {
 	}
 	if strings.Join(ids, " ") != "group[b] user[a] group[a]" {
 		t.Fatalf("order %v", ids)
+	}
+}
+
+func TestSealedBundleOpensOnlyWithItsKey(t *testing.T) {
+	b := bundle.Bundle{Version: "v1", Host: "web1", OS: "linux", Resources: []ports.Resource{
+		modules.EnvFile{Path: "/srv/app/.env", Set: map[string]string{"DB_PASSWORD": "hunter2-secret"}},
+	}}
+	sealed, key, err := bundle.Seal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(sealed, []byte("hunter2-secret")) || bytes.Contains(sealed, []byte("DB_PASSWORD")) {
+		t.Fatal("the sealed bundle shows its content")
+	}
+	if !strings.HasPrefix(key, "AGE-SECRET-KEY-1") {
+		t.Fatalf("key %q", key)
+	}
+	got, err := bundle.Open(sealed, key, "v1")
+	if err != nil || !reflect.DeepEqual(got, b) {
+		t.Fatalf("got %#v, %v", got, err)
+	}
+	_, other, err := bundle.Seal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other == key {
+		t.Fatal("two jobs got the same key")
+	}
+	if _, err := bundle.Open(sealed, other, "v1"); err == nil || !strings.HasPrefix(err.Error(), "bundle: cannot decrypt: ") {
+		t.Fatalf("opened with another key: %v", err)
+	}
+}
+
+func TestOpenRefusesAnInvalidKey(t *testing.T) {
+	sealed, _, err := bundle.Seal(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = bundle.Open(sealed, "not-a-key", "v1")
+	if err == nil || err.Error() != "bundle: invalid key" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenRefusesAPlainBundle(t *testing.T) {
+	plain, err := bundle.Encode(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := bundle.Seal(bundle.Bundle{Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundle.Open(plain, key, "v1"); err == nil || !strings.HasPrefix(err.Error(), "bundle: cannot decrypt: ") {
+		t.Fatalf("a plain bundle was accepted: %v", err)
+	}
+}
+
+func TestOpenChecksTheVersionInsideTheSeal(t *testing.T) {
+	sealed, key, err := bundle.Seal(bundle.Bundle{Version: "v1.5.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundle.Open(sealed, key, "v1.6.0"); err == nil || err.Error() != "bundle was made by nxgans v1.5.0, this is nxgans v1.6.0" {
+		t.Fatalf("err = %v", err)
 	}
 }
