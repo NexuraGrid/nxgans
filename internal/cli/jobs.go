@@ -301,6 +301,9 @@ func printStatus(w io.Writer, j launcher.Info) {
 	}
 	fmt.Fprintf(w, "  started %s, finished %s\n", stamp(j.Status.Started), stamp(*j.Status.Finished))
 	fmt.Fprintf(w, "  %d changed, %d unchanged, %d failed\n", j.Status.Changed, j.Status.Same, j.Status.Failures)
+	for _, f := range j.Status.HooksFailed {
+		fmt.Fprintf(w, "  hook not delivered: %s\n", f)
+	}
 }
 
 // stateCode is the exit code of a job in state, like apply's.

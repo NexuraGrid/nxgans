@@ -12,9 +12,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	nxssh "github.com/NexuraGrid/nxgans/internal/adapters/ssh"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
@@ -205,6 +207,14 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitUsage, detailed, false
 	}
+	// Hooks fire for apply (plain and detached), never for plan or run.
+	var hookLists [][]hooks.Hook
+	if cmd == "apply" {
+		if hookLists, err = session.Hooks(hosts); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return ExitUsage, detailed, false
+		}
+	}
 	if cmd == "run" {
 		if states, err = app.SelectManual(states, names); err != nil {
 			fmt.Fprintln(stderr, "error:", err)
@@ -213,7 +223,7 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	}
 
 	if *detach {
-		return runDetach(ctx, hosts, states, dial, detachOptions{inventory: *inv, timeout: *timeout, runnerBinary: *runnerBinary, parallel: *parallel}, stdout), false, false
+		return runDetach(ctx, hosts, states, hookLists, dial, detachOptions{inventory: *inv, timeout: *timeout, runnerBinary: *runnerBinary, parallel: *parallel}, stdout), false, false
 	}
 
 	mode := app.Plan
@@ -226,7 +236,9 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 	if mode == app.Apply {
 		guard = jobGuard // a host whose detached job runs is left to it
 	}
+	started, ended := now(), map[string]time.Time{}
 	printHost := func(w io.Writer, r app.HostResult) {
+		ended[r.Host.Name] = now()
 		if r.DialErr != nil {
 			fmt.Fprintf(w, "  ! connection failed: %v\n", r.DialErr)
 		} else if r.Refused != nil {
@@ -242,11 +254,12 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 		}
 	}
 	if *parallel == 1 {
-		app.Execute(ctx, mode, hosts, states, dial, app.Events{
+		results := app.Execute(ctx, mode, hosts, states, dial, app.Events{
 			HostStart: func(h nxyaml.Host) { fmt.Fprintf(stdout, "== %s (%s)\n", h.Name, h.Address) },
 			HostDone:  func(r app.HostResult) { printHost(stdout, r) },
 			Guard:     guard,
 		})
+		applyHooks(ctx, results, hookLists, started, ended, stderr)
 		return code, detailed, pending
 	}
 	// Several hosts at once: each host is printed whole when it finishes
@@ -270,6 +283,7 @@ func runHosts(ctx context.Context, args []string, stdout, stderr io.Writer, dial
 			fmt.Fprintln(stdout, reportSummary(r.Report, report))
 		}
 	}
+	applyHooks(ctx, results, hookLists, started, ended, stderr)
 	return code, detailed, pending
 }
 

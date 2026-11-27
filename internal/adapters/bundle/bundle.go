@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
@@ -29,6 +30,9 @@ type Bundle struct {
 	OS        string        // "linux" or "windows"
 	Timeout   time.Duration // the job's time limit; 0 for none
 	Resources []ports.Resource
+	// Hooks fire from the target when the job ends, already rendered: their
+	// URLs may hold tokens, so they travel sealed like the resources.
+	Hooks []hooks.Hook
 }
 
 // kinds lists every resource the engine can run, as the zero value of its
@@ -82,6 +86,7 @@ type file struct {
 	OS        string        `json:"os"`
 	Timeout   time.Duration `json:"timeout,omitempty"`
 	Resources []entry       `json:"resources"`
+	Hooks     []hooks.Hook  `json:"hooks,omitempty"`
 }
 
 type entry struct {
@@ -92,7 +97,7 @@ type entry struct {
 // Encode writes b as JSON. A resource whose type is not a known kind is an
 // error: it could not be rebuilt by the runner.
 func Encode(b Bundle) ([]byte, error) {
-	f := file{Format: Format, Version: b.Version, Host: b.Host, OS: b.OS, Timeout: b.Timeout, Resources: []entry{}}
+	f := file{Format: Format, Version: b.Version, Host: b.Host, OS: b.OS, Timeout: b.Timeout, Resources: []entry{}, Hooks: b.Hooks}
 	for i, r := range b.Resources {
 		if r == nil {
 			return nil, fmt.Errorf("bundle: resource %d is empty", i+1)
@@ -123,7 +128,7 @@ func Decode(data []byte, version string) (Bundle, error) {
 	if f.Version != version {
 		return Bundle{}, fmt.Errorf("bundle was made by nxgans %s, this is nxgans %s", f.Version, version)
 	}
-	b := Bundle{Version: f.Version, Host: f.Host, OS: f.OS, Timeout: f.Timeout}
+	b := Bundle{Version: f.Version, Host: f.Host, OS: f.OS, Timeout: f.Timeout, Hooks: f.Hooks}
 	for i, e := range f.Resources {
 		t, ok := byKind[e.Kind]
 		if !ok {

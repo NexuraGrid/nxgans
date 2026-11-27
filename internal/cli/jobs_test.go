@@ -293,3 +293,14 @@ func TestJobsCancelStopsARunningJob(t *testing.T) {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 }
+
+// A hook that could not be delivered is part of the job's status (S8f).
+func TestJobsStatusShowsTheHooksNotDelivered(t *testing.T) {
+	h := newJobsHost(t, oneHost)
+	s := finished(jobdir.Status{ID: newJob, Started: jobStart}, jobdir.Succeeded, "", time.Minute, 1, 0, 0)
+	s.HooksFailed = []string{"phone (ntfy): HTTP 500"}
+	h.addJob(s, "")
+	if code, out := h.jobs(nil, "status"); code != 0 || !strings.HasSuffix(out, "  1 changed, 0 unchanged, 0 failed\n  hook not delivered: phone (ntfy): HTTP 500\n") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+}

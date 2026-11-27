@@ -36,6 +36,9 @@ type Status struct {
 	Changed  int        `json:"changed"`   // resources applied
 	Same     int        `json:"unchanged"` // resources already as wanted
 	Failures int        `json:"failed"`    // resources that failed
+	// HooksFailed are the hooks that could not be delivered when the job
+	// ended, "<sink>: <reason>", with no URL. They never change State.
+	HooksFailed []string `json:"hooks_failed,omitempty"`
 }
 
 // Effective is the state of s as a reader sees it: a job still marked
@@ -142,6 +145,13 @@ func (j *Job) Finish(state, reason string, report []Entry, now time.Time) error 
 	if err := writeFile(filepath.Join(j.Dir, ReportFile), append(data, '\n')); err != nil {
 		return err
 	}
+	return j.writeStatus()
+}
+
+// HooksFailed records the hooks that could not be delivered after the job
+// ended.
+func (j *Job) HooksFailed(failed []string) error {
+	j.Status.HooksFailed = failed
 	return j.writeStatus()
 }
 
