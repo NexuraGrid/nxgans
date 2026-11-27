@@ -33,7 +33,7 @@ func TestComposeMissingStackIsUploadedAndStarted(t *testing.T) {
 	}
 	c := changes[0]
 	wantCmds := []string{
-		shopCompose + " up -d --remove-orphans",
+		up10(shopCompose + " up -d --remove-orphans"),
 		"printf '%s' '" + shop.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec'",
 	}
 	if !reflect.DeepEqual(c.Commands, wantCmds) {
@@ -74,7 +74,7 @@ func TestComposeStoppedServiceIsStarted(t *testing.T) {
 
 	changes, _ := shop.Plan(context.Background(), fake)
 
-	if !reflect.DeepEqual(commands(changes), []string{shopCompose + " up -d --remove-orphans"}) || !strings.Contains(changes[0].Summary, "db") {
+	if !reflect.DeepEqual(commands(changes), []string{up10(shopCompose + " up -d --remove-orphans")}) || !strings.Contains(changes[0].Summary, "db") {
 		t.Fatalf("got %+v", changes)
 	}
 }

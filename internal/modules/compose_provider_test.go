@@ -45,7 +45,7 @@ func TestComposeProviderDockerComposeRunsThroughPodmanWithItsPath(t *testing.T) 
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("changes=%v err=%v", commands(changes), err)
 	}
-	want := dockerComposeCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml' up -d --remove-orphans"
+	want := up10(dockerComposeCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml' up -d --remove-orphans")
 	if changes[0].Commands[0] != want {
 		t.Fatalf("got %q\nwant %q", changes[0].Commands[0], want)
 	}
@@ -62,7 +62,7 @@ func TestComposeProviderPodmanComposeNeedsNoSocket(t *testing.T) {
 
 	changes, err := s.Plan(context.Background(), fake)
 
-	want := podmanComposeCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml' up -d --remove-orphans"
+	want := up10(podmanComposeCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml' up -d --remove-orphans")
 	if err != nil || len(changes) != 1 || changes[0].Commands[0] != want {
 		t.Fatalf("changes=%v err=%v", commands(changes), err)
 	}
@@ -184,7 +184,7 @@ func TestComposeProviderIsIgnoredForDocker(t *testing.T) {
 	s := shopWith("docker")
 	s.Provider = "docker-compose"
 	changes, err := s.Plan(context.Background(), porttest.NewFake().On(readShopSpec, ports.Output{ExitCode: 3}))
-	if err != nil || len(changes) != 1 || !strings.HasPrefix(changes[0].Commands[0], "docker compose -p 'shop'") {
+	if err != nil || len(changes) != 1 || changes[0].Commands[0] != up10(shopCompose+" up -d --remove-orphans") {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 }

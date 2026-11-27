@@ -103,7 +103,7 @@ func TestComposeRootlessGivesTheUserItsFilesAndRunsComposeAsIt(t *testing.T) {
 
 	changes, err := s.Plan(context.Background(), fake)
 
-	want := []string{grantShop, inreShop + " up -d --remove-orphans", "umask 077 && printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"}
+	want := []string{grantShop, up10(inreShop + " up -d --remove-orphans"), "umask 077 && printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"}
 	if err != nil || !reflect.DeepEqual(commands(changes), want) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
@@ -179,7 +179,7 @@ func TestComposeRootlessRepoStackWithHostEnvGrantsItsDirectory(t *testing.T) {
 		"mkdir -p -m 0700 -- '/opt/nxgans/compose/shop'",
 		"chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop'",
 		"rm -f -- '/opt/nxgans/compose/shop/.env'",
-		asPodmanInre + " PODMAN_COMPOSE_WARNING_LOGS=false podman compose -p 'shop' -f '/srv/shop/deploy/compose.yaml' up -d --build --remove-orphans",
+		up10(asPodmanInre + " PODMAN_COMPOSE_WARNING_LOGS=false podman compose -p 'shop' -f '/srv/shop/deploy/compose.yaml' up -d --build --remove-orphans"),
 		record,
 	}
 	if !reflect.DeepEqual(commands(changes), want) {

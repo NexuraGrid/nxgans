@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -49,6 +51,46 @@ type ComposeStack struct {
 	// User runs the stack under this user's rootless Podman (podman only);
 	// empty is root's Podman.
 	User string
+	// Timeout bounds every "compose up" of the stack on the host (a
+	// healthcheck that never passes would make it wait forever); zero is
+	// DefaultComposeTimeout. It is not part of SpecHash: changing it does not
+	// re-apply the stack.
+	Timeout time.Duration
+}
+
+// DefaultComposeTimeout is how long "compose up" may run when a stack sets no
+// timeout.
+const DefaultComposeTimeout = 10 * time.Minute
+
+func (s ComposeStack) timeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultComposeTimeout
+	}
+	return s.Timeout
+}
+
+// timed runs cmd on the host with the timeout command (coreutils and BusyBox
+// alike), which stops it after d (and kills it 30s later). Their exit codes
+// for a timeout differ (124, 143), so a failure after the whole time is what
+// names the timeout on stderr; any other result keeps cmd's exit code.
+func timed(cmd string, d time.Duration) string {
+	secs := strconv.Itoa(int(math.Ceil(d.Seconds())))
+	return "nxg_start=$(date +%s); timeout -k 30 " + secs + " sh -c " + q(cmd) + "; nxg_rc=$?; " +
+		"if [ $nxg_rc -ne 0 ] && [ $(( $(date +%s) - nxg_start )) -ge " + secs + " ]; then " +
+		"echo " + q("compose up did not finish within "+shortDuration(d)+" and was stopped (set timeout: on this compose entry to wait longer)") +
+		" >&2; fi; exit $nxg_rc"
+}
+
+// shortDuration is d without zero units: 10m, 1h30m, 1m30s.
+func shortDuration(d time.Duration) string {
+	out := d.String()
+	if strings.HasSuffix(out, "m0s") {
+		out = strings.TrimSuffix(out, "0s")
+	}
+	if strings.HasSuffix(out, "h0m") {
+		out = strings.TrimSuffix(out, "0m")
+	}
+	return out
 }
 
 func (s ComposeStack) ID() string { return "compose[" + s.Name + "]" }
@@ -203,7 +245,7 @@ func (s ComposeStack) up(build bool) string {
 	if build {
 		up = s.compose() + " up -d --build --remove-orphans"
 	}
-	return s.hideNerdctl(up, "up")
+	return timed(s.hideNerdctl(up, "up"), s.timeout())
 }
 
 // create creates (or recreates) the stack's containers without starting
@@ -455,6 +497,9 @@ func (s ComposeStack) validate() (string, error) {
 	}
 	if s.User != "" && !ValidPodmanUser(s.User) {
 		return "", fmt.Errorf("%s: invalid podman user %q", s.ID(), s.User)
+	}
+	if s.Timeout < 0 {
+		return "", fmt.Errorf("%s: timeout must be more than 0", s.ID())
 	}
 	state, err := validRunState(s.State)
 	if err != nil || state == StateAbsent {

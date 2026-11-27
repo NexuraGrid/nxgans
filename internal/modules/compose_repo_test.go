@@ -41,7 +41,7 @@ func TestComposeFromRepoMissingStackIsBuiltAndStarted(t *testing.T) {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
 	c := changes[0]
-	want := []string{repoStackCompose + " up -d --build --remove-orphans", repoStackSpec()}
+	want := []string{up10(repoStackCompose + " up -d --build --remove-orphans"), repoStackSpec()}
 	if !reflect.DeepEqual(c.Commands, want) {
 		t.Fatalf("got %q", c.Commands)
 	}
@@ -80,7 +80,7 @@ func TestComposeFromRepoNewCommitIsRebuilt(t *testing.T) {
 	if changes[0].Summary != "rebuild stack: repo /srv/shop aaaaaaaaaaaa -> bbbbbbbbbbbb" {
 		t.Fatalf("got summary %q", changes[0].Summary)
 	}
-	if !reflect.DeepEqual(changes[0].Commands, []string{repoStackCompose + " up -d --build --remove-orphans", repoStackSpec()}) {
+	if !reflect.DeepEqual(changes[0].Commands, []string{up10(repoStackCompose + " up -d --build --remove-orphans"), repoStackSpec()}) {
 		t.Fatalf("got %q", changes[0].Commands)
 	}
 }
@@ -91,7 +91,7 @@ func TestComposeFromRepoChangedEnvIsRebuilt(t *testing.T) {
 	changes, _ := repoStack.Plan(context.Background(), fake)
 
 	if len(changes) != 1 || changes[0].Summary != "update stack (compose file or env changed)" ||
-		changes[0].Commands[0] != repoStackCompose+" up -d --build --remove-orphans" {
+		changes[0].Commands[0] != up10(repoStackCompose+" up -d --build --remove-orphans") {
 		t.Fatalf("got %+v", changes)
 	}
 }
@@ -103,7 +103,7 @@ func TestComposeFromRepoStoppedServiceIsStartedWithoutBuild(t *testing.T) {
 
 	changes, _ := repoStack.Plan(context.Background(), fake)
 
-	if !reflect.DeepEqual(commands(changes), []string{repoStackCompose + " up -d --remove-orphans"}) {
+	if !reflect.DeepEqual(commands(changes), []string{up10(repoStackCompose + " up -d --remove-orphans")}) {
 		t.Fatalf("got %v", commands(changes))
 	}
 }

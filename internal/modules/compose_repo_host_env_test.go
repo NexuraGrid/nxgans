@@ -46,7 +46,7 @@ func TestComposeFromRepoWithoutEnvUsesTheHostEnvFile(t *testing.T) {
 	want := []string{
 		"mkdir -p -m 0700 -- '/opt/nxgans/compose/shop'",
 		"rm -f -- '/opt/nxgans/compose/shop/.env'",
-		hostEnvCompose + " up -d --build --remove-orphans",
+		up10(hostEnvCompose + " up -d --build --remove-orphans"),
 		hostEnvRecord(),
 	}
 	if !reflect.DeepEqual(c.Commands, want) || len(c.Uploads) != 0 {
@@ -77,7 +77,7 @@ func TestComposeFromRepoHostEnvEditedIsReapplied(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Summary != "update stack (/srv/shop/deploy/.env changed on the host)" {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
-	if changes[0].Commands[2] != hostEnvCompose+" up -d --build --remove-orphans" {
+	if changes[0].Commands[2] != up10(hostEnvCompose+" up -d --build --remove-orphans") {
 		t.Fatalf("got %q", changes[0].Commands)
 	}
 }
