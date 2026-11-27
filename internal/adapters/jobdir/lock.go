@@ -40,15 +40,17 @@ func guard(root, body string) string {
 // Acquire takes the lock of the jobs root for job id: one job per host at a
 // time. A lock whose holder is no longer alive is stale and taken over.
 // alive is a shell condition that succeeds while the job named in $holder
-// runs (for example "systemctl is-active --quiet -- \"nxgans-job-$holder\"").
+// runs (for example "systemctl is-active --quiet -- \"nxgans-job-$holder\"");
+// $lock names the lock file, so it can also look at when the lock was taken.
 func Acquire(ctx context.Context, t ports.Transport, root, id, alive string) error {
 	if !IsID(id) {
 		return fmt.Errorf("invalid job ID %q", id)
 	}
 	lock := q(path.Join(root, lockFile))
 	tmp := q(path.Join(root, lockFile+".tmp"))
-	body := "if [ -s " + lock + " ]; then\n" +
-		"  holder=$(head -c 64 -- " + lock + ")\n" +
+	body := "lock=" + lock + "\n" +
+		"if [ -s \"$lock\" ]; then\n" +
+		"  holder=$(head -c 64 -- \"$lock\")\n" +
 		"  if " + alive + "; then printf '%s' \"$holder\"; exit 3; fi\n" +
 		"fi\n" +
 		"printf '%s\\n' " + q(id) + " > " + tmp + "\n" +

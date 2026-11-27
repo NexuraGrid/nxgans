@@ -33,6 +33,7 @@ flowchart TB
 | `internal/adapters/bundle/` | the job bundle: the resolved resources of one host as JSON, read only by the runner of the same nxgans version, sealed with age to a key made for that job only |
 | `internal/adapters/jobdir/` | the state of detached jobs on the target: job IDs, `status.json`, `log`, `report.json`, the per-host lock (`flock`, stale holders taken over) and the retention of the last 20 jobs |
 | `internal/adapters/jobkey/` | the job key off the disk: a `/run` (tmpfs) file on Linux, DPAPI-protected on Windows; read and deleted before the runner does anything else |
+| `internal/adapters/launcher/` | starts a detached job on a Linux target over SSH: checks systemd, `flock`, linger and the key directory in RAM before writing anything, then writes the job (sealed bundle, key through stdin) under the host's lock and runs `nxgans runner` as a transient unit, `systemd-run --collect` (system unit for root, `--user` for rootless), with `RuntimeMaxSec` the job's time limit plus 2 minutes; `testdata/lab/run.sh` runs it against real systemd and sshd |
 | `internal/adapters/become/` | wraps a transport so commands run through `sudo -n`, with the password on stdin |
 | `internal/adapters/yaml/` | loads the inventory and the state, renders per-host values, builds resources in the safe order |
 | `internal/adapters/secretsfile/` | `Secrets` from plain or age-encrypted YAML files, layered |

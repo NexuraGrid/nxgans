@@ -1,0 +1,22 @@
+# Disposable lab for the Linux launcher: systemd as init, sshd, and
+# KillUserProcesses=yes, so a job that depends on the SSH session dies.
+#   admin    - in wheel, sudo password "lab" (become)
+#   lingered - linger enabled (rootless jobs)
+#   plain    - no linger (refused)
+ARG BASE=fedora:43
+FROM ${BASE}
+RUN dnf -y install systemd openssh-server sudo procps-ng util-linux && dnf clean all
+RUN systemctl enable sshd \
+ && useradd -m lingered && useradd -m plain && useradd -m -G wheel admin \
+ && echo 'admin:lab' | chpasswd \
+ && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/lingered \
+ && mkdir -p /etc/systemd/logind.conf.d \
+ && printf '[Login]\nKillUserProcesses=yes\n' > /etc/systemd/logind.conf.d/lab.conf \
+ && install -d -m 1777 /var/tmp/lab
+COPY lab_key.pub /tmp/k.pub
+RUN for u in lingered plain admin; do \
+      install -d -m 700 -o $u -g $u /home/$u/.ssh; \
+      install -m 600 -o $u -g $u /tmp/k.pub /home/$u/.ssh/authorized_keys; \
+    done
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
