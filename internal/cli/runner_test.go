@@ -478,6 +478,49 @@ func TestRunnerStopsOnSIGTERMAsCancelled(t *testing.T) {
 	}
 }
 
+// On Windows nxgans jobs cancel leaves a cancel file in the job directory:
+// the runner ends the job as cancelled and still cleans up, as on SIGTERM.
+func TestRunnerStopsOnTheCancelFileAsCancelled(t *testing.T) {
+	defer cli.WatchCancelFile(20 * time.Millisecond)()
+	marker := filepath.Join(t.TempDir(), "after")
+	var dir string
+	dir, _ = jobDir(t, job(
+		modules.Command{Name: "cancel", Run: "touch \"$NXGANS_TEST_JOB/cancel\"; sleep 10", Always: true},
+		modules.Command{Name: "after", Run: "touch '" + marker + "'", Always: true},
+	))
+	t.Setenv("NXGANS_TEST_JOB", dir)
+	lock := filepath.Join(filepath.Dir(dir), "lock")
+	os.WriteFile(lock, []byte(filepath.Base(dir)+"\n"), 0o600)
+	start := time.Now()
+
+	code, _, _ := runRunner(t, dir)
+
+	if code != cli.ExitFailed || time.Since(start) > 5*time.Second {
+		t.Fatalf("code=%d after %s", code, time.Since(start))
+	}
+	if st := status(t, dir); st.State != jobdir.Failed || st.Reason != jobdir.ReasonCancelled {
+		t.Fatalf("status %+v", st)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a resource ran after the job was cancelled")
+	}
+	gone(t, filepath.Join(dir, bundle.SealedFile))
+	gone(t, lock)
+}
+
+// Without the watch (Linux) a cancel file means nothing.
+func TestRunnerIgnoresTheCancelFileOnLinux(t *testing.T) {
+	dir, _ := jobDir(t, job(modules.Command{Name: "ok", Run: "true", Always: true}))
+	os.WriteFile(filepath.Join(dir, jobdir.CancelFile), nil, 0o600)
+
+	if code, _, _ := runRunner(t, dir); code != cli.ExitOK {
+		t.Fatalf("code=%d", code)
+	}
+	if st := status(t, dir); st.State != jobdir.Succeeded {
+		t.Fatalf("status %+v", st)
+	}
+}
+
 // The jobs lock (in the jobs root, the parent of the job directory) is
 // released when the job ends, also when it cannot start.
 func TestRunnerReleasesTheJobsLock(t *testing.T) {

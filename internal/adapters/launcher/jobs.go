@@ -2,13 +2,10 @@ package launcher
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -53,28 +50,7 @@ func Jobs(ctx context.Context, t ports.Transport, root bool) ([]Info, error) {
 	if out.ExitCode != 0 {
 		return nil, fmt.Errorf("list jobs: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
-	var jobs []Info
-	for _, rec := range strings.Split(out.Stdout, recordSep)[1:] {
-		head, body, _ := strings.Cut(rec, "\n")
-		id, state, _ := strings.Cut(head, " ")
-		if !jobdir.IsID(id) {
-			return nil, fmt.Errorf("list jobs: unexpected answer %q", head)
-		}
-		info := Info{ID: id, Status: jobdir.Status{ID: id}}
-		alive := isActive(state)
-		if strings.TrimSpace(body) == "" {
-			// No status yet: the runner has not started, or never could.
-			info.Status.State = jobdir.Running
-			info.Status.Started, _ = time.Parse("20060102T150405Z", id[:16])
-		} else if err := json.Unmarshal([]byte(body), &info.Status); err != nil {
-			return nil, fmt.Errorf("job %s: %s: %w", id, jobdir.StatusFile, err)
-		}
-		info.State = info.Status.Effective(alive)
-		jobs = append(jobs, info)
-	}
-	// IDs sort by start time.
-	slices.SortFunc(jobs, func(a, b Info) int { return strings.Compare(b.ID, a.ID) })
-	return jobs, nil
+	return parseJobs(out.Stdout)
 }
 
 // Log returns the log of job id on the host.

@@ -59,13 +59,18 @@ type DetachSteps struct {
 	Pick     func(ctx context.Context, s runnerbin.Source, goos, goarch string) (runnerbin.Binary, error)
 	Install  func(ctx context.Context, t ports.Transport, dir string, bin runnerbin.Binary) (string, string, error)
 	Launch   func(ctx context.Context, t ports.Transport, tg launcher.Target, runner string, b bundle.Bundle, now time.Time) (launcher.Job, error)
+
+	WinProbe    func(ctx context.Context, t ports.Transport, host string) (launcher.Target, error)
+	WinPlatform func(ctx context.Context, t ports.Transport) (string, string, error)
+	WinInstall  func(ctx context.Context, t ports.Transport, dir string, bin runnerbin.Binary) (string, string, error)
 }
 
 // SetDetachSteps replaces the steps of apply --detach and returns a function
 // restoring them.
 func SetDetachSteps(d DetachSteps) func() {
 	old := steps
-	steps = detachSteps{probe: d.Probe, platform: d.Platform, pick: d.Pick, install: d.Install, launch: d.Launch}
+	steps = detachSteps{probe: d.Probe, platform: d.Platform, pick: d.Pick, install: d.Install, launch: d.Launch,
+		winProbe: d.WinProbe, winPlatform: d.WinPlatform, winInstall: d.WinInstall}
 	return func() { steps = old }
 }
 
@@ -93,4 +98,12 @@ func SetFireHooks(f func(context.Context, []hooks.Hook, hooks.Event) []error) fu
 	old := fireHooks
 	fireHooks = f
 	return func() { fireHooks = old }
+}
+
+// WatchCancelFile makes the runner watch for the cancel file, as it does on
+// Windows, polling every poll.
+func WatchCancelFile(poll time.Duration) func() {
+	old := cancelWatch
+	cancelWatch.on, cancelWatch.poll = true, poll
+	return func() { cancelWatch = old }
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/adapters/hooks"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
+	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
 	"github.com/NexuraGrid/nxgans/internal/domain"
 	"github.com/NexuraGrid/nxgans/internal/engine"
@@ -36,7 +37,9 @@ var now = time.Now
 // outcome, the sealed bundle is deleted and the jobs lock released when it
 // ends; the files the state manages stay. SIGTERM (systemd stopping the
 // job, nxgans jobs cancel) stops it as cancelled, its time limit as timeout.
-// It is not a user command and is not listed in the usage.
+// On Windows a file named jobdir.CancelFile in the job directory cancels it
+// the same way (nxgans jobs cancel writes it). It is not a user command and
+// is not listed in the usage.
 func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || args[0] == "" {
 		fmt.Fprintln(stderr, "usage: nxgans runner <job-dir>")
@@ -52,11 +55,30 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	// so the cleanup below always runs.
 	stopped, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
+	if cancelWatch.on {
+		// Windows has no SIGTERM to send: nxgans jobs cancel leaves a file.
+		var cancelJob context.CancelFunc
+		stopped, cancelJob = context.WithCancel(stopped)
+		defer cancelJob()
+		go watchCancel(stopped, filepath.Join(dir, jobdir.CancelFile), cancelJob)
+	}
 	defer func() {
-		if runtime.GOOS == "linux" { // the lock needs flock (util-linux); Windows gets its own with T5
-			releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			defer cancel()
-			if err := jobdir.Release(releaseCtx, local.New(), filepath.Dir(filepath.Clean(dir)), id); err != nil {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		root := filepath.Dir(filepath.Clean(dir))
+		var err error
+		switch runtime.GOOS {
+		case "linux": // the lock needs flock (util-linux)
+			err = jobdir.Release(releaseCtx, local.New(), root, id)
+		case "windows":
+			err = jobdir.WinRelease(releaseCtx, local.New(), root, id)
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "warning:", err)
+		}
+		if runtime.GOOS == "windows" {
+			// Last: the task of this job is deleted while it still runs.
+			if err := launcher.WinForget(releaseCtx, local.New(), id); err != nil {
 				fmt.Fprintln(stderr, "warning:", err)
 			}
 		}
@@ -157,4 +179,29 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	// After the end is written, so nxgans jobs sees it while they are sent.
 	jobHooks(hs, job, report, out)
 	return code
+}
+
+// cancelWatch says whether the runner watches its job directory for
+// jobdir.CancelFile, and how often: on Windows, where nxgans jobs cancel
+// cannot send SIGTERM. Tests turn it on elsewhere.
+var cancelWatch = struct {
+	on   bool
+	poll time.Duration
+}{on: runtime.GOOS == "windows", poll: time.Second}
+
+// watchCancel calls cancel once file exists, until ctx ends.
+func watchCancel(ctx context.Context, file string, cancel context.CancelFunc) {
+	tick := time.NewTicker(cancelWatch.poll)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(file); err == nil {
+			cancel()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

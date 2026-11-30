@@ -177,6 +177,42 @@ templates:
     vars: {port: "8080"}
 ```
 
+## Service mode (`apply --detach`)
+
+`apply --detach` works on Windows hosts as on Linux ([`apply --detach`](cli.md#apply---detach)): each host
+runs its apply as a job that finishes even if the SSH connection drops or your PC turns off, and
+[`nxgans jobs`](cli.md#jobs) reads, waits for and cancels it.
+
+```sh
+nxgans apply --detach -i inventory.yaml -s windows.state.yaml --host win1 --timeout 1h
+nxgans jobs wait -i inventory.yaml --host win1
+```
+
+| What | On Windows |
+|------|------------|
+| Who may launch | An administrator login with an elevated session (the default for OpenSSH logins of administrators). Otherwise: `service mode on win1 needs an administrator: WIN1\deploy is not one (or its session is not elevated)` |
+| The job | A one-shot Scheduled Task `\nxgans\nxgans-job-<id>`, running `nxgans.exe runner <job-dir>` as SYSTEM under the Task Scheduler service, outside the SSH session. Its execution time limit is `--timeout` plus 2 minutes; the runner's own limit fires first. The runner deletes its task when it ends; the tasks of jobs stopped by force are deleted at the next launch |
+| Where | `C:\ProgramData\nxgans\jobs\<id>\` (status, log, report) and `C:\ProgramData\nxgans\bin\<version>\nxgans.exe` |
+| The key | Protected with DPAPI for that machine (`key.dpapi` in the job directory) and deleted by the runner before it does anything else |
+| Cancel | `nxgans jobs cancel` leaves a `cancel` file in the job directory; the runner ends the job as `failed (cancelled)` and cleans up. If it has not stopped after 60 seconds its task is stopped by force (the job then reads as `interrupted`) |
+| One job per host | The same lock as on Linux (`C:\ProgramData\nxgans\jobs\lock`): while a job runs, `apply`, `run` and `apply --detach` refuse the host |
+
+**Why an administrator, and why `C:\ProgramData\nxgans` is checked.** The job runs as SYSTEM, so whoever
+can write the binary or the job files could run anything as SYSTEM. By default every user may create
+folders in `C:\ProgramData`; nxgans therefore creates `C:\ProgramData\nxgans` with permissions for SYSTEM and
+Administrators only (not inherited), and refuses a host where that folder already exists with another
+owner, inherited or wider permissions, or as a link:
+
+```
+win1: not launched: service mode is not supported on win1: C:\ProgramData\nxgans is not safe for jobs that run as SYSTEM: C:\ProgramData\nxgans inherits its permissions; an administrator should check it and delete it
+```
+
+A login that is not an administrator cannot read `C:\ProgramData\nxgans`; its plain `apply` does not see
+a running job there.
+
+Not verified on a live Windows host yet: whether `packages` (winget) work in a job, which runs as SYSTEM
+(winget is installed per user). Files, templates, `env_files` and `blocks` do not depend on it.
+
 ## Not supported yet
 
 Explicit ACL rules (`access`), local users and groups, and a few winget script hardening items. See the
