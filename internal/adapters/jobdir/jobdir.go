@@ -29,6 +29,9 @@ const (
 	StatusFile = "status.json"
 	LogFile    = "log"
 	ReportFile = "report.json"
+	// CancelFile asks a Windows job's runner to stop (nxgans jobs cancel):
+	// stopping its Scheduled Task would kill it before it cleans up.
+	CancelFile = "cancel"
 	lockFile   = "lock"
 )
 
