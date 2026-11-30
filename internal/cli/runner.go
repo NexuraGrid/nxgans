@@ -60,7 +60,9 @@ func runRunner(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		var cancelJob context.CancelFunc
 		stopped, cancelJob = context.WithCancel(stopped)
 		defer cancelJob()
-		go watchCancel(stopped, filepath.Join(dir, jobdir.CancelFile), cancelJob)
+		cancelFile := filepath.Join(dir, jobdir.CancelFile)
+		defer os.Remove(cancelFile)
+		go watchCancel(stopped, cancelFile, cancelJob)
 	}
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)

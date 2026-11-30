@@ -128,6 +128,11 @@ func TestWinLaunchWritesTheJobAndStartsItsTask(t *testing.T) {
 	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start" {
 		t.Fatalf("steps: %s", got)
 	}
+	for _, f := range []string{bundle.SealedFile, jobkey.WindowsFile, jobdir.CancelFile} {
+		if !strings.Contains(rec.Scripts[2], b64(f)) {
+			t.Fatalf("prune does not delete %s of old jobs", f)
+		}
+	}
 	sealed, key := rec.Stdins[4], string(rec.Stdins[5])
 	b, err := bundle.Open(sealed, key, "v1.5.0")
 	if err != nil || b.Host != "win1" || b.OS != "windows" {
@@ -167,6 +172,58 @@ func TestWinLaunchUndoesWhatItWroteWhenTheTaskDoesNotStart(t *testing.T) {
 	}
 	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start rollback release" {
 		t.Fatalf("steps: %s", got)
+	}
+	parseAll(t, rec.Scripts)
+}
+
+// A job that already ran (its task ended and deleted itself, but the
+// launcher lost the answer) owns its directory and lock: rollback leaves them.
+func TestWinRollbackLeavesAJobThatRan(t *testing.T) {
+	rec := &pwshtest.Recorder{Answer: func(cmd string) ports.Output {
+		switch winStep(cmd) {
+		case "start":
+			return ports.Output{ExitCode: 1, Stderr: "connection lost"}
+		case "rollback":
+			return ports.Output{ExitCode: 3}
+		}
+		return ports.Output{}
+	}}
+
+	if _, err := launcher.Launch(winCtx, rec, winTarget, winRunner, winBundle(), winNow); err == nil {
+		t.Fatal("no error")
+	}
+	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start rollback" {
+		t.Fatalf("steps: %s", got)
+	}
+	rollback := rec.Scripts[len(rec.Scripts)-1]
+	// Two ways out before anything is deleted: the task runs, or the job's
+	// status.json is there (its path is base64 in the script).
+	if strings.Count(rollback, "{ exit 3 }") != 2 || strings.Index(rollback, "Test-Path") > strings.Index(rollback, "Remove-Item") {
+		t.Fatalf("rollback does not look for the job's status first:\n%s", rollback)
+	}
+}
+
+func TestWinReadersRefuseOrIgnoreAnUnsafeBase(t *testing.T) {
+	rec := &pwshtest.Recorder{Answer: func(string) ports.Output {
+		return ports.Output{ExitCode: 9, Stderr: `C:\ProgramData\nxgans inherits its permissions`}
+	}}
+	if _, err := launcher.WinJobs(winCtx, rec); !errors.Is(err, jobdir.ErrUnsafe) {
+		t.Fatalf("jobs: %v", err)
+	}
+	if _, err := launcher.WinLog(winCtx, rec, winOther); !errors.Is(err, jobdir.ErrUnsafe) {
+		t.Fatalf("log: %v", err)
+	}
+	if err := launcher.WinCancel(winCtx, rec, winOther); !errors.Is(err, jobdir.ErrUnsafe) {
+		t.Fatalf("cancel: %v", err)
+	}
+	// A planted lock under an unsafe base blocks nobody.
+	if holder, err := launcher.WinRunning(winCtx, rec); err != nil || holder != "" {
+		t.Fatalf("running: %q %v", holder, err)
+	}
+	for _, s := range rec.Scripts {
+		if !strings.Contains(s, "NxSecureDir") {
+			t.Fatalf("a reader does not check the base:\n%s", s)
+		}
 	}
 	parseAll(t, rec.Scripts)
 }

@@ -505,6 +505,7 @@ func TestRunnerStopsOnTheCancelFileAsCancelled(t *testing.T) {
 		t.Fatal("a resource ran after the job was cancelled")
 	}
 	gone(t, filepath.Join(dir, bundle.SealedFile))
+	gone(t, filepath.Join(dir, jobdir.CancelFile))
 	gone(t, lock)
 }
 

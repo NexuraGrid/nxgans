@@ -185,8 +185,10 @@ func WinHolding(ctx context.Context, t ports.Transport, root, id, script string)
 	return nil
 }
 
-// WinPrune is Prune for a Windows target.
-func WinPrune(ctx context.Context, t ports.Transport, root, current string, keep int, sealedFile string) error {
+// WinPrune is Prune for a Windows target. In the kept jobs but current it
+// deletes each of leftovers (the sealed bundle, and the key, which on
+// Windows sits on disk next to it).
+func WinPrune(ctx context.Context, t ports.Transport, root, current string, keep int, leftovers ...string) error {
 	if current != "" {
 		keep-- // the current job counts
 	}
@@ -197,7 +199,7 @@ func WinPrune(ctx context.Context, t ports.Transport, root, current string, keep
 		"for ($n = 0; $n -lt $ids.Count; $n++) {\n"+
 		"  $d = Join-Path $root $ids[$n]\n"+
 		"  if ($n -ge "+strconv.Itoa(keep)+") { Remove-Item -LiteralPath $d -Recurse -Force }\n"+
-		"  else { Remove-Item -LiteralPath (Join-Path $d "+pwsh.Str(sealedFile)+") -Force -ErrorAction SilentlyContinue }\n"+
+		"  else { foreach ($f in @("+winList(leftovers)+")) { Remove-Item -LiteralPath (Join-Path $d $f) -Force -ErrorAction SilentlyContinue } }\n"+
 		"}"))
 	if err != nil {
 		return fmt.Errorf("delete old jobs: %w", err)
@@ -206,4 +208,13 @@ func WinPrune(ctx context.Context, t ports.Transport, root, current string, keep
 		return fmt.Errorf("delete old jobs: exited %d: %s", out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
 	return nil
+}
+
+// winList is names as a PowerShell list of strings.
+func winList(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = pwsh.Str(n)
+	}
+	return strings.Join(q, ", ")
 }

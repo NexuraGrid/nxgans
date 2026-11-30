@@ -161,7 +161,7 @@ func winKeepOnly(ctx context.Context, t ports.Transport, dir, version, tmp strin
 // winVersionOf runs file -V on the target and returns the version it
 // reports.
 func winVersionOf(ctx context.Context, t ports.Transport, file string) (string, error) {
-	out, err := t.Run(ctx, jobdir.WinScript("$o = & "+pwsh.Str(file)+" -V 2>&1 | Out-String\n[Console]::Out.Write($o)\nexit $LASTEXITCODE"))
+	out, err := t.Run(ctx, jobdir.WinScript("$ErrorActionPreference = 'Continue'\n$o = & "+pwsh.Str(file)+" -V 2>&1 | Out-String\n[Console]::Out.Write($o)\nexit $LASTEXITCODE"))
 	if err != nil {
 		return "", fmt.Errorf("run the runner binary: %w", err)
 	}

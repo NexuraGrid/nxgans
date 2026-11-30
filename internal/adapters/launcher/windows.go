@@ -125,7 +125,7 @@ func winLaunch(ctx context.Context, t ports.Transport, tg Target, runner string,
 			winRollback(context.WithoutCancel(ctx), t, root, job)
 		}
 	}()
-	if err := jobdir.WinPrune(ctx, t, root, id, jobdir.Keep, bundle.SealedFile); err != nil {
+	if err := jobdir.WinPrune(ctx, t, root, id, jobdir.Keep, bundle.SealedFile, jobkey.WindowsFile, jobdir.CancelFile); err != nil {
 		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
 	}
 	if err := winForgetEnded(ctx, t, id); err != nil {
@@ -217,12 +217,15 @@ func WinForget(ctx context.Context, t ports.Transport, id string) error {
 }
 
 // winRollback deletes what winLaunch wrote for job (its task, its directory
-// with the key) and releases its lock, unless its task runs: then the job
-// owns them.
+// with the key) and releases its lock, unless its task runs or it already
+// wrote its status: then the job owns them.
 func winRollback(ctx context.Context, t ports.Transport, root string, job Job) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
+	// A job that already wrote its status ran (and may have ended and
+	// deleted its task): its results and lock are its own.
 	out, err := t.Run(ctx, jobdir.WinScript("if ("+winTaskAlive(pwsh.Str(job.ID))+") { exit 3 }\n"+
+		"if (Test-Path -LiteralPath "+pwsh.Str(winJoin(job.Dir, jobdir.StatusFile))+") { exit 3 }\n"+
 		"Unregister-ScheduledTask -TaskPath '"+TaskPath+"' -TaskName "+pwsh.Str(job.Unit)+" -Confirm:$false -ErrorAction SilentlyContinue\n"+
 		"Remove-Item -LiteralPath "+pwsh.Str(job.Dir)+" -Recurse -Force -ErrorAction SilentlyContinue"))
 	if err != nil || out.ExitCode != 0 {
@@ -251,7 +254,7 @@ const winRead = "function NxRead([string]$f) {\n" +
 
 // WinJobs is Jobs for a Windows target.
 func WinJobs(ctx context.Context, t ports.Transport) ([]Info, error) {
-	out, err := t.Run(ctx, jobdir.WinScript(winRead+
+	out, err := t.Run(ctx, jobdir.WinScript(winRead+jobdir.WinSecureCheck(jobdir.WindowsBase)+
 		"$root = "+pwsh.Str(jobdir.WindowsRoot)+"\n"+
 		"if (-not (Test-Path -LiteralPath $root -PathType Container)) { exit 0 }\n"+
 		"foreach ($d in Get-ChildItem -LiteralPath $root -Directory -Force) {\n"+
@@ -262,6 +265,9 @@ func WinJobs(ctx context.Context, t ports.Transport) ([]Info, error) {
 		"  if (Test-Path -LiteralPath $f -PathType Leaf) { [Console]::Out.Write((NxRead $f)) }\n"+
 		"}"))
 	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	if err := jobdir.WinUnsafeExit(jobdir.WindowsBase, out); errors.Is(err, jobdir.ErrUnsafe) {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
 	if out.ExitCode != 0 {
@@ -303,7 +309,7 @@ func WinLog(ctx context.Context, t ports.Transport, id string) (string, error) {
 		return "", fmt.Errorf("%q is not a job ID", id)
 	}
 	dir := winJoin(jobdir.WindowsRoot, id)
-	out, err := t.Run(ctx, jobdir.WinScript(winRead+
+	out, err := t.Run(ctx, jobdir.WinScript(winRead+jobdir.WinSecureCheck(jobdir.WindowsBase)+
 		"if (-not (Test-Path -LiteralPath "+pwsh.Str(dir)+" -PathType Container)) { exit 4 }\n"+
 		"$f = "+pwsh.Str(winJoin(dir, jobdir.LogFile))+"\n"+
 		"if (Test-Path -LiteralPath $f -PathType Leaf) { [Console]::Out.Write((NxRead $f)) }"))
@@ -315,6 +321,8 @@ func WinLog(ctx context.Context, t ports.Transport, id string) (string, error) {
 		return out.Stdout, nil
 	case 4:
 		return "", ErrUnknownJob
+	case 9:
+		return "", fmt.Errorf("read the log of job %s: %w", id, jobdir.WinUnsafeExit(jobdir.WindowsBase, out))
 	}
 	return "", fmt.Errorf("read the log of job %s: exited %d: %s", id, out.ExitCode, strings.TrimSpace(out.Stderr))
 }
@@ -330,18 +338,18 @@ func WinCancel(ctx context.Context, t ports.Transport, id string) error {
 	}
 	dir := winJoin(jobdir.WindowsRoot, id)
 	secs := strconv.Itoa(int(cancelWait / time.Second))
-	out, err := t.Run(ctx, jobdir.WinScript(
+	out, err := t.Run(ctx, jobdir.WinScript(jobdir.WinSecureCheck(jobdir.WindowsBase)+
 		"if (-not (Test-Path -LiteralPath "+pwsh.Str(dir)+" -PathType Container)) { exit 4 }\n"+
-			"$id = "+pwsh.Str(id)+"\n"+
-			"if (-not "+winTaskAlive("$id")+") { exit 5 }\n"+
-			"[IO.File]::WriteAllText("+pwsh.Str(winJoin(dir, jobdir.CancelFile))+", '')\n"+
-			"$deadline = (Get-Date).AddSeconds("+secs+")\n"+
-			"while ((Get-Date) -lt $deadline) {\n"+
-			"  if (-not "+winTaskAlive("$id")+") { exit 0 }\n"+
-			"  Start-Sleep -Milliseconds 500\n"+
-			"}\n"+
-			"Stop-ScheduledTask -TaskPath '"+TaskPath+"' -TaskName ('nxgans-job-' + $id)\n"+
-			"[Console]::Error.WriteLine('the job did not stop within "+secs+" seconds and was stopped by force: it could not clean up'); exit 6"))
+		"$id = "+pwsh.Str(id)+"\n"+
+		"if (-not "+winTaskAlive("$id")+") { exit 5 }\n"+
+		"[IO.File]::WriteAllText("+pwsh.Str(winJoin(dir, jobdir.CancelFile))+", '')\n"+
+		"$deadline = (Get-Date).AddSeconds("+secs+")\n"+
+		"while ((Get-Date) -lt $deadline) {\n"+
+		"  if (-not "+winTaskAlive("$id")+") { exit 0 }\n"+
+		"  Start-Sleep -Milliseconds 500\n"+
+		"}\n"+
+		"Stop-ScheduledTask -TaskPath '"+TaskPath+"' -TaskName ('nxgans-job-' + $id)\n"+
+		"[Console]::Error.WriteLine('the job did not stop within "+secs+" seconds and was stopped by force: it could not clean up'); exit 6"))
 	if err != nil {
 		return fmt.Errorf("cancel job %s: %w", id, err)
 	}
@@ -352,16 +360,20 @@ func WinCancel(ctx context.Context, t ports.Transport, id string) error {
 		return ErrUnknownJob
 	case 5:
 		return ErrNotRunning
+	case 9:
+		return fmt.Errorf("cancel job %s: %w", id, jobdir.WinUnsafeExit(jobdir.WindowsBase, out))
 	}
 	return fmt.Errorf("cancel job %s: exited %d: %s", id, out.ExitCode, strings.TrimSpace(out.Stderr))
 }
 
 // WinRunning is Running for a Windows target. A login that may not read
 // C:\ProgramData\nxgans (not an administrator) sees no lock, and no job:
-// only an administrator can launch one.
+// only an administrator can launch one. Neither does an unsafe base, where
+// no job can be launched and anyone may have planted a lock.
 func WinRunning(ctx context.Context, t ports.Transport) (string, error) {
 	out, err := t.Run(ctx, jobdir.WinScript(
-		"$root = "+pwsh.Str(jobdir.WindowsRoot)+"\n"+
+		"try {\n"+jobdir.WinSecureCheck(jobdir.WindowsBase)+"} catch { exit 0 }\n"+
+			"$root = "+pwsh.Str(jobdir.WindowsRoot)+"\n"+
 			"$lock = Join-Path $root 'lock'\n"+
 			"try { if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) { exit 0 }; $holder = [IO.File]::ReadAllText($lock) } catch [UnauthorizedAccessException] { exit 0 }\n"+
 			"if ($holder.Length -gt 64) { $holder = $holder.Substring(0, 64) }; $holder = $holder.Trim()\n"+
@@ -370,7 +382,7 @@ func WinRunning(ctx context.Context, t ports.Transport) (string, error) {
 		return "", fmt.Errorf("check for a running job: %w", err)
 	}
 	switch out.ExitCode {
-	case 0:
+	case 0, 9: // 9: an unsafe base
 		return "", nil
 	case 3:
 		return strings.TrimSpace(out.Stdout), nil

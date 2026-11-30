@@ -123,10 +123,12 @@ func TestWinPruneKeepsTheNewestAndDropsOldBundles(t *testing.T) {
 	ids := []string{"20261127T100000Z-000001", "20261127T110000Z-000002", "20261127T120000Z-000003", "20261127T130000Z-000004"}
 	for _, id := range append(ids, "notajob") {
 		must(t, os.MkdirAll(filepath.Join(root, id), 0o700))
-		must(t, os.WriteFile(filepath.Join(root, id, "job.age"), nil, 0o600))
+		for _, f := range []string{"job.age", "key.dpapi"} {
+			must(t, os.WriteFile(filepath.Join(root, id, f), nil, 0o600))
+		}
 	}
 
-	must(t, jobdir.WinPrune(ctx, p, root, ids[3], 3, "job.age"))
+	must(t, jobdir.WinPrune(ctx, p, root, ids[3], 3, "job.age", "key.dpapi"))
 
 	var left []string
 	entries, _ := os.ReadDir(root)
@@ -137,8 +139,10 @@ func TestWinPruneKeepsTheNewestAndDropsOldBundles(t *testing.T) {
 		t.Fatalf("left %v, want %v", left, want)
 	}
 	for _, id := range ids[1:3] {
-		if _, err := os.Stat(filepath.Join(root, id, "job.age")); !os.IsNotExist(err) {
-			t.Fatalf("%s kept its sealed bundle", id)
+		for _, f := range []string{"job.age", "key.dpapi"} {
+			if _, err := os.Stat(filepath.Join(root, id, f)); !os.IsNotExist(err) {
+				t.Fatalf("%s kept its %s", id, f)
+			}
 		}
 	}
 	if _, err := os.Stat(filepath.Join(root, ids[3], "job.age")); err != nil {
