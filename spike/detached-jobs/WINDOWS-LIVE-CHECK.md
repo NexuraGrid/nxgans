@@ -25,12 +25,15 @@ hosts:
     os: windows
 ```
 
-`quick.state.yaml`:
+`quick.state.yaml`, next to a `hello.tmpl` holding `hello from a detached job`:
 
 ```yaml
 files:
+  - path: C:\nxgans-check
+    state: directory
+templates:
   - path: C:\nxgans-check\hello.txt
-    content: "hello from a detached job\n"
+    src: hello.tmpl
 ```
 
 `slow.state.yaml` (a winget install takes minutes, long enough for the disconnect, cancel and time-limit
