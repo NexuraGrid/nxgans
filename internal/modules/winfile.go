@@ -253,7 +253,7 @@ func (t WinTemplate) upload(cur winState, summary string) domain.Change {
 $p = ` + psv(t.Path) + `
 $tmp = $p + '.nxgans-tmp'
 try {
-$in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.CopyTo($ms)
+` + psReadStdin + `
 [IO.File]::WriteAllBytes($tmp, $ms.ToArray())
 if (Test-Path -LiteralPath $p) { [IO.File]::Replace($tmp, $p, [NullString]::Value) } else { [IO.File]::Move($tmp, $p) }
 } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`

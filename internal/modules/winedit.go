@@ -70,7 +70,7 @@ $p = ` + psv(f.path) + `
 $tmp = $p + '.nxgans-tmp'
 try {
 if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() -ne ` + psv(cur.hash) + `) { [Console]::Error.WriteLine($p + ' changed after plan read it; run apply again'); exit 1 }
-$in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.CopyTo($ms)
+` + psReadStdin + `
 [IO.File]::WriteAllBytes($tmp, $ms.ToArray())
 [IO.File]::Replace($tmp, $p, [NullString]::Value)
 } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`
