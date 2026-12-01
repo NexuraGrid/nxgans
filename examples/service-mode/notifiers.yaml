@@ -1,0 +1,11 @@
+# One destination per name. URLs with tokens come from the secrets file, so
+# this file can be committed. Hooks pick destinations with notify: [<name>].
+ops-slack:
+  slack: '{{ secret "notify.slack_ops" }}'
+oncall-phone:
+  ntfy: '{{ secret "notify.ntfy_oncall" }}'
+# A command runs where the hook fires: on the host for apply --detach, on
+# your PC for a plain apply. The event (JSON) arrives on its stdin; logger
+# writes it to the system log.
+deploy-log:
+  command: [logger, -t, nxgans-deploy]

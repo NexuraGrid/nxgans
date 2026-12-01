@@ -1,0 +1,22 @@
+# The Linux hosts: a deploy that can take a while (pull, build, migrate),
+# which is what apply --detach is for. The same file works with plain apply.
+packages:
+  - name: git
+
+repos:
+  - path: /srv/shop
+    url: https://github.com/acme/shop.git
+    ref: v2.3.0
+    owner: deploy
+
+compose:
+  - name: shop
+    repo: /srv/shop            # built from the repo: a new ref rebuilds the stack
+    file: compose.yaml
+    env:
+      DB_PASSWORD: '{{ secret "shop.db_password" }}'
+
+commands:
+  - name: migrate
+    run: docker compose -p shop exec -T app ./bin/migrate
+    on_change: ["compose[shop]"]   # only after the stack changed; quoted, the brackets are YAML too

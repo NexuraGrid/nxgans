@@ -21,6 +21,10 @@ nxgans jobs logs -i inventory.yaml --host web1
 and `jobs wait` ends with the job's state: `succeeded`, `failed`, `timeout` or `interrupted`. Every flag and
 exit code is in the [CLI reference](cli.md#apply---detach).
 
+A complete project, with notifications per group, a rootless host, a Windows host, cancel, timeout and CI,
+is [cookbook example 17](examples.md#17-long-deploys-that-finish-on-their-own-with-notifications)
+([`examples/service-mode/`](../examples/service-mode/)).
+
 ## When to use it
 
 | Use `--detach` when... | Keep plain `apply` when... |
@@ -117,6 +121,6 @@ There is no fallback to `nohup`, `screen` or `tmux`: they die on hosts with `Kil
 | `service mode is not supported on web1: no systemd` | Alpine/OpenRC, BusyBox, containers without systemd |
 | `service mode is not supported on web1: no flock (util-linux)` | the job lock needs `flock` |
 | `service mode is not supported on win1: no ScheduledTasks module ...` | Windows older than 8 / Server 2012 |
-| `web1: no nxgans <version> binary for linux/arm64: pass --runner-binary` | no binary of your version for that platform: build one and pass it |
+| `web1: not launched: no nxgans <version> binary for linux/arm64: pass --runner-binary` | no binary of your version for that platform: build one and pass it |
 
 More messages and their fixes are in [Troubleshooting](troubleshooting.md#service-mode-apply---detach).

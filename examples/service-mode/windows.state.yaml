@@ -1,0 +1,5 @@
+# win1: package installs, which can take long on Windows.
+packages:
+  - name: Git.Git
+  - name: Microsoft.PowerShell
+  - name: Microsoft.DotNet.SDK.8
