@@ -4,6 +4,7 @@ package local
 
 import (
 	"os/exec"
+	"sync/atomic"
 
 	"golang.org/x/sys/windows"
 )
@@ -19,8 +20,11 @@ func ownGroup(c *exec.Cmd) (attach, release func()) {
 	if err != nil {
 		return func() {}, func() {}
 	}
+	var joined atomic.Bool // Cancel may run while attach does
 	c.Cancel = func() error {
-		if windows.TerminateJobObject(job, 1) != nil {
+		// An empty job terminates without error: kill the process when it
+		// never joined.
+		if !joined.Load() || windows.TerminateJobObject(job, 1) != nil {
 			return c.Process.Kill()
 		}
 		return nil
@@ -31,7 +35,7 @@ func ownGroup(c *exec.Cmd) (attach, release func()) {
 			return
 		}
 		defer windows.CloseHandle(h)
-		windows.AssignProcessToJobObject(job, h)
+		joined.Store(windows.AssignProcessToJobObject(job, h) == nil)
 	}
 	// Closing the handle stops nothing: the job only ends processes on cancel.
 	return attach, func() { windows.CloseHandle(job) }
