@@ -90,7 +90,7 @@ Routes: inline unless a Writer trigger reason appears. Each task closes with tes
 - [x] T5 (PR #106, merged 42c260c; `feat/service-mode-windows-launcher`: 51a8540, 6b6902f, 2f86633, e334879) (S2c, S2e) Windows launcher: one-shot Scheduled Task as SYSTEM, admin check, time limit, unregister at end — inline — Risk: item 2 → independent verifier; live check on Windows 11 (L65): 13 of 14 pass after fixes 4d5e006, 1c7d315, d08f75c, fc6b04f, 976b96e, 9d10cc3 (rebased on #107); check 12 (standard user) not run
 - [x] T6 (PR #102, `feat/service-mode-apply-detach`: 9021506, 67997f4, 4d9f9a9, 8b47688) (S1, S1a-S1c, S3c, S6c) `apply --detach`, `--timeout`, `--runner-binary`; runner binary delivery and reuse by SHA-256; output and exit codes — inline — Risk: item 5 (delivers a binary to targets) → independent verifier
 - [x] T7 (PR #103, `feat/service-mode-jobs`: 0089fb2, 0dd630d) (S7, S7a-S7d) `nxgans jobs list|status|wait|logs|cancel` — inline — Risk: none (new command; `launcher.Running` now shares `locate`, same output)
-- [x] T8 (PR #104, `feat/service-mode-hooks`: 859112d, 63449af, 3004e45, 92f614d: 859112d, 63449af, 3004e45, 92f614d) (S8, S8a, S8a1, S8b-S8g; S7d hooks on cancel) hooks: inventory schema, notifiers file and `notify:` names, sinks, firing from the runner and from plain `apply`, masking, bounded retries — inline — Risk: item 3 (inventory format grows; optional field) and item 2 (tokens in URLs)
+- [x] T8 (PR #104, `feat/service-mode-hooks`: 859112d, 63449af, 3004e45, 92f614d) (S8, S8a, S8a1, S8b-S8g; S7d hooks on cancel) hooks: inventory schema, notifiers file and `notify:` names, sinks, firing from the runner and from plain `apply`, masking, bounded retries — inline — Risk: item 3 (inventory format grows; optional field) and item 2 (tokens in URLs)
 - [ ] T9 (S9) `docs/service-mode.md`, security and troubleshooting pages, README, nexuradocs mirror (each earlier task already documents its own flags) — inline — Risk: none (passive docs)
 
 Order: T1 → T2 → T3 → T4 → T6 (first usable slice on Linux) → T7 → T8 → T5 → T9.
@@ -180,3 +180,9 @@ Order: T1 → T2 → T3 → T4 → T6 (first usable slice on Linux) → T7 → T
   - `internal/adapters/hooks` `TestCommandFailuresHoldNoArgv/missing_on_PATH` times out at 100 ms now and then under the full suite (flaky, unrelated).
   - The other PC's copy of `feat/service-mode-windows-launcher` is divergent; the remote branch was deleted.
   - Next feature task after these: T9.
+- L67 (2026-12-01, user): "Ok vamos hacer las cosas que podamos ahor amismo estamos en mi otro pc en linux asi que hagamos lo que podamos por favor y si ya la mayoria de cosas estan bien por favor hagamos la documetacioin por faor en nexuradocs" / "Ok me parece bien". Done from Linux:
+  - The flaky hooks test was a real bug: `run` checked the deadline before `exec.ErrNotFound`, so a command missing on PATH read as timed out on a loaded machine. Fixed in PR #109 (RED `TestMissingCommandIsNotFoundAfterTheDeadline`).
+  - Service mode docs (`apply --detach`, `jobs`, hooks, Windows) synced to nexuradocs in NexuraGrid/nexuradocs#27, three-way against the nxgans docs of the last sync (107ec70). The `nxgans -V` section is still not on the site.
+  - Advisory declined: `PSCopyStdin` stays in `modules`, which imports only `domain` and `ports`; moving it to `adapters/pwsh` would make modules depend on an adapter.
+  - The ~23 s cancel: hypothesis only, several PowerShell 5.1 starts (client list, cancel, list; runner `WinRelease` and `WinForget` each start `powershell.exe` and load ScheduledTasks). Measure on Windows before changing anything.
+  - Still needs the Windows PC: check 12, check 8 with a cut network, the cancel timing, the `wingetResolve` preamble. cargo stays a separate feature; then T9.
