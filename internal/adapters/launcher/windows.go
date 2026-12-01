@@ -15,6 +15,7 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobkey"
 	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh"
+	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
@@ -134,8 +135,8 @@ func winLaunch(ctx context.Context, t ports.Transport, tg Target, runner string,
 	if err := winWrite(ctx, t, "write the job", "$dir = "+pwsh.Str(job.Dir)+"\n"+
 		"[void][IO.Directory]::CreateDirectory($dir)\n"+
 		"$f = Join-Path $dir "+pwsh.Str(bundle.SealedFile)+"\n"+
-		"$in = [Console]::OpenStandardInput(); $out = [IO.File]::Open($f + '.tmp', 'Create', 'Write', 'None')\n"+
-		"try { $in.CopyTo($out) } finally { $out.Close() }\n"+
+		"$out = [IO.File]::Open($f + '.tmp', 'Create', 'Write', 'None')\n"+
+		"try {\n"+modules.PSCopyStdin("$out")+"\n} finally { $out.Close() }\n"+
 		"if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }\n"+
 		"[IO.File]::Move($f + '.tmp', $f)", sealed); err != nil {
 		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
@@ -143,7 +144,7 @@ func winLaunch(ctx context.Context, t ports.Transport, tg Target, runner string,
 	// The key goes over stdin, never on a command line, and is protected
 	// for this machine before it touches the disk; CreateNew: a new file only.
 	if err := winWrite(ctx, t, "write the job key", "Add-Type -AssemblyName System.Security\n"+
-		"$in = [Console]::OpenStandardInput(); $ms = New-Object IO.MemoryStream; $in.CopyTo($ms)\n"+
+		"$ms = New-Object IO.MemoryStream\n"+modules.PSCopyStdin("$ms")+"\n"+
 		"$blob = [Security.Cryptography.ProtectedData]::Protect($ms.ToArray(), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)\n"+
 		"$out = [IO.File]::Open("+pwsh.Str(winJoin(job.Dir, jobkey.WindowsFile))+", 'CreateNew', 'Write', 'None')\n"+
 		"try { $out.Write($blob, 0, $blob.Length) } finally { $out.Close() }", []byte(key)); err != nil {
@@ -152,14 +153,14 @@ func winLaunch(ctx context.Context, t ports.Transport, tg Target, runner string,
 	if err := jobdir.WinHolding(ctx, t, root, id, winStart(job, runner, b.Timeout)); err != nil {
 		return Job{}, fmt.Errorf("%s: start the job: %w", tg.Host, err)
 	}
+	if err := winWrite(ctx, t, "start the job", winAwait(job), nil); err != nil {
+		return Job{}, fmt.Errorf("%s: %w", tg.Host, err)
+	}
 	launched = true
 	return job, nil
 }
 
-// winStart registers the job's task and starts it, then waits until the
-// runner runs: a runner that cannot start is reported here, as systemd-run
-// reports it on Linux. A job that already ended (its status.json is there)
-// started too.
+// winStart registers the job's task and starts it, while the lock is held.
 func winStart(job Job, runner string, timeout time.Duration) string {
 	limit := strconv.FormatInt(int64((timeout+StopMargin+time.Second-1)/time.Second), 10)
 	name := pwsh.Str(job.Unit)
@@ -168,7 +169,16 @@ func winStart(job Job, runner string, timeout time.Duration) string {
 		"$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n" +
 		"$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds " + limit + ") -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew\n" +
 		"[void](Register-ScheduledTask -TaskPath '" + TaskPath + "' -TaskName $name -Action $a -Principal $p -Settings $s -Description " + pwsh.Str("nxgans job "+job.ID) + ")\n" +
-		"Start-ScheduledTask -TaskPath '" + TaskPath + "' -TaskName $name\n" +
+		"Start-ScheduledTask -TaskPath '" + TaskPath + "' -TaskName $name"
+}
+
+// winAwait waits until the runner of job runs: a runner that cannot start is
+// reported here, as systemd-run reports it on Linux. A job that already ended
+// (its status.json is there) started too. It is apart from winStart, which
+// runs under the lock's guard: together they did not fit on cmd.exe's line,
+// and the guard need not be held while the task starts.
+func winAwait(job Job) string {
+	return "$name = " + pwsh.Str(job.Unit) + "\n" +
 		"$status = Join-Path " + pwsh.Str(job.Dir) + " '" + jobdir.StatusFile + "'\n" +
 		"$deadline = (Get-Date).AddSeconds(" + strconv.Itoa(int(startWait/time.Second)) + ")\n" +
 		"while ($true) {\n" +

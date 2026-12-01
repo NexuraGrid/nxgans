@@ -102,3 +102,14 @@ func (r *Recorder) RunInput(_ context.Context, cmd string, stdin []byte) (ports.
 }
 
 func (*Recorder) Close() error { return nil }
+
+// StdinScripts returns the recorded scripts that were sent content over stdin.
+func (r *Recorder) StdinScripts() []string {
+	var s []string
+	for i, cmd := range r.Scripts {
+		if r.Stdins[i] != nil {
+			s = append(s, cmd)
+		}
+	}
+	return s
+}

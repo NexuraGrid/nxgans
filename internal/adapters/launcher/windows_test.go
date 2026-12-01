@@ -91,6 +91,8 @@ func winStep(cmd string) string {
 		return "secure"
 	case strings.Contains(cmd, "Register-ScheduledTask"):
 		return "start"
+	case strings.Contains(cmd, "LastTaskResult"):
+		return "await"
 	case strings.Contains(cmd, "Unregister-ScheduledTask") && strings.Contains(cmd, "Remove-Item"):
 		return "rollback"
 	case strings.Contains(cmd, "Unregister-ScheduledTask"):
@@ -125,7 +127,7 @@ func TestWinLaunchWritesTheJobAndStartsItsTask(t *testing.T) {
 	if err != nil || !jobdir.IsID(job.ID) || job.Dir != `C:\ProgramData\nxgans\jobs\`+job.ID || job.Unit != "nxgans-job-"+job.ID {
 		t.Fatalf("%+v %v", job, err)
 	}
-	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start" {
+	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start await" {
 		t.Fatalf("steps: %s", got)
 	}
 	for _, f := range []string{bundle.SealedFile, jobkey.WindowsFile, jobdir.CancelFile} {
@@ -159,7 +161,7 @@ func TestWinLaunchWritesTheJobAndStartsItsTask(t *testing.T) {
 
 func TestWinLaunchUndoesWhatItWroteWhenTheTaskDoesNotStart(t *testing.T) {
 	rec := &pwshtest.Recorder{Answer: func(cmd string) ports.Output {
-		if winStep(cmd) == "start" {
+		if winStep(cmd) == "await" {
 			return ports.Output{ExitCode: 1, Stderr: "the runner did not start (result 0x80070002)"}
 		}
 		return ports.Output{}
@@ -170,7 +172,7 @@ func TestWinLaunchUndoesWhatItWroteWhenTheTaskDoesNotStart(t *testing.T) {
 	if err == nil || err.Error() != "win1: start the job: exited 1: the runner did not start (result 0x80070002)" {
 		t.Fatalf("err = %v", err)
 	}
-	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start rollback release" {
+	if got := strings.Join(steps(rec), " "); got != "secure lock prune forget ended bundle key start await rollback release" {
 		t.Fatalf("steps: %s", got)
 	}
 	parseAll(t, rec.Scripts)
@@ -346,3 +348,34 @@ func TestWinForgetAndAliveParse(t *testing.T) {
 
 // b64 is s as pwsh.Str puts it in a script.
 func b64(s string) string { return pwsh.Str(s) }
+
+// Windows PowerShell 5.1 behind OpenSSH hangs when a script drains more than
+// 4 KiB of stdin with CopyTo; the bundle and the key are read in paused chunks.
+func TestWinLaunchReadsStdinInPausedChunks(t *testing.T) {
+	rec := &pwshtest.Recorder{}
+	if _, err := launcher.Launch(winCtx, rec, winTarget, winRunner, winBundle(), winNow); err != nil {
+		t.Fatal(err)
+	}
+	scripts := rec.StdinScripts()
+	if len(scripts) != 2 {
+		t.Fatalf("%d scripts read stdin, want the bundle and the key", len(scripts))
+	}
+	for _, s := range scripts {
+		if strings.Contains(s, ".CopyTo(") || !strings.Contains(s, "Start-Sleep -Milliseconds 1") {
+			t.Fatalf("stdin is not read with modules.PSCopyStdin:\n%s", s)
+		}
+	}
+}
+
+// cmd.exe, which starts the line sshd runs, takes at most 8191 characters.
+func TestWinLaunchScriptsFitOnACmdLine(t *testing.T) {
+	rec := &pwshtest.Recorder{}
+	if _, err := launcher.Launch(winCtx, rec, winTarget, winRunner, winBundle(), winNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range rec.Scripts {
+		if n := len("powershell " + strings.Join(pwsh.Args(s), " ")); n > 8191-200 { // a margin for longer versions
+			t.Errorf("%s script is %d characters on the command line", winStep(s), n)
+		}
+	}
+}

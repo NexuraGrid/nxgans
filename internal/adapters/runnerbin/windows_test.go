@@ -178,3 +178,16 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// Windows PowerShell 5.1 behind OpenSSH hangs when a script drains more than
+// 4 KiB of stdin with CopyTo, so the binary is read in paused chunks.
+func TestWinInstallReadsStdinInPausedChunks(t *testing.T) {
+	rec := &pwshtest.Recorder{Answer: winHost{version: "v1.5.0"}.answer}
+	if _, _, err := runnerbin.WinInstall(ctx, rec, runnerbin.WinDir, runnerbin.Binary{Data: []byte("exe"), Version: "v1.5.0"}); err != nil {
+		t.Fatal(err)
+	}
+	scripts := rec.StdinScripts()
+	if len(scripts) != 1 || strings.Contains(scripts[0], ".CopyTo(") || !strings.Contains(scripts[0], "Start-Sleep -Milliseconds 1") {
+		t.Fatalf("the upload does not read stdin with modules.PSCopyStdin: %q", scripts)
+	}
+}

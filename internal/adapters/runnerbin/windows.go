@@ -9,6 +9,7 @@ import (
 
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh"
+	"github.com/NexuraGrid/nxgans/internal/modules"
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
@@ -115,8 +116,8 @@ func winUpload(ctx context.Context, t ports.Transport, dir, sum string, data []b
 		"$tmp = Join-Path $dir ('.upload.' + [Guid]::NewGuid().ToString('N'))\n"+
 		"[void][IO.Directory]::CreateDirectory($tmp)\n"+
 		"$f = Join-Path $tmp 'nxgans.exe'\n"+
-		"$in = [Console]::OpenStandardInput(); $out = [IO.File]::Open($f, 'CreateNew', 'Write', 'None')\n"+
-		"try { $in.CopyTo($out) } finally { $out.Close() }\n"+
+		"$out = [IO.File]::Open($f, 'CreateNew', 'Write', 'None')\n"+
+		"try {\n"+modules.PSCopyStdin("$out")+"\n} finally { $out.Close() }\n"+
 		"if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower() -ne '"+sum+"') { Remove-Item -LiteralPath $tmp -Recurse -Force; [Console]::Error.WriteLine('the upload arrived damaged'); exit 1 }\n"+
 		"[Console]::Out.Write($tmp)"), data)
 	if err != nil {
