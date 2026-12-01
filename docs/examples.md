@@ -1202,7 +1202,7 @@ host-vars-files/
 └── secrets.example.yaml    # passwords: never in host_vars
 ```
 
-The complete project is in [`examples/host-vars-files/`](../examples/host-vars-files/) and [`examples/service-mode/`](../examples/service-mode/).
+The complete project is in [`examples/host-vars-files/`](../examples/host-vars-files/).
 
 ### Case 1: the inventory only says how to connect
 
