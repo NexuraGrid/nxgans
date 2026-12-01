@@ -1,4 +1,7 @@
 package modules
 
 // PsReadStdin exposes psReadStdin to the black-box tests.
-const PsReadStdin = psReadStdin
+var PsReadStdin = psReadStdin
+
+// WingetResolve exposes wingetResolve to the black-box tests.
+var WingetResolve = wingetResolve

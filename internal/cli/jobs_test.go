@@ -16,6 +16,7 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
+	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh/pwshtest"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/cli"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -201,16 +202,43 @@ func TestJobsLogsPrintsTheJobsLog(t *testing.T) {
 	}
 }
 
-func TestJobsOnAnUnreachableOrWindowsHostFail(t *testing.T) {
+func TestJobsOnAnUnreachableHostFail(t *testing.T) {
 	h := newJobsHost(t, oneHost+"  - name: win1\n    address: 10.0.0.9\n    os: windows\n")
 	dial := func(context.Context, nxyaml.Host) (ports.Transport, error) {
 		return nil, errors.New("dial tcp: no route to host")
 	}
 	code, out := h.jobs(dial, "list")
 	want := "== web1 (10.0.0.5)\n  ! connection failed: dial tcp: no route to host\n" +
-		"== win1 (10.0.0.9)\n  ! service mode is not supported on win1 yet: it is a Windows host\n"
+		"== win1 (10.0.0.9)\n  ! connection failed: dial tcp: no route to host\n"
 	if code != 1 || out != want {
 		t.Fatalf("code=%d\n%s", code, out)
+	}
+}
+
+// A Windows host answers the PowerShell scripts of launcher.WinJobs and
+// WinLog; the records are what those scripts print.
+func TestJobsReadsAWindowsHost(t *testing.T) {
+	h := newJobsHost(t, "hosts:\n  - name: win1\n    address: 10.0.0.9\n    os: windows\n")
+	rec := &pwshtest.Recorder{Answer: func(cmd string) ports.Output {
+		if strings.Contains(cmd, "Get-ChildItem") {
+			return ports.Output{Stdout: "\x1e" + newJob + " active\r\n" +
+				`{"id":"` + newJob + `","state":"running","host":"win1","started":"2026-11-27T13:00:00Z"}`}
+		}
+		return ports.Output{Stdout: "+ command[deploy]: run\r\n"}
+	}}
+	dial := func(context.Context, nxyaml.Host) (ports.Transport, error) { return rec, nil }
+
+	code, out := h.jobs(dial, "status")
+	if code != 0 || !strings.Contains(out, newJob) || !strings.Contains(out, "running") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+	if code, out = h.jobs(dial, "logs"); code != 0 || !strings.HasSuffix(out, "+ command[deploy]: run\r\n") {
+		t.Fatalf("code=%d\n%q", code, out)
+	}
+	for _, s := range rec.Scripts {
+		if !strings.Contains(s, `C:\ProgramData\nxgans\jobs`) && !strings.Contains(s, "FromBase64String") {
+			t.Fatalf("not a Windows script:\n%s", s)
+		}
 	}
 }
 

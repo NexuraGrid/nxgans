@@ -28,3 +28,10 @@ func Encode(script string) string {
 func Args(cmd string) []string {
 	return []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", Encode(Script(cmd))}
 }
+
+// Str is s as a PowerShell expression: its UTF-8 in base64, decoded on the
+// host, so no character of s (quotes of any kind, $, backticks) is ever
+// interpreted.
+func Str(s string) string {
+	return "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(s)) + "')))"
+}

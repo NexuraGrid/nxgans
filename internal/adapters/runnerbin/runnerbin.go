@@ -169,14 +169,7 @@ func versionOf(ctx context.Context, t ports.Transport, file string) (string, err
 	if err != nil {
 		return "", fmt.Errorf("run the runner binary: %w", err)
 	}
-	f := strings.Fields(out.Stdout)
-	if out.ExitCode != 0 || len(f) < 2 || f[0] != "nxgans" {
-		return "", fmt.Errorf("the runner binary does not run on the host (%s -V exited %d): %s", file, out.ExitCode, strings.TrimSpace(out.Stderr+out.Stdout))
-	}
-	if !validVersion.MatchString(f[1]) {
-		return "", fmt.Errorf("the runner binary reports an unusable version %q", f[1])
-	}
-	return f[1], nil
+	return parseVersion(file, out)
 }
 
 // ErrNoBinary is matched (errors.Is) by the error Pick returns when no
@@ -236,6 +229,9 @@ func Pick(ctx context.Context, s Source, goos, goarch string) (Binary, error) {
 		return Binary{}, fmt.Errorf("download the nxgans %s binary for %s/%s: %w", s.Version, goos, goarch, err)
 	}
 	name := goos + "-" + goarch + "/nxgans"
+	if goos == "windows" {
+		name += ".exe"
+	}
 	want := ""
 	for _, line := range strings.Split(string(sums), "\n") {
 		if f := strings.Fields(line); len(f) == 2 && f[1] == name {

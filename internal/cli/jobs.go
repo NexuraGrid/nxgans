@@ -117,14 +117,9 @@ func runJobs(ctx context.Context, args []string, stdout, stderr io.Writer, dial 
 
 // jobsHost runs one jobs command against h and returns its exit code.
 func jobsHost(ctx context.Context, cmd string, h nxyaml.Host, id string, dial Dialer, stdout, stderr io.Writer) int {
-	if h.OS == nxyaml.OSWindows {
-		fmt.Fprintf(stdout, "  ! service mode is not supported on %s yet: it is a Windows host\n", h.Name)
-		return ExitFailed
-	}
-	// nxgans runs as root there with user root or become: root jobs.
-	root := h.User == "root" || h.Become
+	at := jobsOf(h)
 	if cmd == "wait" {
-		return waitJob(ctx, h, root, id, dial, stdout, stderr)
+		return waitJob(ctx, h, at, id, dial, stdout, stderr)
 	}
 	t, err := dial(ctx, h)
 	if err != nil {
@@ -132,7 +127,7 @@ func jobsHost(ctx context.Context, cmd string, h nxyaml.Host, id string, dial Di
 		return ExitFailed
 	}
 	defer t.Close()
-	jobs, err := launcher.Jobs(ctx, t, root)
+	jobs, err := at.list(ctx, t)
 	if err != nil {
 		fmt.Fprintf(stdout, "  ! %v\n", err)
 		return ExitFailed
@@ -147,7 +142,7 @@ func jobsHost(ctx context.Context, cmd string, h nxyaml.Host, id string, dial Di
 	}
 	switch cmd {
 	case "logs":
-		log, err := launcher.Log(ctx, t, root, j.ID)
+		log, err := at.log(ctx, t, j.ID)
 		if err != nil {
 			fmt.Fprintf(stdout, "  ! %v\n", err)
 			return ExitFailed
@@ -158,7 +153,7 @@ func jobsHost(ctx context.Context, cmd string, h nxyaml.Host, id string, dial Di
 		fmt.Fprint(stdout, log)
 		return ExitOK
 	case "cancel":
-		return cancelJob(ctx, t, root, h.Name, j, stdout)
+		return cancelJob(ctx, t, at, h.Name, j, stdout)
 	}
 	printStatus(stdout, j)
 	return stateCode(j.State)
@@ -180,19 +175,19 @@ func findJob(stdout io.Writer, host string, jobs []launcher.Info, id string) (la
 }
 
 // cancelJob stops j and prints how its runner ended it.
-func cancelJob(ctx context.Context, t ports.Transport, root bool, host string, j launcher.Info, stdout io.Writer) int {
+func cancelJob(ctx context.Context, t ports.Transport, at hostJobs, host string, j launcher.Info, stdout io.Writer) int {
 	if j.State != jobdir.Running {
 		fmt.Fprintf(stdout, "  ! job %s is not running: %s\n", j.ID, j.State)
 		return ExitFailed
 	}
-	if err := launcher.Cancel(ctx, t, root, j.ID); err != nil {
+	if err := at.cancel(ctx, t, j.ID); err != nil {
 		if errors.Is(err, launcher.ErrNotRunning) {
 			err = fmt.Errorf("job %s is not running: it ended meanwhile", j.ID)
 		}
 		fmt.Fprintf(stdout, "  ! %v\n", err)
 		return ExitFailed
 	}
-	jobs, err := launcher.Jobs(ctx, t, root)
+	jobs, err := at.list(ctx, t)
 	if err != nil {
 		fmt.Fprintf(stdout, "  ! job %s stopped, but reading its status failed: %v\n", j.ID, err)
 		return ExitFailed
@@ -207,7 +202,7 @@ func cancelJob(ctx context.Context, t ports.Transport, root bool, host string, j
 // waitJob reads job id (the latest without one) on h until it is no longer
 // running, reconnecting with backoff when the host cannot be reached, and
 // gives up once it was unreachable for jobsWait.giveUp.
-func waitJob(ctx context.Context, h nxyaml.Host, root bool, id string, dial Dialer, stdout, stderr io.Writer) int {
+func waitJob(ctx context.Context, h nxyaml.Host, at hostJobs, id string, dial Dialer, stdout, stderr io.Writer) int {
 	var t ports.Transport
 	defer func() {
 		if t != nil {
@@ -224,7 +219,7 @@ func waitJob(ctx context.Context, h nxyaml.Host, root bool, id string, dial Dial
 			}
 		}
 		if t != nil {
-			if jobs, err = launcher.Jobs(ctx, t, root); err != nil {
+			if jobs, err = at.list(ctx, t); err != nil {
 				t.Close()
 				t = nil
 			}
@@ -315,3 +310,40 @@ func stateCode(state string) int {
 }
 
 func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05 -0700") }
+
+// hostJobs reads and cancels the jobs of one host, Linux or Windows.
+type hostJobs struct{ root, windows bool }
+
+// jobsOf is where h keeps its jobs. On Linux nxgans runs as root there
+// with user root or become: root jobs. On Windows jobs always run as SYSTEM.
+func jobsOf(h nxyaml.Host) hostJobs {
+	return hostJobs{root: h.User == "root" || h.Become, windows: h.OS == nxyaml.OSWindows}
+}
+
+func (a hostJobs) list(ctx context.Context, t ports.Transport) ([]launcher.Info, error) {
+	if a.windows {
+		return launcher.WinJobs(ctx, t)
+	}
+	return launcher.Jobs(ctx, t, a.root)
+}
+
+func (a hostJobs) log(ctx context.Context, t ports.Transport, id string) (string, error) {
+	if a.windows {
+		return launcher.WinLog(ctx, t, id)
+	}
+	return launcher.Log(ctx, t, a.root, id)
+}
+
+func (a hostJobs) cancel(ctx context.Context, t ports.Transport, id string) error {
+	if a.windows {
+		return launcher.WinCancel(ctx, t, id)
+	}
+	return launcher.Cancel(ctx, t, a.root, id)
+}
+
+func (a hostJobs) running(ctx context.Context, t ports.Transport) (string, error) {
+	if a.windows {
+		return launcher.WinRunning(ctx, t)
+	}
+	return launcher.Running(ctx, t, a.root)
+}

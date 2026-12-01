@@ -108,13 +108,15 @@ or file error. `--parallel <n>` launches up to `n` hosts at once.
 - **Which hosts.** Linux hosts with systemd. A host with `user: root` or `become: true` runs its job as a
   transient system unit as root; the sudo password is used once, at launch, and never written anywhere. Any
   other host runs it as a user unit of its SSH user, which needs linger (`loginctl enable-linger <user>`, done
-  by an administrator; nxgans never enables it). A host without systemd, or a Windows host, is refused before
-  anything is written: plain `apply` still works there.
+  by an administrator; nxgans never enables it). A host without systemd is refused before anything is
+  written: plain `apply` still works there. Windows hosts run their job as a one-shot Scheduled Task as
+  SYSTEM and need an administrator login ([Windows: service mode](windows.md#service-mode-apply---detach)).
 - **Only one job per host.** While a host's job runs, `apply --detach`, a plain `apply`, `run` and an apply
   from `tui` all refuse that host with `<host>: job <id> is running (nxgans jobs status)`, so nothing races the
   job; the other hosts go on. `plan` only reads and is not refused.
 - **The binary.** The job runs the same nxgans version. This PC sends it over the same SSH connection to
-  `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/...` for a user unit) and reuses it while
+  `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/nxgans/bin/...` for a user unit,
+  `C:\ProgramData\nxgans\bin\<version>\nxgans.exe` on Windows) and reuses it while
   its SHA-256 matches; the host never needs internet for it. For a host of another platform (`linux/arm64`
   from an `amd64` PC), the binary is downloaded from the installer site (or `NXGANS_BASE_URL`) when the site
   publishes this same version, checked against its `SHA256SUMS`. Otherwise the host is refused with
@@ -124,7 +126,8 @@ or file error. `--parallel <n>` launches up to `n` hosts at once.
   when it ends (also when it is cancelled, as a failure). A plain `apply` fires them from this PC.
 - **Secrets.** What the job applies is sent encrypted with a key made for that job only. The key is kept in
   RAM on the host (`/run`) and deleted by the job when it starts; nothing secret stays on the host's disk
-  except the files the state itself writes.
+  except the files the state itself writes. On Windows the key is protected with DPAPI for that machine
+  (`key.dpapi` in the job directory, which only SYSTEM and Administrators can open) and deleted the same way.
 
 ## `jobs`
 
@@ -150,7 +153,7 @@ host selected (`--host`, or an inventory with one host). The ID can go before or
 | `status` | One job's state, with its start and end and, once it ended, its counts |
 | `wait` | Reads the job until it is no longer `running`, then prints its status. When the connection drops it reconnects (2 s, doubled up to 30 s) and gives up when the host stays unreachable for 15 minutes |
 | `logs` | The job's log: what `apply` printed for that host |
-| `cancel` | Stops a running job: its unit is stopped, the runner ends the job as `failed (cancelled)` (or `succeeded`, when every resource had already gone through), cleans up, and `cancel` prints that status |
+| `cancel` | Stops a running job: its unit is stopped, the runner ends the job as `failed (cancelled)` (or `succeeded`, when every resource had already gone through), cleans up, and `cancel` prints that status. On Windows `cancel` leaves a `cancel` file in the job directory that the runner watches for; a runner that has not stopped after 60 seconds has its task stopped by force, and the job then reads as `interrupted` |
 
 ```
 == web1 (10.0.0.5)
@@ -160,7 +163,7 @@ host selected (`--host`, or an inventory with one host). The ID can go before or
 ```
 
 A job's state is `running`, `succeeded`, `failed` (a resource failed, or it was cancelled), `timeout` (its
-`--timeout` ran out) or `interrupted`: the job is marked running but its unit is gone, so its runner stopped
+`--timeout` ran out) or `interrupted`: the job is marked running but its unit (its task, on Windows) is gone, so its runner stopped
 without writing its end (the host rebooted, or the process was killed).
 
 Exit codes: `0` the job succeeded (for `status`, also while it still runs; for `list`, `logs` and `cancel`,

@@ -52,10 +52,12 @@ var (
 	ramFS           = []string{"tmpfs", "ramfs"}
 )
 
-// Target is a Linux host that can run detached jobs, as Probe found it.
+// Target is a host that can run detached jobs, as Probe (Linux) or
+// WinProbe (Windows) found it.
 type Target struct {
 	Host       string // inventory name, for messages
-	Root       bool   // a system unit (root) or a user unit (rootless)
+	Windows    bool   // a Windows host (WinProbe): jobs are Scheduled Tasks
+	Root       bool   // a system unit (root) or a user unit (rootless); always for Windows
 	User       string // the user jobs run as
 	UID        string
 	Home       string
@@ -63,7 +65,12 @@ type Target struct {
 }
 
 // JobsRoot is the directory holding the host's jobs.
-func (tg Target) JobsRoot() string { return jobdir.LinuxRoot(tg.Root, tg.Home) }
+func (tg Target) JobsRoot() string {
+	if tg.Windows {
+		return jobdir.WindowsRoot
+	}
+	return jobdir.LinuxRoot(tg.Root, tg.Home)
+}
 
 // Unit is the systemd unit of job id.
 func Unit(id string) string { return "nxgans-job-" + id + ".service" }
@@ -135,7 +142,7 @@ type Job struct {
 	Unit string // its systemd unit
 }
 
-// Launch starts the job of b on the host Probe found, running the nxgans
+// Launch starts the job of b on the host Probe (or WinProbe) found, running the nxgans
 // binary runner there (already on the host, of the same version as this
 // one). It takes the host's jobs lock, prunes old jobs, writes the job
 // directory with the sealed bundle and the key (in RAM, through stdin, never
@@ -145,6 +152,9 @@ type Job struct {
 func Launch(ctx context.Context, t ports.Transport, tg Target, runner string, b bundle.Bundle, now time.Time) (Job, error) {
 	if b.Timeout <= 0 {
 		return Job{}, fmt.Errorf("%s: a job needs a time limit", tg.Host)
+	}
+	if tg.Windows {
+		return winLaunch(ctx, t, tg, runner, b, now)
 	}
 	if b.OS != "linux" {
 		return Job{}, fmt.Errorf("%s: the job is for %s, not linux", tg.Host, b.OS)

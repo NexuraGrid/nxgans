@@ -57,7 +57,19 @@ func fakeDetach(t *testing.T) *detachHosts {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.bundles[tg.Host], d.runner[tg.Host] = b, runner
-			return launcher.Job{ID: "20261127T130000Z-" + map[string]string{"web1": "aaaaaa", "web2": "bbbbbb"}[tg.Host]}, nil
+			return launcher.Job{ID: "20261127T130000Z-" + map[string]string{"web1": "aaaaaa", "web2": "bbbbbb", "win1": "cccccc"}[tg.Host]}, nil
+		},
+		WinProbe: func(_ context.Context, _ ports.Transport, host string) (launcher.Target, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if err := d.refuse[host]; err != nil {
+				return launcher.Target{}, err
+			}
+			return launcher.Target{Host: host, Windows: true, Root: true}, nil
+		},
+		WinPlatform: func(context.Context, ports.Transport) (string, string, error) { return "windows", "amd64", nil },
+		WinInstall: func(_ context.Context, _ ports.Transport, dir string, _ runnerbin.Binary) (string, string, error) {
+			return dir + `\v9.9.9\nxgans.exe`, "v9.9.9", nil
 		},
 	}))
 	return d
@@ -134,16 +146,40 @@ func TestApplyDetachReportsAHostThatCannotBeReached(t *testing.T) {
 	}
 }
 
-func TestApplyDetachRefusesWindowsHostsForNow(t *testing.T) {
+func windowsFiles(t *testing.T) (string, string) {
 	dir := t.TempDir()
 	inv := filepath.Join(dir, "inventory.yaml")
 	state := filepath.Join(dir, "state.yaml")
-	os.WriteFile(inv, []byte("hosts:\n  - name: win1\n    address: 10.0.0.9\n    os: windows\n"), 0o600)
+	os.WriteFile(inv, []byte("hosts:\n  - name: win1\n    address: 10.0.0.9\n    user: admin\n    os: windows\n"), 0o600)
 	os.WriteFile(state, []byte("{}\n"), 0o600)
-	fakeDetach(t)
-	code, out, dialed := run(t, porttest.NewFake(), "apply", "--detach", "-i", inv, "-s", state)
-	if code != 1 || out != "win1: not launched: service mode is not supported on win1 yet: it is a Windows host\n" || len(dialed) != 0 {
+	return inv, state
+}
+
+func TestApplyDetachLaunchesAWindowsJob(t *testing.T) {
+	inv, state := windowsFiles(t)
+	d := fakeDetach(t)
+	code, out, dialed := run(t, porttest.NewFake(), "apply", "--detach", "-i", inv, "-s", state, "--timeout", "30m")
+
+	want := "win1: job 20261127T130000Z-cccccc launched; follow it with: nxgans jobs status -i " + inv + " --host win1 20261127T130000Z-cccccc\n"
+	if code != 0 || out != want || len(dialed) != 1 {
 		t.Fatalf("code=%d dialed=%v %q", code, dialed, out)
+	}
+	b := d.bundles["win1"]
+	if b.OS != "windows" || b.Version != "v9.9.9" || b.Timeout != 30*time.Minute || d.runner["win1"] != `C:\ProgramData\nxgans\bin\v9.9.9\nxgans.exe` {
+		t.Fatalf("bundle %+v runner %s", b, d.runner["win1"])
+	}
+	if _, linux := d.root["win1"]; linux {
+		t.Fatal("the Linux probe ran for a Windows host")
+	}
+}
+
+func TestApplyDetachReportsAWindowsHostThatCannotRunJobs(t *testing.T) {
+	inv, state := windowsFiles(t)
+	d := fakeDetach(t)
+	d.refuse["win1"] = errors.New(`service mode on win1 needs an administrator: WIN1\deploy is not one (or its session is not elevated)`)
+	code, out, _ := run(t, porttest.NewFake(), "apply", "--detach", "-i", inv, "-s", state)
+	if code != 1 || out != "win1: not launched: service mode on win1 needs an administrator: WIN1\\deploy is not one (or its session is not elevated)\n" {
+		t.Fatalf("code=%d %q", code, out)
 	}
 }
 

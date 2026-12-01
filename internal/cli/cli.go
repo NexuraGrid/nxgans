@@ -51,8 +51,9 @@ Commands:
   plan     show what would change on each host, without modifying anything; with --detailed-exitcode
            (plan only) exit 0 when nothing would change, 2 when changes are pending, 1 on any error
   apply    apply the changes needed to reach the desired state; with --detach, each host runs its
-           apply as a job of its own (a transient systemd unit) that finishes even if the connection
-           or this PC goes away, and nxgans exits once every job is launched
+           apply as a job of its own (a transient systemd unit; a Scheduled Task on Windows) that
+           finishes even if the connection or this PC goes away, and nxgans exits once every job is
+           launched
   run      run the named manual commands of the state (manual: true) now, on the selected hosts
   tui      optional terminal UI: pick hosts, review the plan and apply it
   adopt    pick, in the terminal, which variables and lines added by hand on the hosts

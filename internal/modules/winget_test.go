@@ -18,12 +18,12 @@ type psHost struct {
 func (h *psHost) Run(_ context.Context, cmd string) (ports.Output, error) {
 	h.ran = append(h.ran, cmd)
 	switch {
-	case strings.Contains(cmd, "Get-Command winget"):
-		return h.detect, nil
 	case strings.Contains(cmd, "winget export"):
 		return h.export, nil
 	case strings.Contains(cmd, "winget show"):
 		return h.show, nil
+	case strings.Contains(cmd, "{ exit 3 }"):
+		return h.detect, nil
 	}
 	return ports.Output{ExitCode: 99, Stderr: "unexpected script"}, nil
 }
@@ -40,8 +40,9 @@ func TestWinPackageMissingIsInstalledWithWinget(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Summary != "install package" || changes[0].Resource != "package[Git.Git]" {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
-	want := "winget install --id 'Git.Git' --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity\nexit $LASTEXITCODE"
-	if changes[0].Commands[0] != want {
+	want := "$nxScope = @()\nif ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { $nxScope = @('--scope', 'machine') }\n" +
+		"winget install --id 'Git.Git' --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity @nxScope\nexit $LASTEXITCODE"
+	if changes[0].Commands[0] != modules.WingetResolve+"\n"+want {
 		t.Fatalf("command %q", changes[0].Commands[0])
 	}
 }
@@ -82,7 +83,7 @@ func TestWinPackageAbsentIsRemovedOnlyWhenInstalled(t *testing.T) {
 	present := &psHost{export: ports.Output{Stdout: "2.47.0\n"}}
 	changes, _ := modules.WinPackage{Name: "Git.Git", State: "absent"}.Plan(context.Background(), present)
 	want := "winget uninstall --id 'Git.Git' --exact --silent --accept-source-agreements --disable-interactivity\nexit $LASTEXITCODE"
-	if len(changes) != 1 || changes[0].Summary != "remove package 2.47.0" || changes[0].Commands[0] != want {
+	if len(changes) != 1 || changes[0].Summary != "remove package 2.47.0" || changes[0].Commands[0] != modules.WingetResolve+"\n"+want {
 		t.Fatalf("got %+v", changes)
 	}
 	gone := &psHost{export: ports.Output{ExitCode: 4}}

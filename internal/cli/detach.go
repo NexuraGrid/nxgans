@@ -39,14 +39,21 @@ type detachSteps struct {
 	pick     func(ctx context.Context, s runnerbin.Source, goos, goarch string) (runnerbin.Binary, error)
 	install  func(ctx context.Context, t ports.Transport, dir string, bin runnerbin.Binary) (path, version string, err error)
 	launch   func(ctx context.Context, t ports.Transport, tg launcher.Target, runner string, b bundle.Bundle, now time.Time) (launcher.Job, error)
+	// The same steps for a Windows host; launch serves both.
+	winProbe    func(ctx context.Context, t ports.Transport, host string) (launcher.Target, error)
+	winPlatform func(ctx context.Context, t ports.Transport) (goos, goarch string, err error)
+	winInstall  func(ctx context.Context, t ports.Transport, dir string, bin runnerbin.Binary) (path, version string, err error)
 }
 
 var steps = detachSteps{
-	probe:    launcher.Probe,
-	platform: runnerbin.Platform,
-	pick:     runnerbin.Pick,
-	install:  runnerbin.Install,
-	launch:   launcher.Launch,
+	probe:       launcher.Probe,
+	platform:    runnerbin.Platform,
+	pick:        runnerbin.Pick,
+	install:     runnerbin.Install,
+	launch:      launcher.Launch,
+	winProbe:    launcher.WinProbe,
+	winPlatform: runnerbin.WinPlatform,
+	winInstall:  runnerbin.WinInstall,
 }
 
 type detachOptions struct {
@@ -91,33 +98,41 @@ func runDetach(ctx context.Context, hosts []nxyaml.Host, states [][]ports.Resour
 // launchHost connects to h, checks it can run a detached job, puts the
 // runner binary there and launches the job of state.
 func launchHost(ctx context.Context, h nxyaml.Host, state []ports.Resource, hs []hooks.Hook, dial app.Dialer, bins *binaries, o detachOptions) (string, error) {
-	if h.OS == nxyaml.OSWindows {
-		return "", fmt.Errorf("service mode is not supported on %s yet: it is a Windows host", h.Name)
-	}
 	t, err := dial(ctx, h)
 	if err != nil {
 		return "", fmt.Errorf("connection failed: %w", err)
 	}
 	defer t.Close()
-	// nxgans runs as root there with user root or become: a system unit.
-	tg, err := steps.probe(ctx, t, h.Name, h.User == "root" || h.Become)
+	probe := func() (launcher.Target, error) {
+		// nxgans runs as root there with user root or become: a system unit.
+		return steps.probe(ctx, t, h.Name, h.User == "root" || h.Become)
+	}
+	platform, install, dir, goos := steps.platform, steps.install, "", "linux"
+	if h.OS == nxyaml.OSWindows {
+		probe = func() (launcher.Target, error) { return steps.winProbe(ctx, t, h.Name) }
+		platform, install, dir, goos = steps.winPlatform, steps.winInstall, runnerbin.WinDir, "windows"
+	}
+	tg, err := probe()
 	if err != nil {
 		return "", err
 	}
-	goos, goarch, err := steps.platform(ctx, t)
+	if dir == "" {
+		dir = runnerbin.Dir(tg.Root, tg.Home)
+	}
+	targetOS, goarch, err := platform(ctx, t)
 	if err != nil {
 		return "", err
 	}
-	bin, err := bins.pick(ctx, goos, goarch)
+	bin, err := bins.pick(ctx, targetOS, goarch)
 	if err != nil {
 		return "", err
 	}
-	runner, version, err := steps.install(ctx, t, runnerbin.Dir(tg.Root, tg.Home), bin)
+	runner, version, err := install(ctx, t, dir, bin)
 	if err != nil {
 		return "", err
 	}
 	// The runner reads only a bundle of its own version.
-	b := bundle.Bundle{Version: version, Host: h.Name, OS: "linux", Timeout: o.timeout, Resources: state, Hooks: hs}
+	b := bundle.Bundle{Version: version, Host: h.Name, OS: goos, Timeout: o.timeout, Resources: state, Hooks: hs}
 	job, err := steps.launch(ctx, t, tg, runner, b, now())
 	if err != nil {
 		return "", err
@@ -149,13 +164,10 @@ func (b *binaries) pick(ctx context.Context, goos, goarch string) (runnerbin.Bin
 	return r.bin, r.err
 }
 
-// jobGuard refuses to apply to a Linux host whose detached job runs, so a
-// plain apply or run never races it. Tests may replace it.
+// jobGuard refuses to apply to a host whose detached job runs, so a plain
+// apply or run never races it. Tests may replace it.
 var jobGuard = func(ctx context.Context, h nxyaml.Host, t ports.Transport) error {
-	if h.OS == nxyaml.OSWindows {
-		return nil // Windows jobs come later, with their own lock
-	}
-	holder, err := launcher.Running(ctx, t, h.User == "root" || h.Become)
+	holder, err := jobsOf(h).running(ctx, t)
 	if err != nil {
 		return fmt.Errorf("%s: %w", h.Name, err)
 	}
