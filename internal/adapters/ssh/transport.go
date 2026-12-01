@@ -167,10 +167,10 @@ func Dial(ctx context.Context, cfg Config) (_ *Transport, err error) {
 	return newTransport(ctx, client, nil, cfg.OS)
 }
 
-// errPasswordRejected stops the login after the server rejected the password
+// ErrPasswordRejected stops the login after the server rejected the password
 // once: offering it again through the other method would count as a second
 // failure for MaxAuthTries and fail2ban.
-var errPasswordRejected = errors.New("the SSH password was rejected (it is sent only once per host, so a wrong one counts as a single failure)")
+var ErrPasswordRejected = errors.New("the SSH password was rejected (it is sent only once per host, so a wrong one counts as a single failure)")
 
 // authMethods returns a function giving the auth methods for one handshake:
 // the key file first, then the agent keys (except the one equal to the key
@@ -198,7 +198,7 @@ func authMethods(keyFile, password string, agentKeys []ssh.Signer) (func() []ssh
 		sent := false
 		send := func() (string, error) {
 			if sent {
-				return "", errPasswordRejected
+				return "", ErrPasswordRejected
 			}
 			sent = true
 			return password, nil

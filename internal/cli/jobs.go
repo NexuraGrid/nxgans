@@ -10,8 +10,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/become"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
+	nxssh "github.com/NexuraGrid/nxgans/internal/adapters/ssh"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/app"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -215,6 +217,12 @@ func waitJob(ctx context.Context, h nxyaml.Host, at hostJobs, id string, dial Di
 		var err error
 		if t == nil {
 			if t, err = dial(ctx, h); err != nil {
+				// A rejected password stays rejected: each retry would only
+				// add a failed login (pam_faillock locks after three).
+				if errors.Is(err, become.ErrAuth) || errors.Is(err, nxssh.ErrPasswordRejected) {
+					fmt.Fprintf(stdout, "  ! connection failed: %v\n", err)
+					return ExitFailed
+				}
 				t, err = nil, fmt.Errorf("connection failed: %w", err)
 			}
 		}

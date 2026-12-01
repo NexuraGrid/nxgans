@@ -7,16 +7,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/NexuraGrid/nxgans/internal/adapters/become"
 	"github.com/NexuraGrid/nxgans/internal/adapters/jobdir"
 	"github.com/NexuraGrid/nxgans/internal/adapters/launcher"
 	"github.com/NexuraGrid/nxgans/internal/adapters/local"
 	"github.com/NexuraGrid/nxgans/internal/adapters/pwsh/pwshtest"
+	nxssh "github.com/NexuraGrid/nxgans/internal/adapters/ssh"
 	nxyaml "github.com/NexuraGrid/nxgans/internal/adapters/yaml"
 	"github.com/NexuraGrid/nxgans/internal/cli"
 	"github.com/NexuraGrid/nxgans/internal/ports"
@@ -296,6 +299,27 @@ func TestJobsWaitGivesUpOnAHostUnreachableTooLong(t *testing.T) {
 	code, out := h.jobs(dial, "wait")
 	if code != 1 || !strings.Contains(out, "  ! web1 unreachable for 20ms, gave up: connection failed: no route to host\n") {
 		t.Fatalf("code=%d\n%s", code, out)
+	}
+}
+
+// A rejected password is not a host that cannot be reached: trying it again
+// only adds failed logins (pam_faillock locks an account after three).
+func TestJobsWaitStopsAtARejectedPassword(t *testing.T) {
+	for _, rejected := range []error{
+		fmt.Errorf("%w: the sudo password was rejected", become.ErrAuth),
+		fmt.Errorf("ssh: handshake failed: %w", nxssh.ErrPasswordRejected),
+	} {
+		h := newJobsHost(t, oneHost)
+		t.Cleanup(cli.SetJobsWait(time.Millisecond, time.Millisecond, time.Minute))
+		dials := 0
+		dial := func(context.Context, nxyaml.Host) (ports.Transport, error) {
+			dials++
+			return nil, rejected
+		}
+		code, out := h.jobs(dial, "wait")
+		if want := "  ! connection failed: " + rejected.Error() + "\n"; code != 1 || dials != 1 || !strings.HasSuffix(out, want) {
+			t.Fatalf("code=%d dials=%d, want 1 and 1 ending with %q\n%s", code, dials, want, out)
+		}
 	}
 }
 

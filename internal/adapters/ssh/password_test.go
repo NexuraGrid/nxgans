@@ -176,6 +176,10 @@ func TestDialWrongPasswordIsAnAuthError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the SSH password was rejected") {
 		t.Fatalf("expected an authentication error, got %v", err)
 	}
+	// nxgans jobs wait stops on it instead of retrying.
+	if !errors.Is(err, nxssh.ErrPasswordRejected) {
+		t.Fatalf("errors.Is(%v, ErrPasswordRejected) = false", err)
+	}
 	if time.Since(start) > 3*time.Second {
 		t.Fatalf("wrong password not bounded by the timeout: %v", time.Since(start))
 	}
