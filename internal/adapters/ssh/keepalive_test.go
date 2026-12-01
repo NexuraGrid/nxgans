@@ -126,6 +126,89 @@ func TestRunFailsWhenTheNetworkDies(t *testing.T) {
 	}
 }
 
+// slowRelay relays TCP to target, each direction delayed by delay, like a
+// slow link whose round trip is longer than one keepalive interval.
+func slowRelay(t *testing.T, target string, delay time.Duration) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s, err := net.Dial("tcp", target)
+			if err != nil {
+				c.Close()
+				return
+			}
+			t.Cleanup(func() { c.Close(); s.Close() })
+			go delayed(s, c, delay)
+			go delayed(c, s, delay)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func delayed(dst io.WriteCloser, src io.Reader, delay time.Duration) {
+	type chunk struct {
+		b   []byte
+		due time.Time
+	}
+	q := make(chan chunk, 1024)
+	go func() {
+		defer dst.Close()
+		for c := range q {
+			time.Sleep(time.Until(c.due))
+			if _, err := dst.Write(c.b); err != nil {
+				return
+			}
+		}
+	}()
+	defer close(q)
+	for {
+		buf := make([]byte, 32*1024)
+		n, err := src.Read(buf)
+		if n > 0 {
+			q <- chunk{buf[:n], time.Now().Add(delay)}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// A host that answers every keepalive, only slower than one interval, is
+// not lost: only count intervals without any answer are.
+func TestKeepaliveKeepsASlowConnection(t *testing.T) {
+	t.Cleanup(nxssh.SetKeepalive(100*time.Millisecond, 3))
+	cfg := setup(t, true)
+	server := net.JoinHostPort(cfg.Address, strconv.Itoa(cfg.Port))
+	_, port, _ := net.SplitHostPort(slowRelay(t, server, 60*time.Millisecond))
+	known, err := os.ReadFile(cfg.KnownHostsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Replace(string(known), "]:"+strconv.Itoa(cfg.Port)+" ", "]:"+port+" ", 1)
+	if err := os.WriteFile(cfg.KnownHostsFile, append(known, line...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Port, _ = strconv.Atoi(port)
+	tr, err := nxssh.Dial(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	out, err := tr.Run(context.Background(), "sleep 2; echo ok")
+	if err != nil || strings.TrimSpace(out.Stdout) != "ok" {
+		t.Fatalf("Run over a slow link = %q, %v; want ok", out.Stdout, err)
+	}
+}
+
 // Keepalives do not end a long command on a live connection.
 func TestKeepaliveKeepsALiveConnection(t *testing.T) {
 	t.Cleanup(nxssh.SetKeepalive(50*time.Millisecond, 2))

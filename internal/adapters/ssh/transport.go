@@ -419,10 +419,12 @@ func (t *Transport) Close() error {
 	var err error
 	t.closeOnce.Do(func() {
 		close(t.stop)
-		err = t.client.Close()
+		// The bastion first: closing the client writes through it, which
+		// would block forever on a dead network with its buffers full.
 		if t.jump != nil {
 			t.jump.Close()
 		}
+		err = t.client.Close()
 	})
 	return err
 }
@@ -430,40 +432,41 @@ func (t *Transport) Close() error {
 // keepalive asks the host for a reply every interval, like OpenSSH's
 // ServerAliveInterval. A connection cut without a reset (a dead network, a
 // stuck proxy) never ends on its own, and every command on it would hang.
-// After count keepalives in a row get no reply within interval, the
-// connection is closed, so what runs on it ends with lostErr.
+// When no reply at all came for count intervals, the connection is closed,
+// so what runs on it ends with lostErr. One request is out at a time (the
+// library sends global requests one by one), and a late reply still counts:
+// a slow link whose host answers is not lost.
 func (t *Transport) keepalive(interval time.Duration, count int) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	missed := 0
+	limit := time.Duration(count) * interval
+	last := time.Now()
+	replied := make(chan struct{}, 1)
+	pending := false
 	for {
 		select {
 		case <-t.stop:
 			return
+		case <-replied:
+			last, pending = time.Now(), false
+			continue
 		case <-ticker.C:
 		}
-		reply := make(chan error, 1)
-		go func() {
-			// Any reply, even a refusal, shows the host is there.
-			_, _, err := t.client.SendRequest("keepalive@openssh.com", true, nil)
-			reply <- err
-		}()
-		select {
-		case <-t.stop:
-			return
-		case err := <-reply:
-			if err == nil {
-				missed = 0
-				continue
-			}
-			missed++ // the connection is already closed
-		case <-time.After(interval):
-			missed++
-		}
-		if missed >= count {
+		if time.Since(last) >= limit {
 			close(t.lost)
 			t.Close()
 			return
+		}
+		if !pending {
+			pending = true
+			go func() {
+				// Any reply, even a refusal, shows the host is there. An error
+				// means the connection is closed: no reply comes, and Close or
+				// the limit ends the loop.
+				if _, _, err := t.client.SendRequest("keepalive@openssh.com", true, nil); err == nil {
+					replied <- struct{}{}
+				}
+			}()
 		}
 	}
 }
