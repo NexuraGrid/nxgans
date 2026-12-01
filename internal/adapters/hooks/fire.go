@@ -210,12 +210,13 @@ func run(ctx context.Context, argv []string, ev Event) error {
 	}
 	var exitErr *exec.ExitError
 	switch {
+	// A command that cannot start never ran, so the deadline did not stop it.
+	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+		return errors.New("command not found")
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return fmt.Errorf("timed out after %s", timeout)
 	case errors.Is(ctx.Err(), context.Canceled):
 		return errors.New("cancelled")
-	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
-		return errors.New("command not found")
 	case errors.As(err, &exitErr) && exitErr.ExitCode() >= 0:
 		return fmt.Errorf("exited %d", exitErr.ExitCode())
 	case errors.As(err, &exitErr):
