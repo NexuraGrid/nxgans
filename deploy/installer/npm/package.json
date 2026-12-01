@@ -2,9 +2,10 @@
   "name": "nxgans",
   "version": "0.0.0-dev",
   "description": "nxgans CLI: prebuilt binaries for Linux, macOS and Windows",
+  "license": "Apache-2.0",
   "private": true,
   "bin": { "nxgans": "bin/nxgans.js" },
-  "files": ["bin", "binaries"],
+  "files": ["bin", "binaries", "LICENSE", "NOTICE"],
   "os": ["linux", "darwin", "win32"],
   "cpu": ["x64", "arm64"],
   "engines": {
