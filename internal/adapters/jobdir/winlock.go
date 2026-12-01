@@ -37,9 +37,11 @@ const (
 )
 
 // WinScript wraps body: errors stop it and are written as plain text with
-// exit code 1 (PowerShell 5.1 would write them as CLIXML).
+// exit code 1 (PowerShell 5.1 would write them as CLIXML). Otherwise it exits
+// 0, or with the code body exits with: -EncodedCommand would exit 1 after a
+// last statement whose error was silenced (-ErrorAction SilentlyContinue).
 func WinScript(body string) string {
-	return "$ErrorActionPreference = 'Stop'\ntry {\n" + body + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n"
+	return "$ErrorActionPreference = 'Stop'\ntry {\n" + body + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\nexit 0\n"
 }
 
 // winSecureFn defines NxSecureDir: it checks that a directory is one only
