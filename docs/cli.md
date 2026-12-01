@@ -89,7 +89,8 @@ nxgans apply -i inventory.yaml -s bootstrap.state.yaml --host new1 --ask-ssh-pas
 `apply --detach` does the same checks as `apply` (it loads and renders the files, connects to each host and
 checks sudo), then starts on each host a job that applies that host's state there, and exits. The job keeps
 running to the end if the SSH connection drops or this PC turns off. Without `--detach`, every command works
-exactly as before.
+exactly as before. The [service mode guide](service-mode.md) explains how jobs run, where they can run and how
+secrets are kept on the host.
 
 ```sh
 nxgans apply --detach -i inventory.yaml -s state.yaml --secrets prod.secrets.yaml.age --timeout 3h
