@@ -4,7 +4,7 @@
 # kills the local ssh client with SIGKILL, reconnects and reports, then cleans up.
 #   A: setsid nohup            B: systemd-run --user (transient)   C: plain & (control)
 set -u
-HOST=${HOST:-sshhouse}
+HOST=${HOST:-myserver}
 DUR=${DUR:-60}
 RID=$(date +%s)
 BASE='$HOME/.nxgans-spike/'"$RID"

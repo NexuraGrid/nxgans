@@ -1,4 +1,5 @@
-# The nxgans installer site on nexuragrid (https://nxgans.nexuragrid.com).
+# Example: copy to state.yaml (ignored by git) and set your paths (see README.md).
+# It keeps the nxgans installer site (https://nxgans.nexuragrid.com) at one release.
 #
 # The clone stays checked out at the release tag in `ref`, and the compose
 # stack is built from it. To publish a release: tag it, change `ref` to the new
@@ -13,15 +14,15 @@
 # of the container already running. Another name would start a second project
 # that fails to bind the same port.
 repos:
-  - path: /home/inre/Documentos/Containers/Services/nxgans
+  - path: /srv/nxgans
     url: git@github.com:NexuraGrid/nxgans.git
     ref: v1.6.0
-    owner: inre
+    owner: admin
     deploy_key: nxgans.deploy_key
 
 compose:
   - name: nxgans-installer
-    repo: /home/inre/Documentos/Containers/Services/nxgans
+    repo: /srv/nxgans
     file: deploy/installer/compose.yml
     # No env: the port defaults to 3100 (INSTALLER_PORT), the one the
     # cloudflared tunnel forwards nxgans.nexuragrid.com to.

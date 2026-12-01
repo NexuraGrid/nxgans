@@ -14,7 +14,7 @@ repos:
   - path: /srv/notes
     url: https://github.com/acme/notes.git
     ref: main
-    owner: inre
+    owner: lucia
 compose:
   - name: notes
     repo: /srv/notes
@@ -28,7 +28,7 @@ func TestLoadStateComposeFromRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := res[len(res)-1].(modules.ComposeStack)
-	if s.Repo == nil || s.Repo.Path != "/srv/notes" || s.Repo.Ref != "main" || s.Repo.Owner != "inre" ||
+	if s.Repo == nil || s.Repo.Path != "/srv/notes" || s.Repo.Ref != "main" || s.Repo.Owner != "lucia" ||
 		s.File != "docker-compose.yml" || s.Compose != nil || s.Env["POSTGRES_PASSWORD"] != "s3cret" || s.Runtime != "podman" {
 		t.Fatalf("compose not loaded: %+v", s)
 	}
@@ -37,7 +37,7 @@ func TestLoadStateComposeFromRepo(t *testing.T) {
 func TestLoadStateComposeFromRepoErrors(t *testing.T) {
 	cases := map[string]string{
 		"unknown repo": strings.Replace(repoStackState, "repo: /srv/notes", "repo: /srv/other", 1),
-		"absent repo":  strings.Replace(repoStackState, "owner: inre", "owner: inre\n    state: absent", 1),
+		"absent repo":  strings.Replace(repoStackState, "owner: lucia", "owner: lucia\n    state: absent", 1),
 		"missing file": strings.Replace(repoStackState, "    file: docker-compose.yml\n", "", 1),
 	}
 	wants := map[string]string{

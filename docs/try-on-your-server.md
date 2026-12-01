@@ -1,9 +1,9 @@
 # Try nxgans on your own server
 
 A step-by-step guide to run the demo in [`examples/demo-server/`](../examples/demo-server/) against a real
-server (written for `sshhouse`: CachyOS, fish login shell, sudo with password, SSH behind Cloudflare Access).
+server (written for a home server: Linux, a fish login shell, sudo with a password, SSH behind Cloudflare Access).
 
-`sshhouse` is the SSH alias of the server in `~/.ssh/config`. If your alias has another name
+`myserver` is the SSH alias of the server in `~/.ssh/config`. If your alias has another name
 (for example `nexuragrid`), use it in every `ssh` and `ssh-copy-id` command below.
 
 The demo only creates things named `nxgans-demo*`: a group, two files under `/srv/nxgans-demo/` and one
@@ -28,8 +28,8 @@ nxgans logs in with a key, not with a password. Copy your public key to the serv
 (this asks for your server password one time):
 
 ```sh
-ssh-copy-id -i ~/.ssh/id_ed25519.pub sshhouse
-ssh -o PasswordAuthentication=no sshhouse true && echo "key login works"
+ssh-copy-id -i ~/.ssh/id_ed25519.pub myserver
+ssh -o PasswordAuthentication=no myserver true && echo "key login works"
 ```
 
 ### 1.2 Reach the server through Cloudflare
@@ -41,8 +41,8 @@ Your server is reached through Cloudflare. The demo inventory already has the sa
 proxy_command: cloudflared access ssh --hostname %h
 ```
 
-Log in to Cloudflare Access first (`cloudflared access login https://sshhouse.nexuragrid.com`, or a plain
-`ssh sshhouse true`): nxgans does not show the browser login. Everything about this case is in
+Log in to Cloudflare Access first (`cloudflared access login https://ssh.example.com`, or a plain
+`ssh myserver true`): nxgans does not show the browser login. Everything about this case is in
 [connection/cloudflared.md](connection/cloudflared.md).
 
 ### 1.3 Trust the server's host key
@@ -52,8 +52,8 @@ follow case B of [step 3 of the setup guide](setup-guide.md#3-trust-the-server):
 through another channel first (the server's console, or your other computer that already connects), then:
 
 ```sh
-ssh sshhouse true                                   # answer yes only if the fingerprint matches
-ssh-keygen -lF sshhouse.nexuragrid.com              # the entry nxgans will use
+ssh myserver true                                   # answer yes only if the fingerprint matches
+ssh-keygen -lF ssh.example.com              # the entry nxgans will use
 ```
 
 ### 1.4 The demo directory
@@ -83,7 +83,7 @@ Run these from `examples/demo-server/`:
 ```sh
 ../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass -v  # read it: group, 2 templates, 1 container
 ../../nxgans apply -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass     # asks for your sudo password once
-../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass     # must print: sshhouse: no changes
+../../nxgans plan  -i inventory.yaml -s state.yaml --secrets demo.secrets.yaml.age --ask-become-pass     # must print: myserver: no changes
 ```
 
 The arguments are written out in full on purpose: a variable like `$ARGS` is not split into words by zsh
@@ -92,8 +92,8 @@ or fish, so nxgans would receive all of them as a single argument.
 Check the result on the server:
 
 ```sh
-ssh sshhouse curl -s http://127.0.0.1:8099/
-ssh -t sshhouse sudo ls -l /srv/nxgans-demo /srv/nxgans-demo/www
+ssh myserver curl -s http://127.0.0.1:8099/
+ssh -t myserver sudo ls -l /srv/nxgans-demo /srv/nxgans-demo/www
 ```
 
 ### About the sudo password
@@ -112,18 +112,18 @@ ssh -t sshhouse sudo ls -l /srv/nxgans-demo /srv/nxgans-demo/www
 | Change `owner_name` in `inventory.yaml` (host var) | update content of `index.html` |
 | Change `location` in the `home` group | update content of `index.html` |
 | `nxgans secrets edit demo.secrets.yaml.age` and change the token | update content of `app.env` |
-| `ssh -t sshhouse sudo chmod 666 /srv/nxgans-demo/app.env` | `mode 666 -> 0640` only |
-| `ssh sshhouse docker stop nxgans-demo-web` | start container |
+| `ssh -t myserver sudo chmod 666 /srv/nxgans-demo/app.env` | `mode 666 -> 0640` only |
+| `ssh myserver docker stop nxgans-demo-web` | start container |
 | Change the image to `busybox:1.37` | recreate container |
 
-Use `--group home` to run on every host of a group, or `--host sshhouse` for one host.
+Use `--group home` to run on every host of a group, or `--host myserver` for one host.
 
 ## 5. Clean up
 
 Set `state: absent` on the container and the group in `state.yaml`, run `apply`, then remove the files:
 
 ```sh
-ssh -t sshhouse sudo rm -r /srv/nxgans-demo
+ssh -t myserver sudo rm -r /srv/nxgans-demo
 ```
 
 ## 6. How to configure your own things next

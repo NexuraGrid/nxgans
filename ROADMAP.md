@@ -4,7 +4,7 @@ Items deliberately left out of the first version (agentless MVP), roughly in sug
 
 ## Priority
 
-The next work, in this order (`odd/tasks/nxgans-priority-ops.md`):
+The next work, in this order:
 
 1. **CI**: done. `.github/workflows/ci.yml` runs `go vet ./...` and `go test ./...` on every pull request and on pushes to `main`.
 2. **`--parallel` hosts and ssh-agent support** (done: `--parallel` and keys from ssh-agent via `SSH_AUTH_SOCK`): with more than 5 or 10 hosts, applying one by one and without an
@@ -52,7 +52,7 @@ The next work, in this order (`odd/tasks/nxgans-priority-ops.md`):
 
 - **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
   errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
-- **Follow-ups from the first real trial** (roadmap 5, `odd/tasks/nxgans-roadmap-5.md`):
+- **Follow-ups from the first real trial** (roadmap 5):
   - The SSH password is shared by a `jump` host and the target; allow a separate one.
   - The `wget` fallback for AppImages does not pin https on redirects (the sha256 still guards the content);
     `--https-only` does not help: GNU wget only applies it in recursive mode, BusyBox wget lacks it.

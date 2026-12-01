@@ -12,8 +12,8 @@ groups:
     vars: {location: home-lab}
 
 hosts:
-  - name: sshhouse
-    address: sshhouse.nexuragrid.com
+  - name: myserver
+    address: ssh.example.com
     port: 22
     proxy_command: cloudflared access ssh --hostname %h
     groups: [home]
