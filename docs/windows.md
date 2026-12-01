@@ -210,8 +210,12 @@ win1: not launched: service mode is not supported on win1: C:\ProgramData\nxgans
 A login that is not an administrator cannot read `C:\ProgramData\nxgans`; its plain `apply` does not see
 a running job there.
 
-Not verified on a live Windows host yet: whether `packages` (winget) work in a job, which runs as SYSTEM
-(winget is installed per user). Files, templates, `env_files` and `blocks` do not depend on it.
+**`packages` in a job.** SYSTEM does not get the `winget` command App Installer gives each user, so a job
+uses the newest App Installer's `winget.exe` under `C:\Program Files\WindowsApps` (only Microsoft's, in a
+folder only TrustedInstaller writes in). A job installs packages **for the whole machine**
+(`--scope machine`): a per-user installer run by SYSTEM would land in SYSTEM's own profile, where no user
+sees it. A package with no machine-wide installer fails in a job; install it with a plain `apply`, which
+runs as your login.
 
 ## Not supported yet
 
