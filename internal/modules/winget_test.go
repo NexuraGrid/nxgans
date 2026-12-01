@@ -40,7 +40,8 @@ func TestWinPackageMissingIsInstalledWithWinget(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Summary != "install package" || changes[0].Resource != "package[Git.Git]" {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
-	want := "winget install --id 'Git.Git' --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity\nexit $LASTEXITCODE"
+	want := "$nxScope = @()\nif ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { $nxScope = @('--scope', 'machine') }\n" +
+		"winget install --id 'Git.Git' --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity @nxScope\nexit $LASTEXITCODE"
 	if changes[0].Commands[0] != modules.WingetResolve+"\n"+want {
 		t.Fatalf("command %q", changes[0].Commands[0])
 	}

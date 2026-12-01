@@ -108,16 +108,20 @@ if ($LASTEXITCODE -eq ` + fmt.Sprint(wingetNotFound) + `) { exit 4 }`
 }
 
 // installScript installs the package (at Version, when set). force reinstalls
-// over another installed version.
+// over another installed version. As SYSTEM (a detached job) it installs for
+// the machine: a per-user installer would land in SYSTEM's own profile, where
+// no user sees it; a package with no machine installer fails instead.
 func (p WinPackage) installScript(force bool) string {
-	cmd := `winget install --id ` + psq(p.Name) + ` --exact`
+	cmd := "$nxScope = @()\n" +
+		"if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { $nxScope = @('--scope', 'machine') }\n" +
+		`winget install --id ` + psq(p.Name) + ` --exact`
 	if p.Version != "" {
 		cmd += ` --version ` + psq(p.Version)
 	}
 	if force {
 		cmd += ` --force`
 	}
-	return cmd + ` --silent --accept-package-agreements ` + wingetFlags + "\nexit $LASTEXITCODE"
+	return cmd + ` --silent --accept-package-agreements ` + wingetFlags + " @nxScope\nexit $LASTEXITCODE"
 }
 
 func (p WinPackage) uninstallScript() string {

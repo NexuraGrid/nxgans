@@ -65,3 +65,22 @@ func TestWingetResolvePicksTheNewestAppInstaller(t *testing.T) {
 		t.Fatalf("winget = %q (%v), want %q", out, err, want)
 	}
 }
+
+// As SYSTEM a per-user installer would land in SYSTEM's own profile, where no
+// user sees it: a detached job installs for the whole machine.
+func TestWinPackageInstallsForTheMachineAsSystem(t *testing.T) {
+	missing := &psHost{export: ports.Output{ExitCode: 4}}
+	changes, err := modules.WinPackage{Name: "Git.Git"}.Plan(context.Background(), missing)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("%+v %v", changes, err)
+	}
+	install := changes[0].Commands[0]
+	for _, want := range []string{
+		"if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { $nxScope = @('--scope', 'machine') }",
+		"winget install --id 'Git.Git' --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity @nxScope\nexit $LASTEXITCODE",
+	} {
+		if !strings.Contains(install, want) {
+			t.Fatalf("install lacks %q:\n%s", want, install)
+		}
+	}
+}
