@@ -80,3 +80,13 @@ func TestCommandFailuresHoldNoArgv(t *testing.T) {
 		})
 	}
 }
+
+// A command missing on PATH never ran, so it is reported as not found even
+// when the attempt's time is already up (a loaded machine).
+func TestMissingCommandIsNotFoundAfterTheDeadline(t *testing.T) {
+	t.Cleanup(hooks.SetTiming(1, time.Nanosecond, time.Millisecond))
+	errs := hooks.Fire(context.Background(), onAll(hooks.Sink{Command: []string{"nxgans-no-such-hook-T0KEN"}}), failedEvent())
+	if len(errs) != 1 || errs[0].Error() != "command: command not found" {
+		t.Fatalf("Fire = %v, want [command: command not found]", errs)
+	}
+}
