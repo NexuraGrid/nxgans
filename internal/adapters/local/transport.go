@@ -47,7 +47,8 @@ func (t Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (port
 		}
 	}
 	c := exec.CommandContext(ctx, name, args...)
-	ownGroup(c)
+	attach, release := ownGroup(c)
+	defer release()
 	c.WaitDelay = waitDelay
 	if !t.windows {
 		// The same locale the SSH transport sets, so modules parse the same output.
@@ -58,7 +59,11 @@ func (t Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (port
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}
-	err := c.Run()
+	err := c.Start()
+	if err == nil {
+		attach()
+		err = c.Wait()
+	}
 	if ctx.Err() != nil {
 		return ports.Output{}, ctx.Err()
 	}
