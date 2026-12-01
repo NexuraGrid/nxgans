@@ -607,3 +607,9 @@ go test ./...
 ```
 
 Planned work lives in [`ROADMAP.md`](ROADMAP.md).
+
+## License
+
+Copyright 2026 NexuraGrid. Licensed under the [Apache License, Version 2.0](LICENSE): you may use, modify
+and distribute nxgans, also commercially, under its terms. The license does not grant the use of the
+NexuraGrid or nxgans names and marks. See also [`NOTICE`](NOTICE).

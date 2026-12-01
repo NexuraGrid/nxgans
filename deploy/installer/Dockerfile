@@ -35,6 +35,7 @@ RUN set -eu; \
 FROM ${NODE_IMAGE} AS npm
 WORKDIR /pkg
 COPY deploy/installer/npm/ ./
+COPY LICENSE NOTICE ./
 COPY --from=build /out/bin/ ./binaries/
 COPY --from=build /out/version /tmp/version
 # npm needs semver: v1.2.3 -> 1.2.3, v1.2.3-dev -> 1.2.3-dev, dev -> 0.0.0-dev.
