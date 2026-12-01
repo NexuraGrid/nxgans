@@ -19,6 +19,17 @@ const (
 	wingetNotFound = -1978335212
 	wingetDetect   = `if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { exit 3 }`
 	wingetFlags    = `--accept-source-agreements --disable-interactivity`
+	// wingetResolve makes "winget" name the newest App Installer's winget.exe
+	// under Program Files' WindowsApps when it is not on the PATH: SYSTEM,
+	// which runs detached jobs, does not get the per-user alias. Only
+	// TrustedInstaller writes in WindowsApps, and only Microsoft's packages
+	// (publisher ID 8wekyb3d8bbwe) are taken.
+	wingetResolve = `if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+  $nxWinget = Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'WindowsApps') -Directory -Filter 'Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe' -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'winget.exe') } |
+    Sort-Object { $v = $null; if ([version]::TryParse($_.Name.Split('_')[1], [ref]$v)) { $v } else { [version]'0.0' } } -Descending | Select-Object -First 1
+  if ($nxWinget) { Set-Alias winget (Join-Path $nxWinget.FullName 'winget.exe') }
+}`
 )
 
 // WinPackage manages a package on a Windows host with winget. Name is the
@@ -135,7 +146,7 @@ func (p WinPackage) validate() (string, error) {
 // run runs a PowerShell script; an unexpected exit names the step, not the
 // whole script.
 func (p WinPackage) run(ctx context.Context, t ports.Transport, what, script string, okCodes ...int) (ports.Output, error) {
-	out, err := t.Run(ctx, script)
+	out, err := t.Run(ctx, wingetResolve+"\n"+script)
 	if err != nil {
 		return out, fmt.Errorf("%s: %s: %w", p.ID(), what, err)
 	}
@@ -151,7 +162,7 @@ func (p WinPackage) run(ctx context.Context, t ports.Transport, what, script str
 }
 
 func (p WinPackage) change(summary, script string) domain.Change {
-	return domain.Change{Resource: p.ID(), Summary: summary, Commands: []string{script}}
+	return domain.Change{Resource: p.ID(), Summary: summary, Commands: []string{wingetResolve + "\n" + script}}
 }
 
 // psq quotes s as a PowerShell single-quoted string.
