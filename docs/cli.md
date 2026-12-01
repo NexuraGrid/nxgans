@@ -151,7 +151,7 @@ host selected (`--host`, or an inventory with one host). The ID can go before or
 |---------|--------------|
 | `list` | The host's jobs, newest first: ID, state, started, finished (the host keeps its last 20) |
 | `status` | One job's state, with its start and end and, once it ended, its counts |
-| `wait` | Reads the job until it is no longer `running`, then prints its status. When the connection drops it reconnects (2 s, doubled up to 30 s) and gives up when the host stays unreachable for 15 minutes |
+| `wait` | Reads the job until it is no longer `running`, then prints its status. When the connection drops it reconnects (2 s, doubled up to 30 s) and gives up when the host stays unreachable for 15 minutes. A rejected SSH or sudo password stops it at once, so a wrong password never piles up failed logins |
 | `logs` | The job's log: what `apply` printed for that host |
 | `cancel` | Stops a running job: its unit is stopped, the runner ends the job as `failed (cancelled)` (or `succeeded`, when every resource had already gone through), cleans up, and `cancel` prints that status. On Windows `cancel` leaves a `cancel` file in the job directory that the runner watches for; a runner that has not stopped after 60 seconds has its task stopped by force, and the job then reads as `interrupted` |
 
