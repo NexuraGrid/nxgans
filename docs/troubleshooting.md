@@ -134,7 +134,7 @@ How jobs work: [service mode](service-mode.md).
 | `service mode is not supported on web1: /run/... is not in RAM (tmpfs), where the job key must be` | the key would be written to disk | mount `/run` (or `/run/user/<uid>`) as tmpfs, as systemd does by default |
 | `service mode on win1 needs an administrator: <user> is not one (or its session is not elevated)` | Windows jobs run as SYSTEM | log in as an administrator ([Windows](windows.md#service-mode-apply---detach)) |
 | `C:\ProgramData\nxgans is not safe for jobs that run as SYSTEM: ...` | another owner or wider permissions on the folder | an administrator checks it and deletes it; the next launch creates it again |
-| `web1: no nxgans <version> binary for linux/arm64: pass --runner-binary` | no binary of your version for that platform | build one (`GOOS=linux GOARCH=arm64 go build ./cmd/nxgans`) and pass it with `--runner-binary` |
+| `web1: not launched: no nxgans <version> binary for linux/arm64: pass --runner-binary` | no binary of your version for that platform | build one (`GOOS=linux GOARCH=arm64 go build ./cmd/nxgans`) and pass it with `--runner-binary` |
 | `web1: job <id> is running (nxgans jobs status)` | one job per host | wait for it (`nxgans jobs wait`) or stop it (`nxgans jobs cancel`). A lock whose job is gone is taken over by itself |
 | a job is `interrupted` | the host rebooted or lost power, or the runner was killed | launch again: `apply` is idempotent. An interrupted job fires no hooks |
 | `warning: web1: hook not delivered: phone (ntfy): HTTP 500` | the sink failed 3 times | check the URL and the host's outbound HTTPS; the job's result does not change, and `nxgans jobs status` lists it |

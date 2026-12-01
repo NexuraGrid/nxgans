@@ -21,8 +21,9 @@ commands. Replace names, addresses and versions with yours, and always run `plan
 | 14 | [Stop, start again and remove a service](#14-stop-start-again-and-remove-a-service) | any | `state: stopped`, `present`, `absent` on containers and compose |
 | 15 | [Commands: automatic and on demand](#15-commands-automatic-and-on-demand) | any | `on_change`, `unless`, `manual: true` and `nxgans run` (restart, rebuild, backup) |
 | 16 | [Many hosts, each with its own vars file](#16-many-hosts-each-with-its-own-vars-file) | any | `vars_file`, precedence with groups and inline `vars`, replicas sharing a file, nested maps |
+| 17 | [Long deploys that finish on their own, with notifications](#17-long-deploys-that-finish-on-their-own-with-notifications) | any | `apply --detach`, `nxgans jobs`, hooks and a notifiers file, rootless and Windows hosts, cancel, timeout, CI |
 
-Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/), [`examples/windows-modules/`](../examples/windows-modules/) and [`examples/host-vars-files/`](../examples/host-vars-files/).
+Working examples in the repository: [`examples/`](../examples/), [`examples/demo-server/`](../examples/demo-server/), [`examples/windows-modules/`](../examples/windows-modules/) and [`examples/host-vars-files/`](../examples/host-vars-files/) and [`examples/service-mode/`](../examples/service-mode/).
 
 ---
 
@@ -1426,3 +1427,239 @@ error: inventory.yaml: host web1: variable db has a value and also db.host (a va
 - An empty vars_file is fine: it adds nothing.
 - Details: [keeping host vars in their own file](inventory.md#keeping-host-vars-in-their-own-file),
   [variables and precedence](inventory.md#variables-and-precedence).
+
+---
+
+## 17. Long deploys that finish on their own, with notifications
+
+A deploy pulls a new release, rebuilds the stack and migrates the database: ten minutes or more per host.
+Over home Wi-Fi or a VPN, a dropped connection in the middle leaves a host half-updated. With
+`apply --detach` each host runs its own apply as a **job**, which finishes whatever happens to your
+connection or your PC, and **hooks** tell you how it ended: Slack and your phone on a failure, the system
+log on a success.
+
+```
+service-mode/
+├── inventory.yaml          # hosts, groups and which hooks each one gets
+├── notifiers.yaml          # named destinations: Slack, ntfy, a command
+├── secrets.example.yaml    # the URLs with tokens (and the app's secrets)
+├── state.yaml              # Linux hosts with root: repo, stack, migration
+├── rootless.state.yaml     # build1: a user without sudo
+└── windows.state.yaml      # win1: winget packages
+```
+
+The complete project is in [`examples/service-mode/`](../examples/service-mode/). How jobs work, and what
+they never change on a host: [service mode](service-mode.md).
+
+### Case 1: launch and walk away
+
+```sh
+nxgans apply --detach -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --group prod
+```
+
+It does the same checks as `apply` (loads, renders, connects, checks sudo), starts one job per host and
+exits:
+
+```
+web1: job 20261201T144148Z-8fec41 launched; follow it with: nxgans jobs status -i inventory.yaml --host web1 20261201T144148Z-8fec41
+web2: job 20261201T144150Z-235204 launched; follow it with: nxgans jobs status -i inventory.yaml --host web2 20261201T144150Z-235204
+```
+
+- You can close the laptop now. Each job keeps running on its host.
+- `--ask-become-pass` works as with `apply`: the sudo password is used once, at launch, and never written on
+  the host.
+- Each job has a time limit, `2h` by default. A deploy that may take longer: `--timeout 3h`.
+- `--parallel 5` launches up to 5 hosts at once (launching is quick; the jobs themselves always run in
+  parallel, each on its host).
+- Exit code: `0` every host launched, `1` a host could not be launched (the others still are), `2` a usage or
+  file error.
+
+### Case 2: follow it, now or tomorrow
+
+```sh
+nxgans jobs list   -i inventory.yaml --host web1   # the host's jobs, newest first (it keeps 20)
+nxgans jobs wait   -i inventory.yaml --group prod  # until each host's latest job ends
+nxgans jobs logs   -i inventory.yaml --host web1   # what apply printed there
+nxgans jobs status -i inventory.yaml --host web1 20261201T144148Z-8fec41
+```
+
+```
+== web1 (10.0.1.10)
+web1: waiting for job 20261201T144148Z-8fec41
+web1: list jobs: run command: connection lost: the host did not answer for 45s; retrying in 2s
+web1: connection failed: ...; retrying in 4s
+  job 20261201T144148Z-8fec41: succeeded
+  started 2026-12-01 09:41:51 -0500, finished 2026-12-01 09:44:21 -0500
+  1 changed, 0 unchanged, 0 failed
+```
+
+That is a real `jobs wait` across a network cut of about a minute: it noticed, retried, and ended when the
+job did. Without a job ID, `jobs` uses the host's latest job. Exit codes match `apply`: `0` succeeded, `1`
+failed, `timeout` or `interrupted`, so a script can chain it:
+
+```sh
+nxgans jobs wait -i inventory.yaml --host web1 && curl -fsS https://shop.example.com/health
+```
+
+### Case 3: get a message when it ends
+
+Destinations live in one file, each with a name; hooks in the inventory pick them by name:
+
+```yaml
+# notifiers.yaml
+ops-slack:
+  slack: '{{ secret "notify.slack_ops" }}'
+oncall-phone:
+  ntfy: '{{ secret "notify.ntfy_oncall" }}'
+deploy-log:
+  command: [logger, -t, nxgans-deploy]
+```
+
+```yaml
+# inventory.yaml
+notifiers: notifiers.yaml
+
+hooks:                      # every host without a more specific list
+  - on: [failure]
+    notify: [ops-slack]
+
+groups:
+  prod:
+    hooks:                  # replaces the top-level list for prod hosts
+      - on: [failure]
+        notify: [ops-slack, oncall-phone]
+      - on: [success]
+        notify: [deploy-log]
+  staging:
+    hooks: []               # no notifications at all
+```
+
+| Host | On failure | On success |
+|------|------------|------------|
+| web1, web2 (`prod`) | Slack and the phone | a line in the system log |
+| staging1 (`staging`) | nothing | nothing |
+| build1 (no group) | Slack | nothing |
+| win1 (its own `hooks`) | its webhook | its webhook |
+
+- The tokens are in `secrets.yaml.age`, never in the inventory: pass it with `--secrets`. URLs are never
+  printed: a failed delivery reads `warning: web1: hook not delivered: oncall-phone (ntfy): HTTP 500`.
+- With `--detach` the **host** sends them when its job ends, so they arrive while your PC is off; it needs
+  outbound HTTPS. The `deploy-log` command runs on the host. A plain `apply` sends the same hooks from your
+  PC when the run ends.
+- `failure` covers a failed resource, a `timeout` and a cancelled job.
+- A hook that cannot be delivered (3 attempts) never changes the job's result; `nxgans jobs status` lists it.
+
+A webhook gets this JSON (a `command` gets it on stdin, with `NXGANS_HOOK_EVENT`, `NXGANS_HOST`,
+`NXGANS_JOB_ID` and `NXGANS_JOB_STATE` in its environment):
+
+```json
+{"event":"failure","job_id":"20261201T140155Z-9712aa","host":"web1","state":"failed","reason":"cancelled",
+ "started":"2026-12-01T14:01:58Z","finished":"2026-12-01T14:02:12Z","changed":0,"unchanged":0,"failed":1}
+```
+
+A failed resource adds `"failures":[{"resource":"command[migrate]","error":"..."}]`. Secrets and file
+contents never appear.
+
+### Case 4: a host without sudo (rootless)
+
+`build1` logs in as `ci`, with no sudo: its jobs run as a systemd **user** unit, which survives the logout
+only with **linger**. Without it nxgans refuses before writing anything:
+
+```
+build1: not launched: service mode needs linger for ci on build1: ask an administrator to run "loginctl enable-linger ci"
+```
+
+An administrator runs that once on `build1`; nxgans never does. Then:
+
+```sh
+nxgans apply --detach -i inventory.yaml -s rootless.state.yaml --host build1
+```
+
+A rootless job can only change what `ci` can, so its state stays in `ci`'s home: packages, `repos` or
+`compose` need root and fail inside the job exactly as they would with `apply`.
+
+### Case 5: a Windows host
+
+```sh
+nxgans apply --detach -i inventory.yaml -s windows.state.yaml --host win1
+```
+
+The job is a one-shot Scheduled Task that runs as SYSTEM and deletes itself at the end, so the login must be
+an elevated administrator. `nxgans jobs` works the same. Details: [Windows: service mode](windows.md#service-mode-apply---detach).
+
+### Case 6: stop a job, or let the time limit do it
+
+```sh
+nxgans jobs cancel -i inventory.yaml --host web1
+```
+
+```
+== web1 (10.0.1.10)
+  job 20261201T140155Z-9712aa: failed (cancelled)
+  started 2026-12-01 09:01:58 -0500, finished 2026-12-01 09:02:12 -0500
+  0 changed, 0 unchanged, 1 failed
+```
+
+The job cleans up and fires its `failure` hooks. A job that runs past `--timeout` ends the same way with
+state `timeout` (`the time limit of 1m0s ran out`). A job whose host rebooted or lost power is
+`interrupted`: it cannot fire hooks, and `nxgans jobs` shows it the next time you look. In every case,
+launch again: `apply` only does what is still missing.
+
+### Case 7: one job per host at a time
+
+While a host's job runs, anything else that would change that host is refused, so two runs never overlap:
+
+```
+$ nxgans apply --detach -i inventory.yaml -s state.yaml --host web1
+web1: not launched: job 20261201T144148Z-8fec41 is running (nxgans jobs status)
+$ nxgans apply -i inventory.yaml -s state.yaml --host web1
+== web1 (10.0.1.10)
+  ! web1: job 20261201T144148Z-8fec41 is running (nxgans jobs status)
+```
+
+`plan` and `nxgans jobs` still work. When the job ends, the host is free again.
+
+### Case 8: from CI, without keeping the pipeline open
+
+A pipeline job that runs `apply` holds a runner for the whole deploy, and a runner that is cut off leaves
+the hosts half-done. Launch and let the hooks report:
+
+```sh
+# .github/workflows/deploy.yml, the deploy step (connection setup as in example 5)
+nxgans apply --detach -i inventory.yaml -s state.yaml --secrets secrets.yaml.age --group prod --timeout 1h
+```
+
+The step ends in seconds with exit `0` when every host launched. To make the pipeline fail when a deploy
+fails, add a second step that waits instead:
+
+```sh
+nxgans jobs wait -i inventory.yaml --group prod
+```
+
+### Case 9: a host of another platform, or no internet
+
+The host runs the same nxgans version as your PC, uploaded over SSH and reused while its SHA-256 matches;
+the host never downloads anything. Your own binary works for a host of the same platform; for another one,
+nxgans fetches the binary of your version from the installer site. When neither works (a dev build, an
+offline PC), build one and pass it:
+
+```sh
+GOOS=linux GOARCH=arm64 go build -o nxgans-linux-arm64 ./cmd/nxgans
+nxgans apply --detach -i inventory.yaml -s state.yaml --host pi1 --runner-binary nxgans-linux-arm64
+```
+
+Without it the host is refused before anything is written:
+`pi1: not launched: no nxgans v1.5.0 binary for linux/arm64: pass --runner-binary`.
+
+### When something fails
+
+| Message | Fix |
+|---------|-----|
+| `service mode needs linger for ci on build1: ...` | an administrator runs `loginctl enable-linger ci` (case 4) |
+| `service mode is not supported on web1: no systemd` | use plain `apply` on that host |
+| `service mode on win1 needs an administrator: ...` | log in as an elevated administrator (case 5) |
+| `web1: job <id> is running (nxgans jobs status)` | wait for it or cancel it (cases 2, 6) |
+| `warning: web1: hook not delivered: ...` | check the URL in the secrets file and the host's outbound HTTPS |
+| `run command: connection lost: the host did not answer for 45s` | your network dropped; the job keeps running, `jobs wait` reconnects |
+
+More messages: [Troubleshooting: service mode](troubleshooting.md#service-mode-apply---detach).

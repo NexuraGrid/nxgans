@@ -1,0 +1,48 @@
+# Service mode: long applies run on the hosts themselves (apply --detach),
+# and hooks say how they ended. See docs/service-mode.md and the cookbook,
+# example 17.
+notifiers: notifiers.yaml   # named destinations, relative to this file
+
+defaults:
+  user: admin
+  become: true              # root jobs: a transient system unit on each host
+
+# Every host without a more specific list: failures go to Slack.
+hooks:
+  - on: [failure]
+    notify: [ops-slack]
+
+groups:
+  prod:
+    # The most specific list wins, so prod replaces the top-level one.
+    hooks:
+      - on: [failure]
+        notify: [ops-slack, oncall-phone]
+      - on: [success]
+        notify: [deploy-log]
+  staging:
+    hooks: []               # an empty list turns notifications off
+
+hosts:
+  - {name: web1, address: 10.0.1.10, groups: [prod]}
+  - {name: web2, address: 10.0.1.11, groups: [prod]}
+  - {name: staging1, address: 10.0.9.10, groups: [staging]}
+
+  # Rootless: no sudo, so its jobs run as a user unit. An administrator must
+  # run "loginctl enable-linger ci" on build1 once; nxgans never does it.
+  # It gets the top-level hooks.
+  - name: build1
+    address: 10.0.5.20
+    user: ci
+    become: false
+
+  # Windows: jobs run as SYSTEM in a one-shot Scheduled Task, so the login
+  # must be an administrator. Its own hooks: an inline sink, no notifier.
+  - name: win1
+    address: 10.0.7.30
+    os: windows
+    user: Administrator
+    become: false
+    hooks:
+      - on: [success, failure]
+        webhook: '{{ secret "hooks.win1_webhook" }}'

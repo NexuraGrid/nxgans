@@ -1,0 +1,6 @@
+# build1 (rootless, user ci): a job can only change what ci can, so this
+# state stays in ci's home. A long build is a good fit for apply --detach.
+commands:
+  - name: nightly-build
+    run: cd ~/builds/shop && git pull --ff-only && make release
+    always: true
