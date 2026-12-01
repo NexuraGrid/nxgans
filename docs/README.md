@@ -13,6 +13,7 @@ what you want to do; every page links to the next one.
 | Try the demo on a real server behind Cloudflare | [Try it on your server](try-on-your-server.md) |
 | Copy a complete, working setup for my case | [Examples (cookbook)](examples.md) |
 | Look up a command or flag | [CLI reference](cli.md) |
+| Run a long apply that keeps going if the connection or my PC goes away | [Service mode](service-mode.md) |
 | Manage a variable or line someone added on the server by hand | [nxgans adopt](adopt.md) |
 | Look up an inventory field | [Inventory reference](inventory.md) |
 | Look up a state section (packages, users, repos, containers, commands...) | [State reference](state/README.md) |
@@ -54,6 +55,7 @@ table is in [connection/README.md](connection/README.md).
 
 **Reference**
 
+- [Service mode](service-mode.md): `apply --detach` jobs that finish on the host, `nxgans jobs`, hooks, secrets at rest.
 - [CLI reference](cli.md): `plan`, `apply`, `tui`, `secrets`, flags, environment variables, exit codes.
 - [Inventory reference](inventory.md): hosts, `defaults`, `groups`, `vars`, `os`, `container_runtime`.
 - [State reference](state/README.md), one page per section:

@@ -25,6 +25,25 @@ What nxgans protects, how, and what stays your responsibility.
 | `{{ secret }}` in the state | only in `env` values; anywhere else is refused |
 | File writes | temporary file + rename: never half-written |
 
+## Service mode (`apply --detach`)
+
+A detached job keeps working after you disconnect, so what it needs waits on the host. That copy is
+protected; the [service mode guide](service-mode.md) explains how a job runs.
+
+| Data | Protection |
+|------|------------|
+| Job bundle (resources, rendered files, secrets) | encrypted with age to a key made for that job only; deleted when the job ends, whatever the outcome |
+| Job key on Linux | only in RAM: `/run/nxgans/jobs/<id>.key` (tmpfs, `0600`; `/run/user/<uid>/nxgans/...` rootless); a host where that path is not a tmpfs is refused; the runner deletes the key before anything else |
+| Job key on Windows | protected with DPAPI for the machine before it is written (`key.dpapi`), and deleted the same way |
+| sudo password | used once at launch, while connected; never written on the host |
+| Job directory | `/var/lib/nxgans/jobs/<id>/`, root only (`0700`, files `0600`); status, log, report and hook payloads hold no secrets |
+| Runner binary | uploaded by your PC, checked by SHA-256 and by running it with `-V` before use |
+| Hook URLs | may hold tokens: rendered from your secrets, masked in every message, and sent to the host inside the sealed bundle |
+| Windows folder | `C:\ProgramData\nxgans` is created for SYSTEM and Administrators only; an existing one with another owner, inherited or wider permissions, or a link, is refused |
+
+After a power loss the key is gone with the RAM, so the bundle left behind cannot be opened; the next
+launch on that host deletes it.
+
 ## Filesystem: no symlink tricks
 
 A user who owns or can write a directory can replace a file in it with a symlink and make root write

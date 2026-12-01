@@ -122,6 +122,26 @@ Full page: [connection/sudo.md](connection/sudo.md).
 | `compose up failed; its output is hidden because nerdctl prints env values` | containers | run `nerdctl compose ... up -d` on the host |
 | a container is "started" on every plan | containers | it is crash-looping: check its logs |
 
+## Service mode (`apply --detach`)
+
+How jobs work: [service mode](service-mode.md).
+
+| Message | Cause | Fix |
+|---------|-------|-----|
+| `service mode needs linger for deploy on web1: ask an administrator to run "loginctl enable-linger deploy"` | a rootless job would die about 10 s after your last session | run that command as an administrator, or use `become: true` |
+| `service mode is not supported on web1: no systemd` | Alpine/OpenRC, BusyBox, a container | use plain `apply` on that host |
+| `service mode is not supported on web1: no flock (util-linux)` | the job lock needs `flock` | install util-linux |
+| `service mode is not supported on web1: /run/... is not in RAM (tmpfs), where the job key must be` | the key would be written to disk | mount `/run` (or `/run/user/<uid>`) as tmpfs, as systemd does by default |
+| `service mode on win1 needs an administrator: <user> is not one (or its session is not elevated)` | Windows jobs run as SYSTEM | log in as an administrator ([Windows](windows.md#service-mode-apply---detach)) |
+| `C:\ProgramData\nxgans is not safe for jobs that run as SYSTEM: ...` | another owner or wider permissions on the folder | an administrator checks it and deletes it; the next launch creates it again |
+| `web1: no nxgans <version> binary for linux/arm64: pass --runner-binary` | no binary of your version for that platform | build one (`GOOS=linux GOARCH=arm64 go build ./cmd/nxgans`) and pass it with `--runner-binary` |
+| `web1: job <id> is running (nxgans jobs status)` | one job per host | wait for it (`nxgans jobs wait`) or stop it (`nxgans jobs cancel`). A lock whose job is gone is taken over by itself |
+| a job is `interrupted` | the host rebooted or lost power, or the runner was killed | launch again: `apply` is idempotent. An interrupted job fires no hooks |
+| `warning: web1: hook not delivered: phone (ntfy): HTTP 500` | the sink failed 3 times | check the URL and the host's outbound HTTPS; the job's result does not change, and `nxgans jobs status` lists it |
+| `the job did not stop within 60 seconds and was stopped by force: it could not clean up` | a Windows job did not end within 60 s of `jobs cancel` | it was stopped by force and reads as `interrupted`; the next launch deletes its task |
+| `run command: connection lost: the host did not answer for 45s` | your network dropped while nxgans was connected | run it again; a launched job keeps running on the host, and `jobs wait` reconnects by itself |
+| `nxgans jobs wait` stops with `the sudo password was rejected` | a wrong `--ask-become-pass` password | check it before trying again: three failures can lock the account (`pam_faillock`) |
+
 ## Still stuck
 
 1. Run `plan -v` and read the exact commands of the failing change.
