@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -60,6 +61,12 @@ type Transport struct {
 	// psShell is set when OpenSSH's default shell on the Windows host is
 	// PowerShell rather than cmd (see detectPowerShellShell).
 	psShell bool
+	// lost is closed once the host stopped answering keepalives and the
+	// connection was closed; stop ends the keepalive loop on Close.
+	lost      chan struct{}
+	lostAfter time.Duration // how long the host went without answering
+	stop      chan struct{}
+	closeOnce sync.Once
 }
 
 var _ ports.Transport = (*Transport)(nil)
@@ -323,7 +330,9 @@ func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh
 // newTransport wraps an authenticated client. For a Windows host it first
 // finds out which default shell OpenSSH uses there.
 func newTransport(ctx context.Context, client, jump *ssh.Client, hostOS string) (*Transport, error) {
-	t := &Transport{client: client, jump: jump, windows: hostOS == "windows"}
+	t := &Transport{client: client, jump: jump, windows: hostOS == "windows",
+		lost: make(chan struct{}), lostAfter: time.Duration(keepaliveCount) * keepaliveInterval, stop: make(chan struct{})}
+	go t.keepalive(keepaliveInterval, keepaliveCount)
 	if t.windows {
 		ps, err := t.detectPowerShellShell(ctx)
 		if err != nil {
@@ -369,6 +378,9 @@ func (t *Transport) RunInput(ctx context.Context, cmd string, stdin []byte) (por
 func (t *Transport) run(ctx context.Context, line string, stdin []byte) (ports.Output, error) {
 	sess, err := t.client.NewSession()
 	if err != nil {
+		if t.isLost() {
+			return ports.Output{}, t.lostErr()
+		}
 		return ports.Output{}, fmt.Errorf("open session: %w", err)
 	}
 	defer sess.Close()
@@ -393,6 +405,8 @@ func (t *Transport) run(ctx context.Context, line string, stdin []byte) (ports.O
 	var exitErr *ssh.ExitError
 	switch {
 	case err == nil:
+	case t.isLost():
+		return out, t.lostErr()
 	case errors.As(err, &exitErr):
 		out.ExitCode = exitErr.ExitStatus()
 	default:
@@ -402,11 +416,69 @@ func (t *Transport) run(ctx context.Context, line string, stdin []byte) (ports.O
 }
 
 func (t *Transport) Close() error {
-	err := t.client.Close()
-	if t.jump != nil {
-		t.jump.Close()
-	}
+	var err error
+	t.closeOnce.Do(func() {
+		close(t.stop)
+		err = t.client.Close()
+		if t.jump != nil {
+			t.jump.Close()
+		}
+	})
 	return err
+}
+
+// keepalive asks the host for a reply every interval, like OpenSSH's
+// ServerAliveInterval. A connection cut without a reset (a dead network, a
+// stuck proxy) never ends on its own, and every command on it would hang.
+// After count keepalives in a row get no reply within interval, the
+// connection is closed, so what runs on it ends with lostErr.
+func (t *Transport) keepalive(interval time.Duration, count int) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	missed := 0
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-ticker.C:
+		}
+		reply := make(chan error, 1)
+		go func() {
+			// Any reply, even a refusal, shows the host is there.
+			_, _, err := t.client.SendRequest("keepalive@openssh.com", true, nil)
+			reply <- err
+		}()
+		select {
+		case <-t.stop:
+			return
+		case err := <-reply:
+			if err == nil {
+				missed = 0
+				continue
+			}
+			missed++ // the connection is already closed
+		case <-time.After(interval):
+			missed++
+		}
+		if missed >= count {
+			close(t.lost)
+			t.Close()
+			return
+		}
+	}
+}
+
+func (t *Transport) isLost() bool {
+	select {
+	case <-t.lost:
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *Transport) lostErr() error {
+	return fmt.Errorf("run command: connection lost: the host did not answer for %s", t.lostAfter)
 }
 
 // portable wraps cmd so it runs under POSIX sh whatever the user's login
@@ -503,3 +575,11 @@ func hasCertAuthority(path string) bool {
 	}
 	return false
 }
+
+// Keepalive timing, like OpenSSH's ServerAliveInterval 15 and
+// ServerAliveCountMax 3: a connection whose host answers none of 3
+// keepalives sent 15 s apart is lost.
+var (
+	keepaliveInterval = 15 * time.Second
+	keepaliveCount    = 3
+)

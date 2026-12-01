@@ -33,6 +33,7 @@ First, two quick facts:
 | `knownhosts: key is unknown` / key mismatch | no entry for `address`/`port`, or the server key changed | save the key under the inventory `address`; on a mismatch, stop and find out why |
 | `dial ...: i/o timeout` / `connection refused` | network, firewall, port, or a proxy is needed | check `~/.ssh/config` and the port |
 | `ssh handshake ...: timed out after 10s` | the port answers but SSH does not complete | check `sshd`; behind Cloudflare see below |
+| `run command: connection lost: the host did not answer for 45s` | the network (or the proxy) died during the run: nxgans sends a keepalive every 15 s and gives up after 3 without an answer | run it again once the host is reachable; a [detached job](cli.md#apply---detach) keeps running on the host |
 | `fish: Missing end to balance this for loop` | bash syntax sent to a fish login shell by **your** `ssh` command | one command per line, or `ssh host sh -s <<'EOF'`; nxgans itself is not affected |
 
 ## Cloudflare Access (`proxy_command: cloudflared ...`)
