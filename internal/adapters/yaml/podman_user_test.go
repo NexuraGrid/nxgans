@@ -15,7 +15,7 @@ func TestLoadInventoryPodmanUser(t *testing.T) {
 	hosts, err := nxyaml.LoadInventory(write(t, `
 defaults:
   container_runtime: podman
-  podman_user: inre
+  podman_user: lucia
 hosts:
   - {name: a, address: 10.0.0.1}
   - {name: b, address: 10.0.0.2, user: deploy, become: true, podman_user: ana}
@@ -27,7 +27,7 @@ hosts:
 	}
 	got := []string{hosts[0].PodmanUser, hosts[1].PodmanUser, hosts[2].PodmanUser, hosts[3].PodmanUser}
 	// A podman_user inherited from defaults does not apply to a docker host.
-	if strings.Join(got, ",") != "inre,ana,,inre" {
+	if strings.Join(got, ",") != "lucia,ana,,lucia" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -40,15 +40,15 @@ func TestLoadInventoryWithoutPodmanUserIsRootful(t *testing.T) {
 }
 
 func TestLoadInventoryRejectsPodmanUserOnANonPodmanHost(t *testing.T) {
-	_, err := nxyaml.LoadInventory(write(t, "hosts:\n  - {name: a, address: 10.0.0.1, podman_user: inre}\n"))
+	_, err := nxyaml.LoadInventory(write(t, "hosts:\n  - {name: a, address: 10.0.0.1, podman_user: lucia}\n"))
 	if err == nil || !strings.Contains(err.Error(), `host a: podman_user only applies to container_runtime: podman (this host uses docker)`) {
 		t.Fatalf("err=%v", err)
 	}
 }
 
 func TestLoadInventoryRejectsPodmanUserWithoutRoot(t *testing.T) {
-	_, err := nxyaml.LoadInventory(write(t, "hosts:\n  - {name: a, address: 10.0.0.1, user: inre, container_runtime: podman, podman_user: inre}\n"))
-	if err == nil || !strings.Contains(err.Error(), `host a: podman_user needs root on the host to run podman as inre (connect as root or set become: true)`) {
+	_, err := nxyaml.LoadInventory(write(t, "hosts:\n  - {name: a, address: 10.0.0.1, user: lucia, container_runtime: podman, podman_user: lucia}\n"))
+	if err == nil || !strings.Contains(err.Error(), `host a: podman_user needs root on the host to run podman as lucia (connect as root or set become: true)`) {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -64,12 +64,12 @@ func TestLoadStatePassesThePodmanUserToContainersAndStacks(t *testing.T) {
 	state := writeState(t, "containers:\n  - name: api\n    image: nginx\ncompose:\n  - name: shop\n    file: c.yaml\n")
 	os.WriteFile(filepath.Join(filepath.Dir(state), "c.yaml"), []byte("services: {}\n"), 0o600)
 
-	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "a", ContainerRuntime: "podman", PodmanUser: "inre"})
+	res, err := nxyaml.LoadState(state, nil, templating.Host{Name: "a", ContainerRuntime: "podman", PodmanUser: "lucia"})
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res[0].(modules.Container).User != "inre" || res[1].(modules.ComposeStack).User != "inre" {
+	if res[0].(modules.Container).User != "lucia" || res[1].(modules.ComposeStack).User != "lucia" {
 		t.Fatalf("got %+v", res)
 	}
 }

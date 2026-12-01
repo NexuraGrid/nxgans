@@ -14,19 +14,19 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/ports/porttest"
 )
 
-// Rootless Podman: the podman commands run as inre with its HOME, runtime
+// Rootless Podman: the podman commands run as lucia with its HOME, runtime
 // directory and session bus; everything else still runs as root.
 const (
-	asPodmanInre = `cd / && runuser -u 'inre' -- env HOME="$(getent passwd 'inre' | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$(id -u 'inre')" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u 'inre')/bus"`
-	checkInre    = `u=$(id -u 'inre' 2>/dev/null) || exit 3; echo "$u"; [ -d "/run/user/$u" ] || exit 4`
-	inrePodman   = asPodmanInre + " podman"
-	inreAutoCLI  = asPodmanInre + " PODMAN_COMPOSE_WARNING_LOGS=false podman"
-	inreShop     = inreAutoCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml'"
-	lsWebInre    = inrePodman + " container ls -a --filter 'name=^web$' --format '{{.Label \"nxgans.spec\"}}|{{.State}}'"
-	grantWebEnv  = "chmod 0711 -- '/etc/nxgans' '/etc/nxgans/containers' && chown -- 'inre:' '/etc/nxgans/containers/web.env'"
-	grantShop    = "chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop' && chown -- 'inre:' '/opt/nxgans/compose/shop/compose.yaml' '/opt/nxgans/compose/shop/.env'"
-	inreRunning  = inrePodman + " ps -a --filter 'label=com.docker.compose.project=shop' --filter status=running --format '{{.Label \"com.docker.compose.service\"}}'"
-	rootlessUser = "inre"
+	asPodmanLucia = `cd / && runuser -u 'lucia' -- env HOME="$(getent passwd 'lucia' | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$(id -u 'lucia')" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u 'lucia')/bus"`
+	checkLucia    = `u=$(id -u 'lucia' 2>/dev/null) || exit 3; echo "$u"; [ -d "/run/user/$u" ] || exit 4`
+	luciaPodman   = asPodmanLucia + " podman"
+	luciaAutoCLI  = asPodmanLucia + " PODMAN_COMPOSE_WARNING_LOGS=false podman"
+	luciaShop     = luciaAutoCLI + " compose -p 'shop' -f '/opt/nxgans/compose/shop/compose.yaml'"
+	lsWebLucia    = luciaPodman + " container ls -a --filter 'name=^web$' --format '{{.Label \"nxgans.spec\"}}|{{.State}}'"
+	grantWebEnv   = "chmod 0711 -- '/etc/nxgans' '/etc/nxgans/containers' && chown -- 'lucia:' '/etc/nxgans/containers/web.env'"
+	grantShop     = "chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop' && chown -- 'lucia:' '/opt/nxgans/compose/shop/compose.yaml' '/opt/nxgans/compose/shop/.env'"
+	luciaRunning  = luciaPodman + " ps -a --filter 'label=com.docker.compose.project=shop' --filter status=running --format '{{.Label \"com.docker.compose.service\"}}'"
+	rootlessUser  = "lucia"
 )
 
 func rootlessWeb() modules.Container {
@@ -41,21 +41,21 @@ func rootlessShop() modules.ComposeStack {
 	return s
 }
 
-// inreReady answers the rootless checks of a host where inre is logged in.
-func inreReady() *porttest.FakeTransport {
-	return porttest.NewFake().On(checkInre, ports.Output{Stdout: "1000\n"})
+// luciaReady answers the rootless checks of a host where lucia is logged in.
+func luciaReady() *porttest.FakeTransport {
+	return porttest.NewFake().On(checkLucia, ports.Output{Stdout: "1000\n"})
 }
 
 func TestContainerRootlessRunsPodmanAsTheUserAndGivesItTheEnvFile(t *testing.T) {
 	c := rootlessWeb()
-	fake := inreReady().On(lsWebInre, ports.Output{})
+	fake := luciaReady().On(lsWebLucia, ports.Output{})
 
 	changes, err := c.Plan(context.Background(), fake)
 
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("got %+v err=%v", changes, err)
 	}
-	run := strings.Replace(runCmd(c), "docker run", inrePodman+" run", 1)
+	run := strings.Replace(runCmd(c), "docker run", luciaPodman+" run", 1)
 	if !reflect.DeepEqual(commands(changes), []string{grantWebEnv, run}) {
 		t.Fatalf("got %v", commands(changes))
 	}
@@ -66,44 +66,44 @@ func TestContainerRootlessRunsPodmanAsTheUserAndGivesItTheEnvFile(t *testing.T) 
 
 func TestContainerRootlessStartsAndRemovesAsTheUser(t *testing.T) {
 	c := rootlessWeb()
-	changes, _ := c.Plan(context.Background(), inreReady().On(lsWebInre, ports.Output{Stdout: c.SpecHash() + "|exited\n"}))
-	if !reflect.DeepEqual(commands(changes), []string{inrePodman + " start -- 'web'"}) {
+	changes, _ := c.Plan(context.Background(), luciaReady().On(lsWebLucia, ports.Output{Stdout: c.SpecHash() + "|exited\n"}))
+	if !reflect.DeepEqual(commands(changes), []string{luciaPodman + " start -- 'web'"}) {
 		t.Fatalf("got %v", commands(changes))
 	}
 
 	c.State = "absent"
-	changes, _ = c.Plan(context.Background(), inreReady().On(lsWebInre, ports.Output{Stdout: "x|running\n"}))
-	if !reflect.DeepEqual(commands(changes), []string{inrePodman + " rm -f -- 'web'", "rm -f -- '/etc/nxgans/containers/web.env'"}) {
+	changes, _ = c.Plan(context.Background(), luciaReady().On(lsWebLucia, ports.Output{Stdout: "x|running\n"}))
+	if !reflect.DeepEqual(commands(changes), []string{luciaPodman + " rm -f -- 'web'", "rm -f -- '/etc/nxgans/containers/web.env'"}) {
 		t.Fatalf("got %v", commands(changes))
 	}
 }
 
 func TestContainerRootlessNeedsTheUsersRuntimeDirectory(t *testing.T) {
-	fake := porttest.NewFake().On(checkInre, ports.Output{Stdout: "1000\n", ExitCode: 4})
+	fake := porttest.NewFake().On(checkLucia, ports.Output{Stdout: "1000\n", ExitCode: 4})
 	_, err := rootlessWeb().Plan(context.Background(), fake)
-	want := "container[web]: rootless Podman of inre needs /run/user/1000, which exists only while inre is logged in (run: loginctl enable-linger inre)"
+	want := "container[web]: rootless Podman of lucia needs /run/user/1000, which exists only while lucia is logged in (run: loginctl enable-linger lucia)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err=%v", err)
 	}
 }
 
 func TestContainerRootlessNeedsAnExistingUser(t *testing.T) {
-	fake := porttest.NewFake().On(checkInre, ports.Output{ExitCode: 3})
+	fake := porttest.NewFake().On(checkLucia, ports.Output{ExitCode: 3})
 	_, err := rootlessWeb().Plan(context.Background(), fake)
-	if err == nil || err.Error() != "container[web]: podman_user inre does not exist on the host" {
+	if err == nil || err.Error() != "container[web]: podman_user lucia does not exist on the host" {
 		t.Fatalf("err=%v", err)
 	}
 }
 
 func TestComposeRootlessGivesTheUserItsFilesAndRunsComposeAsIt(t *testing.T) {
 	s := rootlessShop()
-	fake := podmanReady(inreAutoCLI, true)
-	fake.Responses[checkInre] = ports.Output{Stdout: "1000\n"}
+	fake := podmanReady(luciaAutoCLI, true)
+	fake.Responses[checkLucia] = ports.Output{Stdout: "1000\n"}
 	fake.On(readShopSpec, ports.Output{ExitCode: 3})
 
 	changes, err := s.Plan(context.Background(), fake)
 
-	want := []string{grantShop, up10(inreShop + " up -d --remove-orphans"), "umask 077 && printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"}
+	want := []string{grantShop, up10(luciaShop + " up -d --remove-orphans"), "umask 077 && printf '%s' '" + s.SpecHash() + "' > '/opt/nxgans/compose/shop/.nxgans-spec' && chmod 0600 -- '/opt/nxgans/compose/shop/.nxgans-spec'"}
 	if err != nil || !reflect.DeepEqual(commands(changes), want) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
@@ -116,10 +116,10 @@ func TestComposeRootlessGivesTheUserItsFilesAndRunsComposeAsIt(t *testing.T) {
 
 func TestComposeRootlessListsRunningServicesAsTheUser(t *testing.T) {
 	s := rootlessShop()
-	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).
+	fake := podmanReady(luciaAutoCLI, true).On(checkLucia, ports.Output{Stdout: "1000\n"}).
 		On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).
-		On(inreShop+" config --services", ports.Output{Stdout: "web\ndb\n"}).
-		On(inreRunning, ports.Output{Stdout: "web\ndb\n"})
+		On(luciaShop+" config --services", ports.Output{Stdout: "web\ndb\n"}).
+		On(luciaRunning, ports.Output{Stdout: "web\ndb\n"})
 
 	changes, err := s.Plan(context.Background(), fake)
 
@@ -129,13 +129,13 @@ func TestComposeRootlessListsRunningServicesAsTheUser(t *testing.T) {
 }
 
 func TestComposeRootlessSocketHintNamesTheUsersSocket(t *testing.T) {
-	fake := podmanReady(inreAutoCLI, false).On(checkInre, ports.Output{Stdout: "1000\n"}).
-		On(inreAutoCLI+" compose ls -q", ports.Output{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon at unix:///run/user/1000/podman/podman.sock. Is the docker daemon running?\n"}).
+	fake := podmanReady(luciaAutoCLI, false).On(checkLucia, ports.Output{Stdout: "1000\n"}).
+		On(luciaAutoCLI+" compose ls -q", ports.Output{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon at unix:///run/user/1000/podman/podman.sock. Is the docker daemon running?\n"}).
 		On(readShopSpec, ports.Output{ExitCode: 3})
 
 	_, err := rootlessShop().Plan(context.Background(), fake)
 
-	want := "compose[shop]: docker-compose cannot reach the Podman API of inre (systemctl --user -M inre@ enable --now podman.socket): Cannot connect to the Docker daemon at unix:///run/user/1000/podman/podman.sock. Is the docker daemon running?"
+	want := "compose[shop]: docker-compose cannot reach the Podman API of lucia (systemctl --user -M lucia@ enable --now podman.socket): Cannot connect to the Docker daemon at unix:///run/user/1000/podman/podman.sock. Is the docker daemon running?"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err=%v", err)
 	}
@@ -163,7 +163,7 @@ func TestComposeSpecHashWithoutPodmanUserIsUnchanged(t *testing.T) {
 func TestComposeRootlessRepoStackWithHostEnvGrantsItsDirectory(t *testing.T) {
 	s := hostEnvStack
 	s.Runtime, s.User = "podman", rootlessUser
-	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"})
+	fake := podmanReady(luciaAutoCLI, true).On(checkLucia, ports.Output{Stdout: "1000\n"})
 	for cmd, out := range hostEnvHost("", shaA, envSumA).Responses {
 		fake.On(cmd, out)
 	}
@@ -179,7 +179,7 @@ func TestComposeRootlessRepoStackWithHostEnvGrantsItsDirectory(t *testing.T) {
 		"mkdir -p -m 0700 -- '/opt/nxgans/compose/shop'",
 		"chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop'",
 		"rm -f -- '/opt/nxgans/compose/shop/.env'",
-		up10(asPodmanInre + " PODMAN_COMPOSE_WARNING_LOGS=false podman compose -p 'shop' -f '/srv/shop/deploy/compose.yaml' up -d --build --remove-orphans"),
+		up10(asPodmanLucia + " PODMAN_COMPOSE_WARNING_LOGS=false podman compose -p 'shop' -f '/srv/shop/deploy/compose.yaml' up -d --build --remove-orphans"),
 		record,
 	}
 	if !reflect.DeepEqual(commands(changes), want) {
@@ -209,17 +209,17 @@ func TestPodmanUserIsIgnoredByOtherRuntimes(t *testing.T) {
 func TestComposeRootlessStoppedAndAbsentRunAsTheUser(t *testing.T) {
 	s := rootlessShop()
 	s.State = "stopped"
-	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).
-		On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).On(inreRunning, ports.Output{Stdout: "web\n"})
+	fake := podmanReady(luciaAutoCLI, true).On(checkLucia, ports.Output{Stdout: "1000\n"}).
+		On(readShopSpec, ports.Output{Stdout: s.SpecHash()}).On(luciaRunning, ports.Output{Stdout: "web\n"})
 	changes, err := s.Plan(context.Background(), fake)
-	if err != nil || !reflect.DeepEqual(commands(changes), []string{inreShop + " stop"}) {
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{luciaShop + " stop"}) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 
 	s.State = "absent"
-	fake = podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).On(readShopSpec, ports.Output{Stdout: "x"})
+	fake = podmanReady(luciaAutoCLI, true).On(checkLucia, ports.Output{Stdout: "1000\n"}).On(readShopSpec, ports.Output{Stdout: "x"})
 	changes, err = s.Plan(context.Background(), fake)
-	if err != nil || !reflect.DeepEqual(commands(changes), []string{inreShop + " down --remove-orphans", "rm -rf -- " + shopDir}) {
+	if err != nil || !reflect.DeepEqual(commands(changes), []string{luciaShop + " down --remove-orphans", "rm -rf -- " + shopDir}) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 }
@@ -227,8 +227,8 @@ func TestComposeRootlessStoppedAndAbsentRunAsTheUser(t *testing.T) {
 func TestContainerRootlessWithoutEnvGrantsNothing(t *testing.T) {
 	c := rootlessWeb()
 	c.Env = nil
-	changes, err := c.Plan(context.Background(), inreReady().On(lsWebInre, ports.Output{}))
-	run := inrePodman + " run -d --name 'web' --label 'nxgans.spec=" + c.SpecHash() + "' --restart 'unless-stopped' -p '127.0.0.1:8080:80' -v '/srv/web/html:/usr/share/nginx/html:ro' -- 'nginx:1.27'"
+	changes, err := c.Plan(context.Background(), luciaReady().On(lsWebLucia, ports.Output{}))
+	run := luciaPodman + " run -d --name 'web' --label 'nxgans.spec=" + c.SpecHash() + "' --restart 'unless-stopped' -p '127.0.0.1:8080:80' -v '/srv/web/html:/usr/share/nginx/html:ro' -- 'nginx:1.27'"
 	if err != nil || !reflect.DeepEqual(commands(changes), []string{"rm -f -- '/etc/nxgans/containers/web.env'", run}) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
@@ -237,7 +237,7 @@ func TestContainerRootlessWithoutEnvGrantsNothing(t *testing.T) {
 func TestComposeRootlessRepoStackWithEnvGrantsItsEnvFile(t *testing.T) {
 	s := hostEnvStack
 	s.Runtime, s.User, s.Env = "podman", rootlessUser, map[string]string{"A": "b"}
-	fake := podmanReady(inreAutoCLI, true).On(checkInre, ports.Output{Stdout: "1000\n"}).
+	fake := podmanReady(luciaAutoCLI, true).On(checkLucia, ports.Output{Stdout: "1000\n"}).
 		On(lsMain, ports.Output{Stdout: shaA + "\trefs/heads/main\n"}).On(readShopSpec, ports.Output{ExitCode: 3})
 
 	changes, err := s.Plan(context.Background(), fake)
@@ -246,7 +246,7 @@ func TestComposeRootlessRepoStackWithEnvGrantsItsEnvFile(t *testing.T) {
 		t.Fatalf("got %v err=%v", commands(changes), err)
 	}
 	cmds := commands(changes)
-	if cmds[0] != "chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop' && chown -- 'inre:' '/opt/nxgans/compose/shop/.env'" ||
+	if cmds[0] != "chmod 0711 -- '/opt/nxgans' '/opt/nxgans/compose' && chmod 0755 -- '/opt/nxgans/compose/shop' && chown -- 'lucia:' '/opt/nxgans/compose/shop/.env'" ||
 		!strings.HasPrefix(cmds[len(cmds)-1], "umask 077 && ") {
 		t.Fatalf("got %q", cmds)
 	}

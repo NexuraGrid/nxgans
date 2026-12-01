@@ -11,7 +11,7 @@ Every variant includes a control that was expected to die.
 
 | Host | Variant | Ticks | Finished |
 |------|---------|-------|----------|
-| sshhouse (Arch, systemd 262, via cloudflared) | A `setsid nohup` | 60/60 | yes |
+| myserver (Arch, systemd 262, via cloudflared) | A `setsid nohup` | 60/60 | yes |
 | | B `systemd-run --user --collect` | 60/60 | yes |
 | | C plain `&` (control) | 60/60 | yes |
 | Windows 11 host (OpenSSH, PowerShell 5.1) | W1 one-shot Scheduled Task as SYSTEM | 60/60 | yes |
@@ -39,7 +39,7 @@ These controls died, so this lab does discriminate: it proves both supported mec
 
 - The controls surviving is the key finding: on these two hosts **nothing kills session
   children**, so these results prove the hosts, not the mechanisms.
-- Linux: sshhouse has `KillUserProcesses=no` (Arch's build default). On a host with
+- Linux: myserver has `KillUserProcesses=no` (Arch's build default). On a host with
   `KillUserProcesses=yes`, or once systemd stops `user@.service` (no linger), A, B and C can
   die. Only a **system** transient unit (`sudo systemd-run --collect`) is independent of the
   login session. Not tested yet: it needs the sudo password.

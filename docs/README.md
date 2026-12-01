@@ -83,4 +83,3 @@ table is in [connection/README.md](connection/README.md).
 
 - [Architecture](architecture.md): hexagonal layout, ports, how to add a module or a transport, tests.
 - [Roadmap](../ROADMAP.md): what is done and what comes next.
-- [Handoff](handoff.md): where the work stands and how Windows is tested from WSL.

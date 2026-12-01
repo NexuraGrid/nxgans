@@ -2,3 +2,6 @@
 /dist/
 *.secrets.yaml
 age.key
+
+# Internal working notes (feature logbooks, handoffs): kept locally, never published.
+/odd/

@@ -1,13 +1,13 @@
-# nxgans inventory for the nexuragrid server (see README.md here).
+# Example: copy to inventory.yaml (ignored by git) and set your server (see README.md).
 defaults:
-  user: inre
+  user: admin
   key: ~/.ssh/id_ed25519
   known_hosts: ~/.ssh/known_hosts
   become: true               # sudo asks for a password: run with --ask-become-pass
   container_runtime: docker
 
 hosts:
-  - name: nexuragrid
-    address: sshhouse.nexuragrid.com
+  - name: installer-host
+    address: ssh.example.com
     port: 22
     proxy_command: cloudflared access ssh --hostname %h

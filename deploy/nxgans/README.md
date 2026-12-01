@@ -1,14 +1,25 @@
 # Deploying the installer site with nxgans
 
-`inventory.yaml` and `state.yaml` keep the [installer site](../installer/README.md) on the server
-`nexuragrid` at one release: the clone in `/home/inre/Documentos/Containers/Services/nxgans` is checked out
-at the tag in `ref`, and the `nxgans-installer` compose stack is built from it
+`inventory.yaml` and `state.yaml` keep the [installer site](../installer/README.md) on a server at one
+release: a clone of this repository (`/srv/nxgans` in the example) is checked out at the tag in `ref`, and
+the `nxgans-installer` compose stack is built from it
 (`docker compose -p nxgans-installer -f deploy/installer/compose.yml up -d --build`). The binaries it serves
 then report exactly that tag in `nxgans -V`.
+
+The repository holds only `inventory.example.yaml` and `state.example.yaml`. Your real `inventory.yaml` and
+`state.yaml` (your server's address, user and paths) stay on your machine: git ignores them, like the
+secrets.
 
 Run every command from this folder.
 
 ## One-time setup
+
+0. **Your inventory and state**:
+
+   ```sh
+   cp inventory.example.yaml inventory.yaml   # set address, user, and proxy_command or jump
+   cp state.example.yaml state.yaml           # set path and owner (and ref)
+   ```
 
 1. **Deploy key** (read-only, only for this repo; GitHub does not let two repos share a deploy key):
 

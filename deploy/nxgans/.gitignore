@@ -2,3 +2,7 @@
 deploy_key
 deploy_key.pub
 age.key
+
+# The real inventory and state of the deploy: copied from the *.example.yaml files.
+inventory.yaml
+state.yaml
