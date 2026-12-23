@@ -78,7 +78,8 @@ Every command costs network round trips, so a module can also implement `ports.B
 first resource of that type to read the state of all of them at once (`package` reads every package in one
 command). In `apply`, any change drops what was read ahead and the next resource reads it again.
 
-A module whose plan takes several steps implements `ports.Together` instead (`file`, `template`): `plan` runs
+A module whose plan takes several steps implements `ports.Together` instead (`file`, `template`,
+`env_files`, `blocks`, users, groups, memberships and containers; not on Windows hosts): `plan` runs
 those plans at the same time and joins the commands they ask for at each step. Each plan keeps its own order,
 so the parents of a file are still checked before the file is read. `apply` never does this: a file is checked
 right before it is written.

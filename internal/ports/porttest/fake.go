@@ -4,12 +4,16 @@ package porttest
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
 // FakeTransport answers commands from a fixed table and records every command run.
-// Unknown commands fail the call so tests notice unexpected interactions.
+// Unknown commands fail the call so tests notice unexpected interactions. It
+// cannot run the joined commands of ports.Together plans: it answers them like
+// a host without base64, without recording them, and the engine then asks for
+// each command on its own.
 type FakeTransport struct {
 	Responses map[string]ports.Output
 	Ran       []string
@@ -32,6 +36,9 @@ func (f *FakeTransport) Run(ctx context.Context, cmd string) (ports.Output, erro
 }
 
 func (f *FakeTransport) RunInput(_ context.Context, cmd string, stdin []byte) (ports.Output, error) {
+	if strings.HasPrefix(cmd, "{ e=$(") {
+		return ports.Output{ExitCode: 127}, nil
+	}
 	f.Ran = append(f.Ran, cmd)
 	f.Stdin = append(f.Stdin, string(stdin))
 	out, ok := f.Responses[cmd]

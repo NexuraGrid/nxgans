@@ -54,6 +54,8 @@ type Container struct {
 
 func (c Container) ID() string { return "container[" + c.Name + "]" }
 
+func (c Container) PlansTogether() bool { return true }
+
 func (c Container) envFile() string { return path.Join(containerEnvDir, c.Name+".env") }
 
 // podmanUser is the rootless Podman user, or "" for root's runtime.

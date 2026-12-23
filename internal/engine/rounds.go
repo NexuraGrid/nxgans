@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ func planTogether(ctx context.Context, t ports.Transport, resources []ports.Reso
 	for n, i := range indexes {
 		wg.Go(func() {
 			defer rounds.leave(ctx)
-			reports[n] = planReport(ctx, rounds, resources[i])
+			reports[n] = planReport(ctx, seat{rounds, n}, resources[i])
 		})
 	}
 	wg.Wait()
@@ -62,7 +63,14 @@ type rounds struct {
 	waiting []*call
 }
 
+// seat is the transport of one of those plans.
+type seat struct {
+	*rounds
+	plan int
+}
+
 type call struct {
+	plan  int // at most one call of each plan waits
 	cmd   string
 	stdin []byte
 	out   ports.Output
@@ -70,12 +78,12 @@ type call struct {
 	done  chan struct{}
 }
 
-func (r *rounds) Run(ctx context.Context, cmd string) (ports.Output, error) {
+func (r seat) Run(ctx context.Context, cmd string) (ports.Output, error) {
 	return r.RunInput(ctx, cmd, nil)
 }
 
-func (r *rounds) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
-	c := &call{cmd: cmd, stdin: stdin, done: make(chan struct{})}
+func (r seat) RunInput(ctx context.Context, cmd string, stdin []byte) (ports.Output, error) {
+	c := &call{plan: r.plan, cmd: cmd, stdin: stdin, done: make(chan struct{})}
 	r.mu.Lock()
 	r.waiting = append(r.waiting, c)
 	round := r.take()
@@ -94,13 +102,15 @@ func (r *rounds) leave(ctx context.Context) {
 	r.send(ctx, round)
 }
 
-// take returns the waiting calls when no plan is left to ask, or nil.
+// take returns the waiting calls, in the order of their plans, when no plan is
+// left to ask, or nil.
 func (r *rounds) take() []*call {
 	if len(r.waiting) < r.running {
 		return nil
 	}
 	round := r.waiting
 	r.waiting = nil
+	slices.SortFunc(round, func(a, b *call) int { return a.plan - b.plan })
 	return round
 }
 

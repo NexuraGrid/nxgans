@@ -17,6 +17,8 @@ type Group struct {
 
 func (g Group) ID() string { return "group[" + g.Name + "]" }
 
+func (g Group) PlansTogether() bool { return true }
+
 func (g Group) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := validName("group", g.Name); err != nil {
 		return nil, err
@@ -49,6 +51,8 @@ type GroupMembership struct {
 }
 
 func (m GroupMembership) ID() string { return "membership[" + m.Group + "]" }
+
+func (m GroupMembership) PlansTogether() bool { return true }
 
 func (m GroupMembership) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := m.validate(); err != nil {
