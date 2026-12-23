@@ -42,3 +42,12 @@ type Batched interface {
 	Resource
 	Observe(ctx context.Context, t Transport, peers []Resource) []Resource
 }
+
+// Together is a resource that plan may plan at the same time as others: the
+// commands they run at each step travel to the host as one. Its Plan must not
+// depend on other resources or share memory with them. The engine only does
+// it in plan; apply always plans a resource right before applying it.
+type Together interface {
+	Resource
+	PlansTogether() bool
+}

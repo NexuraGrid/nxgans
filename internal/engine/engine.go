@@ -22,11 +22,16 @@ func PlanNotify(ctx context.Context, host string, t ports.Transport, resources [
 	rep := domain.HostReport{Host: host}
 	changed := map[string]bool{}
 	batches := newObserver(resources)
-	for i := range resources {
-		r := fire(batches.at(ctx, t, i), changed)
-		rr := domain.ResourceReport{Resource: r.ID()}
-		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
-		changed[r.ID()] = rr.Err == nil && len(rr.Changes) > 0
+	var together map[int]domain.ResourceReport
+	for i, r := range resources {
+		if _, ok := r.(ports.Together); ok && together == nil {
+			together = planTogether(ctx, t, resources)
+		}
+		rr, ok := together[i]
+		if !ok {
+			rr = planReport(ctx, t, fire(batches.at(ctx, t, i), changed))
+		}
+		changed[rr.Resource] = rr.Err == nil && len(rr.Changes) > 0
 		rep.Resources = append(rep.Resources, rr)
 		if notify != nil {
 			notify(rr)
@@ -52,8 +57,7 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 	batches := newObserver(resources)
 	for i := range resources {
 		r := fire(batches.at(ctx, t, i), changed)
-		rr := domain.ResourceReport{Resource: r.ID()}
-		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
+		rr := planReport(ctx, t, r)
 		if rr.Err == nil && len(rr.Changes) > 0 {
 			rr.Err = applyChanges(ctx, t, rr.Changes)
 			rr.Applied = rr.Err == nil
@@ -66,6 +70,12 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 		}
 	}
 	return rep
+}
+
+func planReport(ctx context.Context, t ports.Transport, r ports.Resource) domain.ResourceReport {
+	rr := domain.ResourceReport{Resource: r.ID()}
+	rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
+	return rr
 }
 
 // plan plans r, with its notes when it has them (see ports.Noted).
