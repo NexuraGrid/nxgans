@@ -18,7 +18,8 @@ var (
 // setEnv sets the keys of set in the content of a dotenv file and keeps every
 // other line (comments, blank lines, order, other keys) exactly as it is. A
 // key that is missing is appended; a key whose current value already equals
-// the wanted one is left as written. changed lists "add K" and "update K",
+// the wanted one is left as written. An updated line keeps its line ending and
+// a new one gets that of the file (see fileEnding). changed lists "add K" and "update K",
 // sorted, never the values.
 func setEnv(content string, set map[string]string) (string, []string, error) {
 	keys := make([]string, 0, len(set))
@@ -33,7 +34,8 @@ func setEnv(content string, set map[string]string) (string, []string, error) {
 	}
 	sort.Strings(keys)
 
-	lines := splitLines(content)
+	lines := fileLines(content)
+	eol := fileEnding(lines)
 	where := map[string][]int{}
 	for i, line := range lines {
 		if k, _, _, ok := parseEnvLine(line); ok && hasKey(set, k) {
@@ -46,13 +48,17 @@ func setEnv(content string, set map[string]string) (string, []string, error) {
 		case n > 1:
 			return "", nil, fmt.Errorf("%s appears %d times; leave one by hand first", k, n)
 		case n == 0:
-			lines = append(lines, k+"="+envValue(set[k]))
+			lines = append(lines, k+"="+envValue(set[k])+eol)
 			added = append(added, "add "+k)
 		default:
 			i := where[k][0]
 			_, current, prefix, _ := parseEnvLine(lines[i])
 			if current != set[k] {
+				old := lines[i]
 				lines[i] = prefix + k + "=" + envValue(set[k])
+				if strings.HasSuffix(old, "\r") {
+					lines[i] += "\r"
+				}
 				updated = append(updated, "update "+k)
 			}
 		}
@@ -103,7 +109,8 @@ func envValue(v string) string {
 
 // setBlock puts body between "<comment> BEGIN nxgans <name>" and
 // "<comment> END nxgans <name>" lines, replacing what was there, or adds the
-// block at the top or the bottom. Everything outside the block is kept.
+// block at the top or the bottom. Everything outside the block is kept, and
+// the block gets the line ending of the lines around it (see fileEnding).
 func setBlock(content, name, comment, body string, top bool) (string, error) {
 	begin, end := comment+" BEGIN nxgans "+name, comment+" END nxgans "+name
 	inner := splitLines(body)
@@ -112,7 +119,7 @@ func setBlock(content, name, comment, body string, top bool) (string, error) {
 			return "", fmt.Errorf("content cannot contain the marker line %q", l)
 		}
 	}
-	lines := splitLines(content)
+	lines := fileLines(content)
 	b, e := -1, -1
 	for i, l := range lines {
 		switch strings.TrimRight(l, " \t\r") {
@@ -128,11 +135,15 @@ func setBlock(content, name, comment, body string, top bool) (string, error) {
 			e = i
 		}
 	}
-	block := append(append([]string{begin}, inner...), end)
+	around := lines
+	if b >= 0 && e >= 0 {
+		around = without(lines, b, e+1)
+	}
+	block := withEnding(append(append([]string{begin}, inner...), end), fileEnding(around))
 	switch {
 	case b >= 0 && e < 0:
 		return "", fmt.Errorf("the markers of block %s are incomplete (%q without %q); fix them by hand", name, begin, end)
-	case b >= 0 && slices.Equal(lines[b+1:e], inner):
+	case b >= 0 && (slices.Equal(lines[b+1:e], inner) || slices.Equal(lines[b+1:e], block[1:len(block)-1])):
 		return content, nil // untouched, even without a final newline
 	case b >= 0:
 		lines = append(append(append([]string{}, lines[:b]...), block...), lines[e+1:]...)
@@ -153,7 +164,7 @@ func setBlock(content, name, comment, body string, top bool) (string, error) {
 func wrapBlock(content, name, comment, body string) (string, int, error) {
 	begin, end := comment+" BEGIN nxgans "+name, comment+" END nxgans "+name
 	inner := splitLines(body)
-	lines := splitLines(content)
+	lines := fileLines(content)
 	if len(inner) == 0 {
 		return content, 0, nil
 	}
@@ -185,7 +196,7 @@ func wrapBlock(content, name, comment, body string) (string, int, error) {
 			return content, 0, nil
 		}
 	}
-	block := append(append([]string{begin}, inner...), end)
+	block := withEnding(append(append([]string{begin}, inner...), end), fileEnding(without(lines, at, at+len(inner))))
 	lines = append(append(append([]string{}, lines[:at]...), block...), lines[at+len(inner):]...)
 	return joinLines(lines), len(inner), nil
 }
@@ -232,6 +243,60 @@ func splitLines(s string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
+}
+
+// fileLines is splitLines for a file that is going to be written with
+// joinLines: a last line without a newline gets the line ending of the file.
+// The "\r" of CRLF stays at the end of each line.
+func fileLines(content string) []string {
+	lines := splitLines(content)
+	if n := len(lines); n > 0 && !strings.HasSuffix(content, "\n") && !strings.HasSuffix(lines[n-1], "\r") {
+		lines[n-1] += fileEnding(lines)
+	}
+	return lines
+}
+
+// fileEnding is what new lines need before "\n" to match lines: "\r" when most
+// of them, or as many as not, end with CRLF (the same rule as on Windows).
+func fileEnding(lines []string) string {
+	crlf := 0
+	for _, l := range lines {
+		if strings.HasSuffix(l, "\r") {
+			crlf++
+		}
+	}
+	if crlf > 0 && 2*crlf >= len(lines) {
+		return "\r"
+	}
+	return ""
+}
+
+// withEnding returns lines ending with eol (see fileEnding).
+func withEnding(lines []string, eol string) []string {
+	if eol == "" {
+		return lines
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimSuffix(l, eol) + eol
+	}
+	return out
+}
+
+// without returns lines except those in [from, to), or all of them when no
+// other is left.
+func without(lines []string, from, to int) []string {
+	if to-from == len(lines) {
+		return lines
+	}
+	return slices.Concat(lines[:from], lines[to:])
+}
+
+// hasBlock reports whether content has the BEGIN marker of block name.
+func hasBlock(content, name, comment string) bool {
+	return slices.ContainsFunc(splitLines(content), func(l string) bool {
+		return strings.TrimRight(l, " \t\r") == comment+" BEGIN nxgans "+name
+	})
 }
 
 // joinLines ends the content with a newline.

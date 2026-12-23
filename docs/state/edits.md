@@ -4,6 +4,10 @@ Servers already in production often have a configured `.env` or `.htaccess`. `en
 only the part you declare and leave the rest of the file as it is, so nxgans can manage a new variable or a
 block of rules without owning the whole file. To own the whole file, use [templates](templates.md).
 
+Line endings are kept: in a CRLF file the changed and new lines get CRLF, and an LF file stays LF. In a file
+with both, new lines get the ending most of its lines have. On Windows hosts such a file is also normalized, see
+[windows.md](../windows.md#editing-existing-files-env_files-blocks).
+
 ```yaml
 env_files:
   - path: /srv/shop/.env
