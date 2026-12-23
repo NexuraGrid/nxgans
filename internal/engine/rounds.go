@@ -11,9 +11,14 @@ import (
 	"github.com/NexuraGrid/nxgans/internal/ports"
 )
 
-// maxRound limits one joined command, in bytes: it travels base64-encoded as
-// one argument (twice with sudo), which Linux limits to 128 KiB.
-const maxRound = 48 << 10
+// maxRound limits one joined command, in bytes as sudo quotes it (see
+// quotedLen): it travels base64-encoded, a third longer, as one argument,
+// which Linux limits to 128 KiB.
+const maxRound = 90 << 10
+
+// quotedLen is the length of s inside single quotes, where each quote of s
+// takes four bytes.
+func quotedLen(s string) int { return len(s) + 3*strings.Count(s, "'") }
 
 // planTogether plans the ports.Together resources at the same time and
 // returns their reports by index. Each Plan runs unchanged, so it still asks
@@ -112,13 +117,14 @@ func (r *rounds) send(ctx context.Context, round []*call) {
 		}
 	}
 	for len(cmds) > 0 {
-		script, n := "", 0
+		script, size, n := "", 0, 0
 		for n < len(cmds) {
 			line := joined(cmds[n])
-			if n > 0 && len(script)+len(line) > maxRound {
+			if n > 0 && size+quotedLen(line) > maxRound {
 				break
 			}
 			script += line
+			size += quotedLen(line)
 			n++
 		}
 		r.runJoined(ctx, script, cmds[:n], answers)
