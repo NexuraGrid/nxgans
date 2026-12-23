@@ -21,8 +21,9 @@ func Plan(ctx context.Context, host string, t ports.Transport, resources []ports
 func PlanNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
 	changed := map[string]bool{}
-	for _, r := range resources {
-		r = fire(r, changed)
+	batches := newObserver(resources)
+	for i := range resources {
+		r := fire(batches.at(ctx, t, i), changed)
 		rr := domain.ResourceReport{Resource: r.ID()}
 		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
 		changed[r.ID()] = rr.Err == nil && len(rr.Changes) > 0
@@ -36,7 +37,8 @@ func PlanNotify(ctx context.Context, host string, t ports.Transport, resources [
 
 // Apply plans and applies each resource in order. Each resource is planned
 // right before it is applied, so it sees the effects of the previous ones
-// (e.g. a group created earlier in the run). A failing resource is reported
+// (e.g. a group created earlier in the run); what ports.Batched resources read
+// ahead is dropped after every change. A failing resource is reported
 // and the run continues with the next one.
 func Apply(ctx context.Context, host string, t ports.Transport, resources []ports.Resource) domain.HostReport {
 	return ApplyNotify(ctx, host, t, resources, nil)
@@ -47,13 +49,15 @@ func Apply(ctx context.Context, host string, t ports.Transport, resources []port
 func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources []ports.Resource, notify func(domain.ResourceReport)) domain.HostReport {
 	rep := domain.HostReport{Host: host}
 	changed := map[string]bool{}
-	for _, r := range resources {
-		r = fire(r, changed)
+	batches := newObserver(resources)
+	for i := range resources {
+		r := fire(batches.at(ctx, t, i), changed)
 		rr := domain.ResourceReport{Resource: r.ID()}
 		rr.Changes, rr.Notes, rr.Err = plan(ctx, t, r)
 		if rr.Err == nil && len(rr.Changes) > 0 {
 			rr.Err = applyChanges(ctx, t, rr.Changes)
 			rr.Applied = rr.Err == nil
+			batches.forget() // also after a failure: part of it may have run
 		}
 		changed[r.ID()] = rr.Applied
 		rep.Resources = append(rep.Resources, rr)

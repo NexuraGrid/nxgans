@@ -74,6 +74,10 @@ A module implements `ports.Resource`:
 The engine runs the commands of each change. `apply` calls `Plan` right before applying each resource, so a
 resource sees the effects of the previous ones.
 
+Every command costs network round trips, so a module can also implement `ports.Batched`: the engine asks the
+first resource of that type to read the state of all of them at once (`package` reads every package in one
+command). In `apply`, any change drops what was read ahead and the next resource reads it again.
+
 ## Adding things
 
 | To add | Do |
