@@ -10,7 +10,8 @@ It needs an interactive terminal; scripts and CI keep using `plan`/`apply`.
 
 ## Workflow
 
-1. **Pick** all hosts, a group or one host, and press `enter` to run a plan. Nothing is changed yet.
+1. **Pick** all hosts, a group or one host, and press `enter` to run a plan. Nothing is changed yet. Resources
+   that are read together ([how it works](how-it-works.md#speed-over-slow-links)) show up at the same time.
 2. **Review** each host's changes and errors (`↑`/`↓` to scroll).
 3. **Apply:** press `a` and confirm with `y`. Progress is shown per resource while it runs.
 

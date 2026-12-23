@@ -36,8 +36,7 @@ ACL with SIDs, which work in any Windows language:
 icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F"
 ```
 
-Then trust the host key as for any server ([direct SSH](connection/direct.md)). A worked example testing
-from WSL against its own Windows host is in the [handoff](handoff.md#testing-windows-from-wsl-against-the-same-pc).
+Then trust the host key as for any server ([direct SSH](connection/direct.md)).
 
 ## What the state can contain
 
