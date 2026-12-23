@@ -46,10 +46,24 @@ The next work, in this order:
 - **Files and templates in a user's folder**: below a folder owned by one regular user (a home, or `/srv/app` owned by `deploy`) they are written as that user with `runuser`, also when only its private group can write the folder (Ubuntu's umask 0002) (`odd/tasks/nxgans-user-owned-paths.md`).
 - **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget (`odd/tasks/nxgans-windows.md`), `files` and `templates` with an owner and inherited permissions (`odd/tasks/nxgans-windows-files.md`).
 - **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
+- **Faster `plan` over slow links** (2026-12-23, PRs #116, #117, #118): the commands that only read are joined, so the time
+  barely grows with each package, file, user or container (`docs/how-it-works.md` "Speed over slow links").
+- **CRLF files on Linux hosts** (2026-12-23, PR #119): `env_files` and `blocks` keep the line endings of the file.
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 
 ## Next
 
+- **Release v1.7.0** (faster `plan`, CRLF fix):
+  - Before it: run `plan` against a server with real containers. The joined container queries were only checked with a
+    stand-in `docker` command, and the joined package queries only with apt on a real system (dnf, yum, zypper, pacman and
+    apk with stand-ins or not at all).
+  - With it: update the nxgans pages of the documentation site.
+- **Performance follow-ups**:
+  - Merge the two ways of reading together (`ports.Batched` for packages, `ports.Together` for the rest) into one.
+  - Resources still read one by one: `sudoers`, `repos` and their keys, `compose`, flatpaks, AppImages, and Windows hosts.
+  - Install several packages with one command in `apply` (today one command per package).
+- **CI**: run `go test -race` (plans now run concurrently) and `govulncheck`; use `t.Parallel()` in the slow tests that
+  start PowerShell.
 - **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
   errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
 - **Follow-ups from the first real trial** (roadmap 5):

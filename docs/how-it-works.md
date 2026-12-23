@@ -91,6 +91,28 @@ A failing resource is reported and the run continues with the next resource.
 
 > Golden rule: always run `plan` first and read it. `apply` only does what `plan` shows.
 
+### Speed over slow links
+
+Every command costs at least one round trip to the server, which adds up behind a proxy, a bastion or a distant
+network. nxgans joins the commands that only read:
+
+| Read together | `plan` | `apply` |
+|---------------|--------|---------|
+| System `packages` | yes | yes, and read again after any change |
+| `files`, `templates`, `env_files`, `blocks`, `users`, `groups`, `containers` | yes | no: each one is checked right before it is changed |
+| Everything else, and Windows hosts | no | no |
+
+Measured over SSH with 50 ms of added delay, on hosts with nothing to change:
+
+| `plan` with | Before (v1.6.0) | Now |
+|-------------|-----------------|-----|
+| 30 packages | 7.4 s | 0.9 s |
+| 30 files and 30 templates | 20.9 s | 1.6 s |
+
+Nothing to configure. The result is the same as reading one by one: the parent directories of a file are still
+checked before the file is read, and a host where the joined command does not work is read one command at a time.
+With many hosts, `--parallel` also runs several of them at once.
+
 ## Resource order
 
 Resources always run in this order, whatever order you write them in, so each one can rely on the previous

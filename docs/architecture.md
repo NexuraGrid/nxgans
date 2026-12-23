@@ -112,6 +112,4 @@ go build -o nxgans ./cmd/nxgans
 
 - Tests use the fake transport in `internal/ports/porttest`: they assert the exact commands and changes a
   module produces.
-- Real-host checks (Ubuntu containers, Podman, nerdctl, Windows from WSL) are recorded in `odd/tasks/*.md`
-  and in the [handoff](handoff.md).
 - Planned work: [ROADMAP.md](../ROADMAP.md).
