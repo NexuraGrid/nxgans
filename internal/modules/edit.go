@@ -25,6 +25,9 @@ type EnvFile struct {
 
 func (e EnvFile) ID() string { return "env-file[" + e.Path + "]" }
 
+// PlansTogether is false on Windows: joined commands are POSIX sh.
+func (e EnvFile) PlansTogether() bool { return !e.Windows }
+
 func (e EnvFile) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	changes, _, err := e.PlanNotes(ctx, t)
 	return changes, err
@@ -103,6 +106,9 @@ type Block struct {
 }
 
 func (b Block) ID() string { return "block[" + b.Path + "#" + b.Name + "]" }
+
+// PlansTogether is false on Windows: joined commands are POSIX sh.
+func (b Block) PlansTogether() bool { return !b.Windows }
 
 func (b Block) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	changes, _, err := b.PlanNotes(ctx, t)

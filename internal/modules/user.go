@@ -21,6 +21,8 @@ type User struct {
 
 func (u User) ID() string { return "user[" + u.Name + "]" }
 
+func (u User) PlansTogether() bool { return true }
+
 func (u User) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	state, err := u.validate()
 	if err != nil {

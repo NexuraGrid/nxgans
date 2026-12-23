@@ -203,3 +203,22 @@ func TestPlanInRoundsFallsBackToOneByOne(t *testing.T) {
 		t.Fatalf("got:\n%+v\nwant:\n%+v", got, want)
 	}
 }
+
+// The commands of a round go in the order of the resources, so two runs send
+// the same bytes.
+func TestPlanInRoundsKeepsTheOrderOfTheResources(t *testing.T) {
+	host := newShHost(t)
+	var res []ports.Resource
+	for i := range 20 {
+		res = append(res, reader{id: fmt.Sprint(i), cmds: []string{fmt.Sprintf("echo n%d.", i)}, together: true})
+	}
+	engine.Plan(context.Background(), "web1", host, res)
+	last := -1
+	for i := range 20 {
+		at := strings.Index(host.ran[0], fmt.Sprintf("echo n%d.", i))
+		if at <= last {
+			t.Fatalf("command %d is out of order in %q", i, host.ran[0])
+		}
+		last = at
+	}
+}
