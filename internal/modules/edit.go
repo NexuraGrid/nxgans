@@ -158,7 +158,7 @@ func (b Block) plan(ctx context.Context, t ports.Transport, read func(old, comme
 		if err != nil || content == old {
 			return content, "", err
 		}
-		if strings.Contains(old, comment+" BEGIN nxgans "+b.Name+"\n") {
+		if hasBlock(old, b.Name, comment) {
 			return content, "update block " + b.Name, nil
 		}
 		return content, "add block " + b.Name, nil
