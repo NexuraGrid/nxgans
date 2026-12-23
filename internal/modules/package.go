@@ -22,15 +22,34 @@ var (
 
 const (
 	detectPackageManager = "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; elif command -v pacman >/dev/null 2>&1; then echo pacman; elif command -v zypper >/dev/null 2>&1; then echo zypper; elif command -v apk >/dev/null 2>&1; then echo apk; else exit 3; fi"
-	dpkgNotFound         = 1 // dpkg-query: unknown package
-	rpmNotInstalled      = 1 // rpm -q: package not installed
-	pacmanNotInstalled   = 1 // pacman -Q: package was not found
-	apkNotInstalled      = 1 // apk info -e: package not installed
+	packageNotInstalled  = 1 // exit code of every packageQueryCmd for a package that is not installed
 	// zypper exits 102 (reboot needed) or 103 (restart zypper) after a
 	// successful install or removal; any other non-zero code is a failure.
 	zypperDone = ` || { rc=$?; [ "$rc" -eq 102 ] || [ "$rc" -eq 103 ] || exit "$rc"; }`
 	aptEnv     = "DEBIAN_FRONTEND=noninteractive "
 )
+
+// packageQueryCmd is the command of each package manager that prints the
+// installed version of the package given as its last argument.
+var packageQueryCmd = map[string]string{
+	"apt":    "dpkg-query -W -f='${Status}|${Version}' -- ",
+	"dnf":    rpmQuery,
+	"yum":    rpmQuery,
+	"zypper": rpmQuery,
+	"pacman": "pacman -Q -- ",
+	"apk":    "apk info -e -- ",
+}
+
+const rpmQuery = `rpm -q --qf '%{VERSION}-%{RELEASE}\n' -- `
+
+// packageQuery is the query of one package, "" for an unknown manager.
+func packageQuery(manager, name string) string {
+	cmd, ok := packageQueryCmd[manager]
+	if !ok {
+		return ""
+	}
+	return cmd + q(name)
+}
 
 // Package manages a system package. The package manager is detected on each
 // host: apt-get (Debian/Ubuntu), dnf, yum (RHEL family), zypper (openSUSE),
@@ -111,7 +130,7 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 }
 
 func (p Package) queryDpkg(ctx context.Context, t ports.Transport) (bool, string, error) {
-	out, err := run(ctx, t, "dpkg-query -W -f='${Status}|${Version}' -- "+q(p.Name), dpkgNotFound)
+	out, err := run(ctx, t, packageQuery("apt", p.Name), packageNotInstalled)
 	if err != nil || out.ExitCode != 0 {
 		return false, "", err
 	}
@@ -121,7 +140,7 @@ func (p Package) queryDpkg(ctx context.Context, t ports.Transport) (bool, string
 }
 
 func (p Package) queryRpm(ctx context.Context, t ports.Transport) (bool, string, error) {
-	out, err := run(ctx, t, `rpm -q --qf '%{VERSION}-%{RELEASE}\n' -- `+q(p.Name), rpmNotInstalled)
+	out, err := run(ctx, t, rpmQuery+q(p.Name), packageNotInstalled)
 	if err != nil || out.ExitCode != 0 {
 		return false, "", err
 	}
@@ -131,7 +150,7 @@ func (p Package) queryRpm(ctx context.Context, t ports.Transport) (bool, string,
 }
 
 func (p Package) queryPacman(ctx context.Context, t ports.Transport) (bool, string, error) {
-	out, err := run(ctx, t, "pacman -Q -- "+q(p.Name), pacmanNotInstalled)
+	out, err := run(ctx, t, packageQuery("pacman", p.Name), packageNotInstalled)
 	if err != nil || out.ExitCode != 0 {
 		return false, "", err
 	}
@@ -144,7 +163,7 @@ func (p Package) queryPacman(ctx context.Context, t ports.Transport) (bool, stri
 }
 
 func (p Package) queryApk(ctx context.Context, t ports.Transport) (bool, error) {
-	out, err := run(ctx, t, "apk info -e -- "+q(p.Name), apkNotInstalled)
+	out, err := run(ctx, t, packageQuery("apk", p.Name), packageNotInstalled)
 	if err != nil {
 		return false, err
 	}

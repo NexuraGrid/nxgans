@@ -31,3 +31,14 @@ type Triggered interface {
 	Triggers() []string
 	Fired(ids []string) Resource
 }
+
+// Batched is a resource that can read its host state together with others of
+// its own type, in fewer commands than one by one. The engine calls Observe on
+// the first of them and then plans the returned resources, which stand for
+// peers in the same order and already know what was read. Observe must not
+// modify the host. It never fails: a peer whose state could not be read is
+// returned as it is, and reads it by itself when it is planned.
+type Batched interface {
+	Resource
+	Observe(ctx context.Context, t Transport, peers []Resource) []Resource
+}
