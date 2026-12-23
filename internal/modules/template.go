@@ -40,6 +40,8 @@ type Template struct {
 
 func (t Template) ID() string { return "template[" + t.Path + "]" }
 
+func (t Template) PlansTogether() bool { return true }
+
 func (t Template) file() File {
 	mode := t.Mode
 	if mode == "" {

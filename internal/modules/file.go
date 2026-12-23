@@ -38,6 +38,8 @@ const StateDirectory = "directory"
 
 func (f File) ID() string { return "file[" + f.Path + "]" }
 
+func (f File) PlansTogether() bool { return true }
+
 func (f File) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, error) {
 	if err := f.validate(); err != nil {
 		return nil, err
