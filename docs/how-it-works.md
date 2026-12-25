@@ -36,7 +36,8 @@ my-infra/
 
 ## Agentless
 
-nxgans runs **on your machine**. Nothing is installed on the server: it only needs an SSH server (OpenSSH on
+nxgans runs **on your machine**. Nothing is installed on the server (only `apply --detach` copies the nxgans
+binary there, see [service mode](service-mode.md)): it only needs an SSH server (OpenSSH on
 Linux, the Windows OpenSSH server on Windows) and the usual system tools (`sh`, `sudo`, `useradd`, the package
 manager, `git`, `docker`...).
 

@@ -2,7 +2,7 @@
 
 Declarative configuration management for servers, inspired by Ansible and written in Go.
 You describe the desired state in YAML; nxgans connects over SSH, shows what differs, and fixes only that.
-Nothing is installed on the server to run it.
+Nothing is installed on the server, except when you use `apply --detach`, which copies the nxgans binary there.
 
 ## What it manages
 
