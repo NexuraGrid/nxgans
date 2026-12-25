@@ -3,8 +3,12 @@
 ```
 nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [--detailed-exitcode] [-v]
 nxgans apply --detach -i <inventory.yaml> -s <state.yaml> [--timeout <duration>] [--runner-binary <file>] [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>]
+nxgans run <command>... -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [--parallel <n>] [-v]
 nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
+nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
+nxgans jobs <list|status|wait|logs|cancel> -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [<job-id>]
 nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
+nxgans -V | -version | --version | version
 ```
 
 Running `nxgans` with no arguments prints the usage.
@@ -228,8 +232,8 @@ nxgans secrets rekey *.age
 
 | Variable | Used by | Meaning |
 |----------|---------|---------|
-| `NXGANS_SSH_PASS` | `plan`, `apply`, `tui` | SSH login password, instead of `--ask-ssh-pass` |
-| `NXGANS_BECOME_PASS` | `plan`, `apply`, `tui` | sudo password, instead of `--ask-become-pass` |
+| `NXGANS_SSH_PASS` | `plan`, `apply`, `run`, `tui`, `adopt`, `jobs` | SSH login password, instead of `--ask-ssh-pass` |
+| `NXGANS_BECOME_PASS` | `plan`, `apply`, `run`, `tui`, `adopt`, `jobs` | sudo password, instead of `--ask-become-pass` |
 | `NXGANS_AGE_KEY_FILE` | all | age private key, when `--age-key` is not given |
 | `NXGANS_BASE_URL` | `apply --detach` | installer site runner binaries for other platforms are downloaded from (default `https://nxgans.nexuragrid.com`) |
 | `VISUAL`, `EDITOR` | `secrets edit`, `tui` (`e`) | editor to open; run through `sh` (`EDITOR="code --wait"` works); falls back to `vi` |
@@ -240,8 +244,8 @@ script).
 
 ## Exit codes
 
-| Code | `plan` / `apply` | `adopt` | `tui` | `secrets` |
-|------|------------------|---------|-----|-----------|
+| Code | `plan` / `apply` / `run` | `adopt` | `tui` | `secrets` |
+|------|--------------------------|---------|-----|-----------|
 | `0` | success | written, nothing to adopt, all skipped, or answered `N` | no failed or interrupted apply | success |
 | `1` | a host was unreachable or a resource failed | refused, a host could not be read, or input ended | an apply failed or was interrupted | the operation failed |
 | `2` | usage error, or a file could not be loaded | usage error, a file could not be loaded, no terminal, or missing recipients | usage error | usage error |

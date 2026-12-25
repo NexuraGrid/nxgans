@@ -69,7 +69,7 @@ flowchart LR
 4. **Select hosts:** all of them, one (`--host`) or one group (`--group`).
 5. **Render** the state and all templates for **every selected host before connecting to any of them**. A
    variable or secret missing on one host stops the whole run with nothing touched.
-6. **For each host, one after another:** connect, verify the host key, check the sudo password once (when
+6. **For each host** (one after another, or up to `n` at once with `--parallel <n>`): connect, verify the host key, check the sudo password once (when
    `become` and a password are used), then plan or apply. A host that cannot be reached is reported and the
    run continues with the next host.
 
@@ -174,9 +174,12 @@ Resource names in the output:
 | `repo[<path>]` | `repos` |
 | `file[<path>]` | `files` |
 | `template[<path>]` | `templates` |
+| `env-file[<path>]` | `env_files` |
+| `block[<path>#<name>]` | `blocks` |
 | `sudoers[<name>]` | `sudoers` |
 | `container[<name>]` | `containers` |
 | `compose[<name>]` | `compose` |
+| `command[<name>]` | `commands` |
 
 ## Exit codes
 
@@ -185,6 +188,8 @@ Resource names in the output:
 | `0` | success (plan computed, or everything applied) |
 | `1` | a host could not be reached or a resource failed |
 | `2` | usage error or a file could not be loaded (inventory, state, secrets, template) |
+
+`plan --detailed-exitcode` uses other codes: see the [CLI reference](cli.md#plan---detailed-exitcode).
 
 ## What nxgans writes on the server
 
@@ -197,6 +202,15 @@ Resource names in the output:
 | `/etc/sudoers.d/nxgans-<name>` | a sudo rule, validated with `visudo` | `0440` |
 | `/opt/appimages/<name>.AppImage` | an AppImage | `0755` |
 | `<repo>/.git/info/exclude` | a `# BEGIN nxgans templates` block | |
+
+`apply --detach` also writes these on Linux (Windows uses `C:\ProgramData\nxgans`, see
+[Windows hosts](windows.md#service-mode-apply---detach)):
+
+| Path (root job) | Path (rootless job) | What |
+|-----------------|---------------------|------|
+| `/var/lib/nxgans/jobs/<id>/` | `~/.local/state/nxgans/jobs/<id>/` | status, log and report of the last 20 jobs; the encrypted bundle until the job ends |
+| `/run/nxgans/jobs/<id>.key` | `/run/user/<uid>/nxgans/jobs/<id>.key` | the job key, in RAM, deleted when the job starts |
+| `/var/lib/nxgans/bin/<version>/nxgans` | `~/.local/lib/nxgans/bin/<version>/nxgans` | the binary that runs the job |
 
 ## Next
 

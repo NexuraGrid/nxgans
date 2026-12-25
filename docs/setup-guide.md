@@ -550,7 +550,7 @@ containers:
 | `env_files`, `blocks` | change only some variables of an existing `.env`, or one marked block of a file like `.htaccess` ([step 11.2](#112-keep-the-servers-env-change-only-what-you-need)) |
 | `commands` | a shell command that runs on change, unless a check passes, or always ([step 11.3](#113-commands-for-what-no-section-covers)) |
 
-Every field is described in the [README](../README.md#desired-state). Run `plan` after each addition.
+Every field is described in the [state reference](state/README.md). Run `plan` after each addition.
 
 > Need a directory first? Add it to `files` with `state: directory`, before the templates that write
 > into it:
