@@ -26,7 +26,7 @@ flowchart TB
 | `internal/domain/` | `Change` (summary, commands, uploads) and reports |
 | `internal/ports/` | interfaces: `Transport` (run a command, with stdin), `Resource` (plan a resource), `Secrets` (look up a key); `porttest` has a fake transport for tests |
 | `internal/engine/` | `Plan` and `Apply` over a list of resources; atomic uploads (temp file + rename) |
-| `internal/modules/` | one file per resource type: `package`, `flatpak`, `appimage`, `user`, `group`, `repo`, `repo_key(s)`, `file`, `template`, `sudoers`, `container`, `compose`, and Windows `winget`, `winfile` |
+| `internal/modules/` | one file per resource type: `package`, `flatpak`, `appimage`, `user`, `group`, `repo`, `repo_key(s)`, `file`, `template`, `edit` (`env_files` and `blocks`), `sudoers`, `container`, `compose`, `command`, and Windows `winget`, `winfile`, `winedit` |
 | `internal/adapters/ssh/` | `Transport` over SSH: keys, password, `known_hosts`, `proxy_command`, `jump`, POSIX `sh` and PowerShell payloads |
 | `internal/adapters/local/` | `Transport` on the machine nxgans runs on (POSIX `sh` or PowerShell, as over SSH); used by the runner of a detached job on the target |
 | `internal/adapters/pwsh/` | the PowerShell script preparation and encoding shared by `ssh` and `local` |
@@ -35,6 +35,7 @@ flowchart TB
 | `internal/adapters/jobkey/` | the job key off the disk: a `/run` (tmpfs) file on Linux, DPAPI-protected on Windows; read and deleted before the runner does anything else |
 | `internal/adapters/launcher/` | starts a detached job on a Linux target over SSH: checks systemd, `flock`, linger and the key directory in RAM before writing anything, then writes the job (sealed bundle, key through stdin) under the host's lock and runs `nxgans runner` as a transient unit, `systemd-run --collect` (system unit for root, `--user` for rootless), with `RuntimeMaxSec` the job's time limit plus 2 minutes; `testdata/lab/run.sh` runs it against real systemd and sshd |
 | `internal/adapters/runnerbin/` | the nxgans binary a detached job runs on the target: picks it (the operator's own for the same platform, the installer site's of the same version, or `--runner-binary`), sends it over the host's connection to `/var/lib/nxgans/bin/<version>/nxgans` (`~/.local/lib/...` rootless), reuses it while its SHA-256 matches, checks it with `-V` there and keeps one version |
+| `internal/adapters/hooks/` | fires the hooks of a host when its apply ends (webhook, ntfy, Slack, command): from the runner of a detached job, or from this PC for a plain `apply` |
 | `internal/adapters/become/` | wraps a transport so commands run through `sudo -n`, with the password on stdin |
 | `internal/adapters/yaml/` | loads the inventory and the state, renders per-host values, builds resources in the safe order |
 | `internal/adapters/secretsfile/` | `Secrets` from plain or age-encrypted YAML files, layered |

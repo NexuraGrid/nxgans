@@ -1,51 +1,44 @@
 # Roadmap
 
-Items deliberately left out of the first version (agentless MVP), roughly in suggested order.
-
-## Priority
-
-The next work, in this order:
-
-1. **CI**: done. `.github/workflows/ci.yml` runs `go vet ./...` and `go test ./...` on every pull request and on pushes to `main`.
-2. **`--parallel` hosts and ssh-agent support** (done: `--parallel` and keys from ssh-agent via `SSH_AUTH_SOCK`): with more than 5 or 10 hosts, applying one by one and without an
-   agent gets in the way.
-3. **`plan --detailed-exitcode`** (done: 0 no changes, 2 changes pending, 1 any error): needed to run `plan` in pipelines and detect drift.
-4. **Timeout for `compose up`** (done: 10 minutes by default, `timeout:` per stack): a healthcheck that never passes (`depends_on: condition: service_healthy`) leaves
-   `apply` waiting forever (any runtime).
+What nxgans already does beyond its first version, and what comes next, roughly in suggested order.
 
 ## Done
 
 - **`package` module**: install, remove and pin versions of system packages with apt, dnf, yum, zypper, pacman or apk (detected per host), system-wide Flatpak apps (`manager: flatpak`), and AppImages checked by sha256 (`appimages`).
 - **`containers` and `compose` modules**: declarative containers and compose stacks; env values sent over stdin into 0600 files.
 - **Container runtime per host**: `container_runtime: docker|podman|nerdctl` in the inventory; containers and compose stacks use that CLI (containerd through nerdctl), with the differences checked on Podman 6.2 and nerdctl 2.4.2.
-- **Compose stacks built from a repo**: `compose` with `repo:` runs the compose file of a `repos` working tree (build contexts work) and rebuilds it with `up -d --build` when the repo moves to another commit (README "Stacks built from a repo").
-- **Compose provider on Podman hosts**: `compose_provider: auto|docker-compose|podman-compose` in the inventory picks the tool `podman compose` runs (docker-compose is found in `PATH` or the docker `cli-plugins` directories), and `plan` fails when the provider is missing, does not work, or docker-compose cannot reach the Podman socket (`odd/tasks/nxgans-podman-compose-states.md`, T2).
-- **`state: stopped`** for `containers` and `compose`: the container or stack exists but does not run (`docker create`, `up --no-start` then `stop`); switching to `present` starts the same containers (`odd/tasks/nxgans-podman-compose-states.md`, T3a).
-- **Manual commands**: `commands` with `manual: true` never run in `plan`/`apply`; `nxgans run <name>...` runs them on the selected hosts for one-off actions such as a restart or `docker compose up -d --build` (`odd/tasks/nxgans-podman-compose-states.md`, T3b).
-- **Editing existing files**: `env_files` sets only the listed variables of an existing `.env`; `blocks` keeps a marked block in an existing file such as `.htaccess`. The rest of the file is never touched (README "Editing existing files").
+- **Compose stacks built from a repo**: `compose` with `repo:` runs the compose file of a `repos` working tree (build contexts work) and rebuilds it with `up -d --build` when the repo moves to another commit (`docs/state/containers.md` "Stacks built from a repo").
+- **Compose provider on Podman hosts**: `compose_provider: auto|docker-compose|podman-compose` in the inventory picks the tool `podman compose` runs (docker-compose is found in `PATH` or the docker `cli-plugins` directories), and `plan` fails when the provider is missing, does not work, or docker-compose cannot reach the Podman socket.
+- **`state: stopped`** for `containers` and `compose`: the container or stack exists but does not run (`docker create`, `up --no-start` then `stop`); switching to `present` starts the same containers.
+- **Manual commands**: `commands` with `manual: true` never run in `plan`/`apply`; `nxgans run <name>...` runs them on the selected hosts for one-off actions such as a restart or `docker compose up -d --build`.
+- **Editing existing files**: `env_files` sets only the listed variables of an existing `.env`; `blocks` keeps a marked block in an existing file such as `.htaccess`. The rest of the file is never touched (`docs/state/edits.md`).
 - **`include` in the state**: one state file lists other state files (one per module of a project); relative files are relative to the file that lists them, for Linux and Windows hosts (`docs/state/README.md` "Splitting the state").
 - **`env_files` and `blocks` on Windows hosts**: edit existing UTF-8 files (BOM and CRLF kept) with the same rules as Linux (`docs/windows.md` "Editing existing files").
-- **Commands**: `commands` runs a shell command only when another resource of the run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`) (README "Commands").
+- **Commands**: `commands` runs a shell command only when another resource of the run changed (`on_change`), when a check fails (`unless`), or on every apply (`always: true`) (`docs/state/commands.md`).
 - **Templates and local secrets**: `.env`, `.htaccess` and any file rendered from templates with vars and secrets from local YAML files.
 - **Per-host template variables**: `.Host.Name`, `.Host.Address`, `.Host.Vars` from the inventory; a host can keep its variables in a file of its own (`vars_file`, docs/inventory.md).
 - **Encrypted secrets (age)**: `*.age` secrets files committed to git, `nxgans secrets keygen|encrypt|decrypt`.
 - **`nxgans secrets edit` and `rekey`**: edit encrypted files in `$EDITOR` and re-encrypt them for the current recipients.
 - **Host groups**: inventory `groups` with vars, `--group` selection, `.Host.Groups` and `has` in templates.
-- **Per-host values in the state**: any state value with `{{` is rendered per host (`.Host.Vars`, `.Host.Name`, ...), so one state serves several servers running the same service with different values; per-host secrets with `{{ secret }}` only in `containers`/`compose` env values (README "Per-host values in the state", `docs/setup-guide.md` step 8.4).
+- **Per-host values in the state**: any state value with `{{` is rendered per host (`.Host.Vars`, `.Host.Name`, ...), so one state serves several servers running the same service with different values; per-host secrets with `{{ secret }}` only in `containers`/`compose` env values (`docs/templating.md` "Per-host values in the state", `docs/setup-guide.md` step 8.4).
 - **Any login shell** (fish, zsh, csh): commands run through POSIX `sh`.
 - **sudo with password**: `--ask-become-pass` / `NXGANS_BECOME_PASS`, checked once per host.
 - **Password SSH login**: `--ask-ssh-pass` / `NXGANS_SSH_PASS`, a fallback offered after the key while it is not installed.
 - **SSH `proxy_command` and `jump`** (Cloudflare Access, bastions), and host key types chosen from `known_hosts`.
 - **Directory creation** in `files` (`state: directory`).
-- **`repos` module**: clone or update public and private (deploy key) git repositories at a tag, branch or commit, templates inside a repo written as its owner, repos under folders owned by the repo owner (`odd/tasks/nxgans-repos.md`).
+- **`repos` module**: clone or update public and private (deploy key) git repositories at a tag, branch or commit, templates inside a repo written as its owner, repos under folders owned by the repo owner.
 - **`plan` on a fresh host**: a template whose directory a `files` entry creates in the same run is shown as pending, not failed.
 - **Package availability in `plan`**: a package no repository has fails in `plan` (apt, dnf, zypper, pacman, apk).
 - **AppImage downloads**: stalled downloads time out, the temporary file is removed on hangup, and the file owner is checked.
 - **SSH password sent once**: a wrong password counts as one failure for `MaxAuthTries` and fail2ban, and an unusable key is reported when the password is used instead.
 - **`flatpak info` errors**: only "not installed" plans an install; other errors fail the entry.
-- **Files and templates in a user's folder**: below a folder owned by one regular user (a home, or `/srv/app` owned by `deploy`) they are written as that user with `runuser`, also when only its private group can write the folder (Ubuntu's umask 0002) (`odd/tasks/nxgans-user-owned-paths.md`).
-- **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget (`odd/tasks/nxgans-windows.md`), `files` and `templates` with an owner and inherited permissions (`odd/tasks/nxgans-windows-files.md`).
-- **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR` (`odd/tasks/nxgans-tui.md`).
+- **Files and templates in a user's folder**: below a folder owned by one regular user (a home, or `/srv/app` owned by `deploy`) they are written as that user with `runuser`, also when only its private group can write the folder (Ubuntu's umask 0002).
+- **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget, `files` and `templates` with an owner and inherited permissions.
+- **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR`.
+- **CI**: `go vet ./...` and `go test ./...` on every pull request and on pushes to `main`.
+- **Several hosts at once** (`--parallel`) and keys from ssh-agent (`SSH_AUTH_SOCK`).
+- **`plan --detailed-exitcode`**: 0 no changes, 2 changes pending, 1 any error, for pipelines and drift checks.
+- **Timeout for `compose up`**: 10 minutes by default, `timeout:` per stack.
 - **Faster `plan` over slow links** (2026-12-23, PRs #116, #117, #118): the commands that only read are joined, so the time
   barely grows with each package, file, user or container (`docs/how-it-works.md` "Speed over slow links").
 - **CRLF files on Linux hosts** (2026-12-23, PR #119): `env_files` and `blocks` keep the line endings of the file.
@@ -60,18 +53,17 @@ The next work, in this order:
   - With it: update the nxgans pages of the documentation site.
 - **Performance follow-ups**:
   - Merge the two ways of reading together (`ports.Batched` for packages, `ports.Together` for the rest) into one.
-  - Resources still read one by one: `sudoers`, `repos` and their keys, `compose`, flatpaks, AppImages, and Windows hosts.
+  - Resources still read one by one: `sudoers`, `commands` with `unless`, `repos` and their keys, `compose`,
+    flatpaks, AppImages, and Windows hosts.
   - Install several packages with one command in `apply` (today one command per package).
 - **CI**: run `go test -race` (plans now run concurrently) and `govulncheck`; use `t.Parallel()` in the slow tests that
   start PowerShell.
 - **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
   errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
-- **Follow-ups from the first real trial** (roadmap 5):
+- **Follow-ups from the first real trial**:
   - The SSH password is shared by a `jump` host and the target; allow a separate one.
   - The `wget` fallback for AppImages does not pin https on redirects (the sha256 still guards the content);
     `--https-only` does not help: GNU wget only applies it in recursive mode, BusyBox wget lacks it.
-
-
 - **Docker follow-ups**: image pull policy (detect moved tags), networks, upload the whole stack directory
   (relative files, build contexts), healthcheck-aware apply, detect manual `docker` edits.
   - One-shot compose services (migrations, init jobs) are reported as stopped on every plan; allow marking them.
@@ -113,7 +105,6 @@ The next work, in this order:
 ## Improvements to the current version
 
 - SSH: passphrase-protected keys read from the file itself (today they work through ssh-agent).
-- Host groups and per-host variables in the inventory.
 - Exact group membership mode (remove every member not listed).
 - Integration test suite against a container with `sshd` in CI.
 - `not_members`: detect users whose primary group is the target group; LDAP/SSSD members.
