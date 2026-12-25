@@ -35,7 +35,7 @@ What nxgans already does beyond its first version, and what comes next, roughly 
 - **Files and templates in a user's folder**: below a folder owned by one regular user (a home, or `/srv/app` owned by `deploy`) they are written as that user with `runuser`, also when only its private group can write the folder (Ubuntu's umask 0002).
 - **Windows hosts (base + winget)**: `os: windows`, PowerShell over SSH (with cmd or PowerShell as the default shell), `packages` with winget, `files` and `templates` with an owner and inherited permissions.
 - **Terminal UI** (`nxgans tui`, optional): pick hosts, plan, review, apply with progress, and edit the inventory in `$EDITOR`.
-- **CI**: `go vet ./...` and `go test ./...` on every pull request and on pushes to `main`.
+- **CI**: `go vet` (Linux and Windows), `go test -race` and `govulncheck` on every pull request and on pushes to `main`.
 - **Several hosts at once** (`--parallel`) and keys from ssh-agent (`SSH_AUTH_SOCK`).
 - **`plan --detailed-exitcode`**: 0 no changes, 2 changes pending, 1 any error, for pipelines and drift checks.
 - **Timeout for `compose up`**: 10 minutes by default, `timeout:` per stack.
@@ -56,8 +56,7 @@ What nxgans already does beyond its first version, and what comes next, roughly 
   - Resources still read one by one: `sudoers`, `commands` with `unless`, `repos` and their keys, `compose`,
     flatpaks, AppImages, and Windows hosts.
   - Install several packages with one command in `apply` (today one command per package).
-- **CI**: run `go test -race` (plans now run concurrently) and `govulncheck`; use `t.Parallel()` in the slow tests that
-  start PowerShell.
+- **CI**: use `t.Parallel()` in the slow tests that start PowerShell.
 - **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
   errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
 - **Follow-ups from the first real trial**:

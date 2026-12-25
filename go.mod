@@ -1,6 +1,6 @@
 module github.com/NexuraGrid/nxgans
 
-go 1.27.2
+go 1.27.5
 
 require (
 	charm.land/bubbletea/v2 v2.1.1

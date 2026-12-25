@@ -105,7 +105,7 @@ right before it is written.
 ## Development
 
 ```sh
-go test ./...                 # all tests
+go test ./...                 # all tests; CI adds -race
 go vet ./...
 GOOS=windows go vet ./...     # Unix-only code must stay behind build tags
 go build -o nxgans ./cmd/nxgans

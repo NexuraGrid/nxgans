@@ -24,5 +24,21 @@ jobs:
           go-version-file: go.mod
       - name: go vet
         run: go vet ./...
+      - name: go vet (Windows)
+        run: GOOS=windows go vet ./...
       - name: go test
-        run: go test ./...
+        run: go test -race ./...
+
+  # A job of its own: a vulnerability published today can fail it on a pull
+  # request that did not cause it.
+  vuln:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

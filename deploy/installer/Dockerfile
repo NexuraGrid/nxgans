@@ -10,7 +10,7 @@
 # it). .git is part of it so Go stamps the tag and commit into the binaries,
 # exactly as a local `go build` does; it stays in the build stage.
 
-ARG GO_IMAGE=golang:1.27.2
+ARG GO_IMAGE=golang:1.27.5
 ARG NODE_IMAGE=node:24-alpine
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.30-alpine
 
