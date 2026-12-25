@@ -56,7 +56,7 @@ table is in [connection/README.md](connection/README.md).
 **Reference**
 
 - [Service mode](service-mode.md): `apply --detach` jobs that finish on the host, `nxgans jobs`, hooks, secrets at rest.
-- [CLI reference](cli.md): `plan`, `apply`, `tui`, `secrets`, flags, environment variables, exit codes.
+- [CLI reference](cli.md): `plan`, `apply`, `run`, `tui`, `adopt`, `jobs`, `secrets`, flags, environment variables, exit codes.
 - [Inventory reference](inventory.md): hosts, `defaults`, `groups`, `vars`, `os`, `container_runtime`.
 - [State reference](state/README.md), one page per section:
   [packages, Flatpak and AppImages](state/packages.md) ·
@@ -77,6 +77,7 @@ table is in [connection/README.md](connection/README.md).
 **Operating it safely**
 
 - [Security model](security.md): what nxgans protects and what it cannot.
+- [Security policy](../SECURITY.md): how to report a vulnerability.
 - [Troubleshooting](troubleshooting.md): every known error, grouped by area.
 
 **Developing nxgans**
