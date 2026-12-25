@@ -46,11 +46,9 @@ What nxgans already does beyond its first version, and what comes next, roughly 
 
 ## Next
 
-- **Release v1.7.0** (faster `plan`, CRLF fix):
-  - Before it: run `plan` against a server with real containers. The joined container queries were only checked with a
-    stand-in `docker` command, and the joined package queries only with apt on a real system (dnf, yum, zypper, pacman and
-    apk with stand-ins or not at all).
-  - With it: update the nxgans pages of the documentation site.
+- **Checks still missing for the joined `plan` queries**: containers on Podman and nerdctl, and packages with yum. Docker,
+  apt, dnf, zypper, pacman and apk were checked on real systems.
+- **Documentation site**: update the nxgans pages for v1.7.0.
 - **Performance follow-ups**:
   - Merge the two ways of reading together (`ports.Batched` for packages, `ports.Together` for the rest) into one.
   - Resources still read one by one: `sudoers`, `commands` with `unless`, `repos` and their keys, `compose`,

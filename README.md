@@ -111,7 +111,8 @@ go test ./...
 ```
 
 The code follows a hexagonal layout: [Architecture](docs/architecture.md) explains it and how to add a
-module or a transport. Planned work is in the [roadmap](ROADMAP.md).
+module or a transport. Planned work is in the [roadmap](ROADMAP.md), and what each
+version changed in the [changelog](CHANGELOG.md).
 
 ## License
 

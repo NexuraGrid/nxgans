@@ -16,7 +16,7 @@
 repos:
   - path: /srv/nxgans
     url: git@github.com:NexuraGrid/nxgans.git
-    ref: v1.6.0
+    ref: v1.7.0
     owner: admin
     deploy_key: nxgans.deploy_key
 
