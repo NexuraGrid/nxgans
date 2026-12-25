@@ -105,7 +105,7 @@ network. nxgans joins the commands that only read:
 
 Measured over SSH with 50 ms of added delay, on hosts with nothing to change:
 
-| `plan` with | Before (v1.6.0) | Now |
+| `plan` with | v1.6.0 | v1.7.0 |
 |-------------|-----------------|-----|
 | 30 packages | 7.4 s | 0.9 s |
 | 30 files and 30 templates | 20.9 s | 1.6 s |
