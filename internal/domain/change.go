@@ -9,7 +9,19 @@ type Change struct {
 	Summary  string   // human readable description of the change
 	Uploads  []Upload // files written before Commands run
 	Commands []string // shell commands that apply the change, in order
+	Merge    Merge    // set when apply may run it together with others
 }
+
+// Merge lets apply run one command for several consecutive changes with the
+// same Command: MergeItems in it is replaced by their Items. Set it only when
+// a failed command cannot leave a half-done item looking done.
+type Merge struct {
+	Command string
+	Item    string // as written on the command line (quoted)
+}
+
+// MergeItems marks where Merge.Command takes the items.
+const MergeItems = "\x00"
 
 // Upload is a file written on the host. Its content travels over stdin, never
 // on a command line, so secrets cannot be read from the process list.

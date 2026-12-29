@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"reflect"
 	"strings"
 
 	"github.com/NexuraGrid/nxgans/internal/domain"
@@ -55,21 +56,92 @@ func ApplyNotify(ctx context.Context, host string, t ports.Transport, resources 
 	rep := domain.HostReport{Host: host}
 	changed := map[string]bool{}
 	batches := newObserver(resources)
-	for i := range resources {
-		r := fire(batches.at(ctx, t, i), changed)
-		rr := planReport(ctx, t, r)
-		if rr.Err == nil && len(rr.Changes) > 0 {
-			rr.Err = applyChanges(ctx, t, rr.Changes)
-			rr.Applied = rr.Err == nil
-			batches.forget() // also after a failure: part of it may have run
-		}
-		changed[r.ID()] = rr.Applied
+	report := func(rr domain.ResourceReport) {
+		changed[rr.Resource] = rr.Applied
 		rep.Resources = append(rep.Resources, rr)
 		if notify != nil {
 			notify(rr)
 		}
 	}
+	// After a joined command failed, its resources are applied one by one, up
+	// to alone; tried keeps the changes it was meant to make.
+	alone, tried := 0, map[int][]domain.Change{}
+	for i := 0; i < len(resources); i++ {
+		rr := planReport(ctx, t, fire(batches.at(ctx, t, i), changed))
+		if i >= alone && mergeable(rr) {
+			group := mergeGroup(ctx, t, resources, batches, changed, i, rr)
+			if len(group) > 1 {
+				err := applyMerged(ctx, t, group)
+				batches.forget()
+				if err != nil {
+					alone = i + len(group)
+					for n, g := range group {
+						tried[i+n] = g.Changes
+					}
+					i-- // plan it again: part of the command may have run
+					continue
+				}
+				for _, g := range group {
+					g.Applied = true
+					report(g)
+				}
+				i += len(group) - 1
+				continue
+			}
+		}
+		switch {
+		case rr.Err == nil && len(rr.Changes) > 0:
+			rr.Err = applyChanges(ctx, t, rr.Changes)
+			rr.Applied = rr.Err == nil
+			batches.forget() // also after a failure: part of it may have run
+		case rr.Err == nil && len(tried[i]) > 0:
+			// Installed by the failed command or as a dependency of a later
+			// one; only managers that never count a half-installed package
+			// as installed join (see domain.Merge).
+			rr.Changes, rr.Applied = tried[i], true
+		}
+		report(rr)
+	}
 	return rep
+}
+
+// maxMergedItems limits the items of one joined command, in bytes (see the
+// limit on one command argument in package modules).
+const maxMergedItems = 8 << 10
+
+// mergeable reports whether rr is one change that can be joined with others.
+func mergeable(rr domain.ResourceReport) bool {
+	return rr.Err == nil && len(rr.Changes) == 1 && len(rr.Changes[0].Uploads) == 0 && rr.Changes[0].Merge.Command != ""
+}
+
+// mergeGroup plans the resources after first that join its command. It stops
+// at any other one, which is planned again once the group was applied, so a
+// package that needs one of the group still finds it installed.
+func mergeGroup(ctx context.Context, t ports.Transport, resources []ports.Resource, batches *observer, changed map[string]bool, i int, first domain.ResourceReport) []domain.ResourceReport {
+	group := []domain.ResourceReport{first}
+	m := first.Changes[0].Merge
+	size := len(m.Item)
+	for j := i + 1; j < len(resources) && reflect.TypeOf(resources[j]) == reflect.TypeOf(resources[i]); j++ {
+		rr := planReport(ctx, t, fire(batches.at(ctx, t, j), changed))
+		if !mergeable(rr) || rr.Changes[0].Merge.Command != m.Command {
+			break
+		}
+		if size += len(rr.Changes[0].Merge.Item) + 1; size > maxMergedItems {
+			break
+		}
+		group = append(group, rr)
+	}
+	return group
+}
+
+func applyMerged(ctx context.Context, t ports.Transport, group []domain.ResourceReport) error {
+	items := make([]string, len(group))
+	for i, g := range group {
+		items[i] = g.Changes[0].Merge.Item
+	}
+	m := group[0].Changes[0].Merge
+	cmd := strings.ReplaceAll(m.Command, domain.MergeItems, strings.Join(items, " "))
+	return applyChanges(ctx, t, []domain.Change{{Summary: "joined install", Commands: []string{cmd}}})
 }
 
 func planReport(ctx context.Context, t ports.Transport, r ports.Resource) domain.ResourceReport {

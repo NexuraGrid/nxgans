@@ -43,8 +43,10 @@ What nxgans already does beyond its first version, and what comes next, roughly 
   barely grows with each package, file, user or container (`docs/how-it-works.md` "Speed over slow links").
 - **CRLF files on Linux hosts** (2026-12-23, PR #119): `env_files` and `blocks` keep the line endings of the file.
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
-- **JSON Schema** for the inventory and the state (`schema/`), for editor autocomplete.
+
 - **`init`, `validate` and `doctor`**: example project files, an offline check, and a per-host connection check with fixes.
+- **JSON Schema** for the inventory and the state (`schema/`), for editor autocomplete.
+- **One install command in `apply`** for consecutive packages (apt, dnf, pacman).
 
 ## Next
 
@@ -55,7 +57,6 @@ What nxgans already does beyond its first version, and what comes next, roughly 
   - Merge the two ways of reading together (`ports.Batched` for packages, `ports.Together` for the rest) into one.
   - Resources still read one by one: `sudoers`, `commands` with `unless`, `repos` and their keys, `compose`,
     flatpaks, AppImages, and Windows hosts.
-  - Install several packages with one command in `apply` (today one command per package).
 - **CI**: use `t.Parallel()` in the slow tests that start PowerShell.
 - **Windows hosts, next slices**: explicit ACL rules for `files` and `templates`, then local `users` and `groups`;
   errors of the winget scripts still reach stderr as PowerShell CLIXML when a script fails unexpectedly.
