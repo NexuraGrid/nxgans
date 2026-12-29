@@ -44,12 +44,14 @@ const usage = `Usage: nxgans <plan|apply> -i <inventory.yaml> -s <state.yaml> [-
        nxgans tui -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>] [--secrets <file>]... [--age-key <file>] [--secrets-out <file>] [--project <name> | --project-per-file] [--ask-ssh-pass] [--ask-become-pass]
        nxgans jobs <list|status|wait|logs|cancel> -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [<job-id>]
+       nxgans init [<directory>]
        nxgans validate -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>]
        nxgans doctor -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass]
        nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
        nxgans -V | -version | --version | version
 
 Commands:
+  init     write example inventory, state and secrets files to start a project; never overwrites
   validate check the inventory, state and secrets files without connecting to any host
   doctor   check SSH, host key, login and sudo on every host and say how to fix what fails
   plan     show what would change on each host, without modifying anything; with --detailed-exitcode
@@ -73,6 +75,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, dial Dial
 	if len(args) > 0 && (args[0] == "-V" || args[0] == "-version" || args[0] == "--version" || args[0] == "version") {
 		fmt.Fprintln(stdout, versionString())
 		return ExitOK
+	}
+	if len(args) > 0 && args[0] == "init" {
+		return runInit(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "validate" {
 		return runValidate(args[1:], stdout, stderr)

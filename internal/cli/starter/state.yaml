@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/NexuraGrid/nxgans/main/schema/state.schema.json
+# What every server should have. Reference: docs/state/README.md
+
+packages:
+  - name: curl
+
+files:
+  - path: /opt/myapp
+    state: directory
+    owner: root
+    mode: "0755"
+
+templates:
+  # Rendered on your computer with vars and secrets, then uploaded.
+  - path: /opt/myapp/.env
+    src: templates/app.env.tmpl
+    owner: root
+    mode: "0600"
+
+# More you can manage: users, groups, sudoers, repos, containers, compose,
+# env_files, blocks and commands.

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/NexuraGrid/nxgans/main/schema/inventory.schema.json
+# The servers nxgans manages. Reference: docs/inventory.md
+
+# Values every host gets unless it sets its own.
+defaults:
+  user: root                        # SSH user
+  key: ~/.ssh/id_ed25519            # private key used to log in
+  known_hosts: ~/.ssh/known_hosts   # host keys are always verified
+  # become: true                    # run commands through sudo (when user is not root)
+  vars:
+    env: prod
+
+hosts:
+  - name: web1
+    address: 192.0.2.10             # change me: IP or host name of your server
