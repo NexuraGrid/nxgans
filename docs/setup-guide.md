@@ -7,6 +7,8 @@ A step-by-step guide for people who have never done this before. Every step tell
 - **Check it** — a command that proves the step worked before you move on.
 - **If it fails** — what you will probably see and how to fix it.
 
+> Already comfortable with SSH and sudo? [`init`, `validate` and `doctor`](quickstart.md) are the short path.
+
 Follow it top to bottom the first time. Do not skip the **Check it** parts: if a step is broken,
 it is much easier to find the problem there than three steps later.
 
@@ -314,10 +316,12 @@ file are relative to it.
 **Do it:**
 
 ```sh
-mkdir -p ~/my-infra/templates
+nxgans init ~/my-infra   # commented examples; never overwrites
 cd ~/my-infra
-touch inventory.yaml state.yaml
 ```
+
+It writes `inventory.yaml`, `state.yaml`, `templates/app.env.tmpl` and `secrets.yaml`
+([what each one is](quickstart.md#1-create-the-project)). Steps 6 to 8 explain what goes in them.
 
 Over time it will look like this:
 

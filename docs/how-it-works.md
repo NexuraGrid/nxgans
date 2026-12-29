@@ -110,7 +110,10 @@ Measured over SSH with 50 ms of added delay, on hosts with nothing to change:
 | 30 packages | 7.4 s | 0.9 s |
 | 30 files and 30 templates | 20.9 s | 1.6 s |
 
-Nothing to configure. The result is the same as reading one by one: the parent directories of a file are still
+`apply` also installs consecutive packages with one command on apt, dnf and pacman
+([details](state/packages.md#one-command-for-several-installs)).
+
+Nothing to configure. The result of the reads is the same as reading one by one: the parent directories of a file are still
 checked before the file is read, and a host where the joined command does not work is read one command at a time.
 With many hosts, `--parallel` also runs several of them at once.
 
