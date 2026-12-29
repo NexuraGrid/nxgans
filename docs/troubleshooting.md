@@ -9,6 +9,11 @@ First, two quick facts:
   problem is in a resource.
 - `plan` changes nothing: run it as often as you want while fixing things.
 
+## Start here: `validate` and `doctor`
+
+`nxgans validate -i inventory.yaml -s state.yaml` finds mistakes in the files without connecting.
+`nxgans doctor -i inventory.yaml` tries every host and prints a fix for what fails ([quickstart](quickstart.md)).
+
 ## Command line
 
 | You see | Cause | Fix |
@@ -18,6 +23,7 @@ First, two quick facts:
 | `no host in group "x"` | no inventory host lists that group | check `groups:` of the hosts |
 | `--host and --group cannot be combined` | both flags given | keep one |
 | the usage is printed, exit `2` | missing `-i` or `-s` | fix the arguments |
+| `unexpected argument "web1"` | `validate` and `doctor` take hosts with a flag | `--host web1` |
 
 ## SSH connection (all cases)
 

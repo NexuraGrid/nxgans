@@ -9,6 +9,7 @@ what you want to do; every page links to the next one.
 |--------------|------|
 | Install nxgans without the repository | [Install](install.md) |
 | Understand what nxgans is and how a run works | [How it works](how-it-works.md) |
+| Start a project and check it (`init`, `validate`, `doctor`, editor autocomplete) | [Quickstart](quickstart.md) |
 | Set up my first server, step by step | [Setup guide](setup-guide.md) |
 | Try the demo on a real server behind Cloudflare | [Try it on your server](try-on-your-server.md) |
 | Copy a complete, working setup for my case | [Examples (cookbook)](examples.md) |

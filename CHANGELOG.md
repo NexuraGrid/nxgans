@@ -3,6 +3,20 @@
 What changes for people who use nxgans, newest first. Versions before v1.7.0 are described in their git tags
 (`git tag -n`).
 
+## Unreleased
+
+### Easier to start
+
+- `nxgans init` writes a commented example project; it never overwrites a file.
+- `nxgans validate` checks the inventory and the state without connecting.
+- `nxgans doctor` checks SSH, host key, login and sudo on every host and says how to fix what fails.
+- JSON Schemas for editor autocomplete ([quickstart](docs/quickstart.md#editor-autocomplete)).
+
+### Faster
+
+- `apply` installs consecutive packages with one command on apt, dnf and pacman. If it fails, they are installed
+  one by one, so the error lands on the package that is still missing.
+
 ## v1.7.0
 
 **Update from any earlier version.** The v1.6.0 binaries were built with Go 1.27.2, whose standard library has
