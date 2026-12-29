@@ -1,0 +1,473 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "nxgans inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaults": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "port": {
+              "type": "integer",
+              "description": "SSH port (default 22)"
+            },
+            "user": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "SSH user"
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "private key file"
+            },
+            "known_hosts": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "known_hosts file host keys are verified against"
+            },
+            "become": {
+              "type": "boolean",
+              "description": "run commands through sudo"
+            },
+            "vars": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "template variables"
+            },
+            "proxy_command": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "like OpenSSH ProxyCommand; \"none\" to disable"
+            },
+            "jump": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "bastion [user@]host[:port]; \"none\" to disable"
+            },
+            "os": {
+              "type": "string",
+              "enum": [
+                "linux",
+                "windows"
+              ]
+            },
+            "container_runtime": {
+              "type": "string",
+              "enum": [
+                "docker",
+                "podman",
+                "nerdctl"
+              ]
+            },
+            "compose_provider": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "docker-compose",
+                "podman-compose"
+              ]
+            },
+            "podman_user": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "run containers as this user's rootless Podman"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notifiers": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "notifiers file, relative to the inventory"
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure"
+              ]
+            },
+            "description": "when it fires"
+          },
+          "notify": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "names from the notifiers file"
+          },
+          "webhook": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "ntfy": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "slack": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "groups": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "vars": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "hooks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "on": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "success",
+                              "failure"
+                            ]
+                          },
+                          "description": "when it fires"
+                        },
+                        "notify": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "description": "names from the notifiers file"
+                        },
+                        "webhook": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "ntfy": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "slack": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "command": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "type": "integer",
+            "description": "SSH port (default 22)"
+          },
+          "user": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "SSH user"
+          },
+          "key": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "private key file"
+          },
+          "known_hosts": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "known_hosts file host keys are verified against"
+          },
+          "become": {
+            "type": "boolean",
+            "description": "run commands through sudo"
+          },
+          "vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "template variables"
+          },
+          "proxy_command": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "like OpenSSH ProxyCommand; \"none\" to disable"
+          },
+          "jump": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "bastion [user@]host[:port]; \"none\" to disable"
+          },
+          "os": {
+            "type": "string",
+            "enum": [
+              "linux",
+              "windows"
+            ]
+          },
+          "container_runtime": {
+            "type": "string",
+            "enum": [
+              "docker",
+              "podman",
+              "nerdctl"
+            ]
+          },
+          "compose_provider": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "docker-compose",
+              "podman-compose"
+            ]
+          },
+          "podman_user": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "run containers as this user's rootless Podman"
+          },
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "vars_file": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "file of variables, relative to the inventory"
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "on": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "success",
+                      "failure"
+                    ]
+                  },
+                  "description": "when it fires"
+                },
+                "notify": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "description": "names from the notifiers file"
+                },
+                "webhook": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "ntfy": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "slack": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ]
+      }
+    }
+  }
+}

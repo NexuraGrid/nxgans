@@ -1,0 +1,831 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "nxgans desired state",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "include": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "other state files, relative to this one"
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "manager": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "flatpak"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "remote": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "flatpak only"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "appimages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "not_members": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "shell": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "owner": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "deploy_key": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "secret key of the private key"
+          },
+          "known_hosts": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "owner": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "e.g. \"0640\""
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "directory"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    "sudoers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "nopasswd": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "containers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent",
+                  "stopped"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "image": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "restart": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "src": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "template file, relative to the state file"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "path",
+          "src"
+        ]
+      }
+    },
+    "env_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "ignore": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "only": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "top",
+                  "bottom",
+                  "in-place"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "ignore": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "only": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ]
+      }
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "run": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "dir": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "unless": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "on_change": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "resource IDs as plan prints them"
+          },
+          "always": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "run"
+        ]
+      }
+    },
+    "compose": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "absent",
+                  "stopped"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "\\{\\{"
+              }
+            ]
+          },
+          "file": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "repo": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "timeout": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "description": "e.g. 45m"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}
