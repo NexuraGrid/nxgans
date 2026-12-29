@@ -51,6 +51,14 @@ On a host with none of these managers every entry fails with
 `no supported package manager found on host (need apt-get, dnf, yum, zypper, pacman or apk)`; leave
 `packages` out of that host's state.
 
+### One command for several installs
+
+`apply` installs consecutive packages with a single command (apt, dnf, pacman). If that command
+fails, it installs them one by one, so the error is reported on the package that caused it. Packages with a
+`version`, removals and hosts with yum, zypper or apk keep one command per package. `plan -v` and `apply -v` list the
+command of each package. A package that adds a repository (such as `epel-release`) is installed in the same
+command as the following ones when those are already available without it.
+
 ## Flatpak apps (`manager: flatpak`)
 
 ```yaml

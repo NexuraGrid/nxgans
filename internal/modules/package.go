@@ -122,7 +122,9 @@ func (p Package) Plan(ctx context.Context, t ports.Transport) ([]domain.Change, 
 		if p.Version != "" {
 			summary += " " + p.Version
 		}
-		return []domain.Change{p.change(summary, p.installCmd(manager))}, nil
+		install := p.change(summary, p.installCmd(manager))
+		install.Merge = p.merge(manager)
+		return []domain.Change{install}, nil
 	case p.Version != "" && !sameVersion(manager, p.Version, current):
 		return []domain.Change{p.change(fmt.Sprintf("change version %s -> %s", current, p.Version), p.installCmd(manager))}, nil
 	}
@@ -257,6 +259,18 @@ func (p Package) installCmd(manager string) string {
 		target += "-" + p.Version
 	}
 	return manager + " install -y -q -- " + q(target) // dnf/yum refresh metadata themselves
+}
+
+// merge is how the install of p joins the installs of other packages. A
+// pinned version keeps its own command. So does yum, which can exit 0 without
+// installing a name it does not have, and apk and zypper, which count a package
+// whose install script failed as installed.
+func (p Package) merge(manager string) domain.Merge {
+	if p.Version != "" || manager != "apt" && manager != "dnf" && manager != "pacman" {
+		return domain.Merge{}
+	}
+	item := q(p.Name)
+	return domain.Merge{Command: strings.ReplaceAll(p.installCmd(manager), item, domain.MergeItems), Item: item}
 }
 
 func (p Package) removeCmd(manager string) string {
