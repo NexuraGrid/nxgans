@@ -9,6 +9,8 @@ nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>
 nxgans jobs <list|status|wait|logs|cancel> -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [<job-id>]
 nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 nxgans -V | -version | --version | version
+nxgans validate -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>]
+nxgans doctor -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass]
 ```
 
 Running `nxgans` with no arguments prints the usage.
@@ -34,6 +36,18 @@ shows just `dev`. The commit and date come from the git checkout you built from 
 had uncommitted changes). Compare the commit with `git log -1 origin/main` to see
 whether you are behind. Lowercase `-v` is not a version flag: it means verbose
 on `plan` and `apply`.
+
+## `validate` and `doctor`
+
+```sh
+nxgans validate -i inventory.yaml -s state.yaml --secrets secrets.yaml
+nxgans doctor   -i inventory.yaml
+```
+
+- `validate` loads and renders the files for every host like `plan`, without connecting; checks that need the host happen in `plan`. Exit `0` valid,
+  `1` invalid files, `2` usage error. A state that uses secrets needs `--secrets`.
+- `doctor` logs in to every host, checking SSH, the host key and sudo (`become: true`), and prints a fix for
+  each failure. It changes nothing. Exit `0` every host works, `1` a host failed, `2` usage or inventory error.
 
 ## `plan` and `apply`
 

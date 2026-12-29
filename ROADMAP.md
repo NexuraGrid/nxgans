@@ -44,6 +44,7 @@ What nxgans already does beyond its first version, and what comes next, roughly 
 - **CRLF files on Linux hosts** (2026-12-23, PR #119): `env_files` and `blocks` keep the line endings of the file.
 - **Guide to try it on a real server**: `docs/try-on-your-server.md` and `examples/demo-server/`.
 - **JSON Schema** for the inventory and the state (`schema/`), for editor autocomplete.
+- **`validate` and `doctor`**: an offline check, and a per-host connection check with fixes.
 
 ## Next
 

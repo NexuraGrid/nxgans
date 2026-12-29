@@ -71,6 +71,8 @@ fail loudly. Larger files to copy from: [`examples/`](examples/) and the [cookbo
 
 | Command | Does |
 |---------|------|
+| `nxgans validate` | checks the files without connecting to any host |
+| `nxgans doctor` | checks SSH, host key, login and sudo on every host and says how to fix what fails |
 | `nxgans plan` | shows what would change, without modifying anything |
 | `nxgans apply` | applies the changes; with `--detach` each host finishes on its own, even if your connection drops ([service mode](docs/service-mode.md)) |
 | `nxgans jobs` | lists, follows and cancels detached jobs |
