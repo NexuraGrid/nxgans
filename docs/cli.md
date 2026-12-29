@@ -9,6 +9,7 @@ nxgans adopt -i <inventory.yaml> -s <state.yaml> [--host <name> | --group <name>
 nxgans jobs <list|status|wait|logs|cancel> -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass] [<job-id>]
 nxgans secrets <keygen|encrypt|decrypt|edit|rekey> ...
 nxgans -V | -version | --version | version
+nxgans init [<directory>]
 nxgans validate -i <inventory.yaml> -s <state.yaml> [--secrets <file>]... [--age-key <file>] [--host <name> | --group <name>]
 nxgans doctor -i <inventory.yaml> [--host <name> | --group <name>] [--ask-ssh-pass] [--ask-become-pass]
 ```
@@ -37,17 +38,33 @@ had uncommitted changes). Compare the commit with `git log -1 origin/main` to se
 whether you are behind. Lowercase `-v` is not a version flag: it means verbose
 on `plan` and `apply`.
 
-## `validate` and `doctor`
+## `init`, `validate` and `doctor`
 
 ```sh
+nxgans init                      # or: nxgans init my-project
 nxgans validate -i inventory.yaml -s state.yaml --secrets secrets.yaml
 nxgans doctor   -i inventory.yaml
 ```
 
+- `init` writes `inventory.yaml`, `state.yaml`, `templates/app.env.tmpl` and `secrets.yaml` (mode `0600`,
+  added to `.gitignore`), all commented examples. A file that already exists is kept and reported.
 - `validate` loads and renders the files for every host like `plan`, without connecting; checks that need the host happen in `plan`. Exit `0` valid,
   `1` invalid files, `2` usage error. A state that uses secrets needs `--secrets`.
 - `doctor` logs in to every host, checking SSH, the host key and sudo (`become: true`), and prints a fix for
   each failure. It changes nothing. Exit `0` every host works, `1` a host failed, `2` usage or inventory error.
+
+## Editor autocomplete (JSON Schema)
+
+[`schema/`](../schema/) has a JSON Schema for the inventory and one for the state. Editors with the YAML
+language server (the VS Code "YAML" extension, `yaml-language-server` in Neovim) complete fields and mark
+mistakes while you type. `nxgans init` already adds the first line; add it to files you wrote yourself:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/NexuraGrid/nxgans/main/schema/state.schema.json
+```
+
+For the inventory, use `inventory.schema.json`. The editor only checks the shape; `nxgans validate` checks
+the rest.
 
 ## `plan` and `apply`
 

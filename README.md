@@ -34,6 +34,12 @@ More options: [Install](docs/install.md).
 
 ## Quick start
 
+`nxgans init` writes a commented example project (inventory, state, a template and a git-ignored
+`secrets.yaml`) in the current folder, or in `nxgans init <directory>`. It never overwrites a file.
+`nxgans validate` checks the files offline and `nxgans doctor` checks the connection to every server.
+
+Or write the two files yourself:
+
 The host key of the server must already be in `known_hosts` ([direct SSH](docs/connection/direct.md)).
 
 ```yaml
@@ -71,6 +77,7 @@ fail loudly. Larger files to copy from: [`examples/`](examples/) and the [cookbo
 
 | Command | Does |
 |---------|------|
+| `nxgans init` | writes example inventory, state and secrets files; never overwrites |
 | `nxgans validate` | checks the files without connecting to any host |
 | `nxgans doctor` | checks SSH, host key, login and sudo on every host and says how to fix what fails |
 | `nxgans plan` | shows what would change, without modifying anything |
