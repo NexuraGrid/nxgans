@@ -52,7 +52,6 @@ What nxgans already does beyond its first version, and what comes next, roughly 
 
 - **Checks still missing for the joined `plan` queries**: containers on Podman and nerdctl, and packages with yum. Docker,
   apt, dnf, zypper, pacman and apk were checked on real systems.
-- **Documentation site**: update the nxgans pages for v1.7.0.
 - **Performance follow-ups**:
   - Merge the two ways of reading together (`ports.Batched` for packages, `ports.Together` for the rest) into one.
   - Resources still read one by one: `sudoers`, `commands` with `unless`, `repos` and their keys, `compose`,

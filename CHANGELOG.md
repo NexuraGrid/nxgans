@@ -3,7 +3,9 @@
 What changes for people who use nxgans, newest first. Versions before v1.7.0 are described in their git tags
 (`git tag -n`).
 
-## Unreleased
+## v1.8.0
+
+Start a project with one command, check it before touching a server, and install packages in fewer commands.
 
 ### Easier to start
 
@@ -16,6 +18,8 @@ What changes for people who use nxgans, newest first. Versions before v1.7.0 are
 
 - `apply` installs consecutive packages with one command on apt, dnf and pacman. If it fails, they are installed
   one by one, so the error lands on the package that is still missing.
+
+To update, run the [install command](docs/install.md) again.
 
 ## v1.7.0
 
